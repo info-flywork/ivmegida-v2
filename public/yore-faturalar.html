@@ -1,0 +1,3648 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yöre Süt faturaları — İvmegida</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #f0f4f8;
+        --surface: #ffffff;
+        --text: #0f172a;
+        --muted: #64748b;
+        --border: #e2e8f0;
+        --teal: #0f766e;
+        --teal-bright: #14b8a6;
+        --violet: #6d28d9;
+        --violet-soft: #ede9fe;
+        --teal-soft: #ccfbf1;
+        --radius: 16px;
+        --radius-sm: 10px;
+        --font: "Plus Jakarta Sans", system-ui, sans-serif;
+        --max: 1120px;
+        --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        --shadow-lg: 0 20px 50px -12px rgba(15, 23, 42, 0.12);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: var(--font);
+        color: var(--text);
+        background: var(--bg);
+        line-height: 1.5;
+      }
+
+      .ambient {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 0;
+        background:
+          radial-gradient(900px 480px at 0% 0%, rgba(20, 184, 166, 0.11), transparent 60%),
+          radial-gradient(700px 400px at 100% 10%, rgba(109, 40, 217, 0.08), transparent 55%),
+          linear-gradient(180deg, #f8fafc 0%, var(--bg) 45%);
+      }
+
+      .layout {
+        position: relative;
+        z-index: 1;
+        max-width: var(--max);
+        margin: 0 auto;
+        padding: 1.5rem 1.25rem 3rem;
+      }
+
+      .ust-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 1.75rem;
+      }
+
+      .ust-bar-sag {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+
+      .geri {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.55rem 1rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        font-family: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        text-decoration: none;
+        box-shadow: var(--shadow);
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease,
+          transform 0.12s ease;
+      }
+
+      .geri:hover {
+        background: #f8fafc;
+        border-color: #cbd5e1;
+        transform: translateY(-1px);
+      }
+
+      .geri span {
+        font-size: 1.1rem;
+        line-height: 1;
+        opacity: 0.85;
+      }
+
+      .baslik-blok h1 {
+        margin: 0;
+        font-size: clamp(1.5rem, 3.5vw, 1.875rem);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.2;
+      }
+
+      .baslik-blok p {
+        margin: 0.35rem 0 0;
+        color: var(--muted);
+        font-size: 0.9375rem;
+        max-width: 36rem;
+      }
+
+      .sayfa-kahraman {
+        margin-top: 0.25rem;
+        padding: 1.35rem 1.5rem 1.5rem;
+        border-radius: var(--radius);
+        background: linear-gradient(
+          145deg,
+          rgba(255, 255, 255, 0.97) 0%,
+          #fff 38%,
+          rgba(248, 250, 252, 0.95) 100%
+        );
+        border: 1px solid rgba(226, 232, 240, 0.95);
+        box-shadow:
+          0 10px 40px -18px rgba(15, 23, 42, 0.12),
+          0 0 0 1px rgba(255, 255, 255, 0.7) inset;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .sayfa-kahraman::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 5px;
+        background: linear-gradient(
+          180deg,
+          var(--teal-bright),
+          var(--violet)
+        );
+        border-radius: var(--radius) 0 0 var(--radius);
+      }
+
+      .sayfa-kahraman-etiket {
+        margin: 0;
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: var(--teal);
+      }
+
+      .sayfa-kahraman-unvan {
+        margin: 0.45rem 0 0;
+        font-size: clamp(1.15rem, 2.8vw, 1.45rem);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.35;
+        color: var(--text);
+        max-width: 48rem;
+      }
+
+      .sayfa-kahraman-aciklama {
+        margin: 0.65rem 0 0;
+        color: var(--muted);
+        font-size: 0.875rem;
+        line-height: 1.55;
+        max-width: 40rem;
+      }
+
+      .irsaliye-rehber-details {
+        margin: 1rem 0 0;
+        max-width: 48rem;
+        padding: 0.65rem 1rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.75);
+        font-size: 0.8125rem;
+        line-height: 1.55;
+        color: var(--text);
+      }
+
+      .irsaliye-rehber-details summary {
+        cursor: pointer;
+        font-weight: 700;
+        color: var(--teal);
+        list-style-position: outside;
+      }
+
+      .irsaliye-rehber-details summary::-webkit-details-marker {
+        color: var(--teal);
+      }
+
+      .irsaliye-rehber-icerik {
+        margin-top: 0.65rem;
+        padding-top: 0.65rem;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+      }
+
+      .irsaliye-rehber-icerik strong {
+        color: var(--text);
+      }
+
+      .irsaliye-rehber-icerik code {
+        font-size: 0.78em;
+        padding: 0.1em 0.35em;
+        border-radius: 4px;
+        background: #f1f5f9;
+        color: #0f172a;
+      }
+
+      .irsaliye-rehber-icerik pre {
+        margin: 0.5rem 0 0;
+        padding: 0.65rem 0.75rem;
+        border-radius: var(--radius-sm);
+        background: #0f172a;
+        color: #e2e8f0;
+        font-size: 0.72rem;
+        overflow-x: auto;
+        line-height: 1.45;
+      }
+
+      .ozet-panel {
+        margin-top: 1.25rem;
+      }
+
+      .ozet-panel-satir {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+        align-items: stretch;
+      }
+
+      .ozet-kutu {
+        flex: 1 1 200px;
+        min-width: min(100%, 180px);
+        padding: 0.85rem 1rem;
+        border-radius: var(--radius-sm);
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+      }
+
+      .ozet-kutu-baslik {
+        display: block;
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #64748b;
+        margin-bottom: 0.4rem;
+      }
+
+      .ozet-kutu-deger {
+        display: block;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--text);
+        line-height: 1.4;
+        word-break: break-word;
+      }
+
+      .ozet-kutu-deger-vurgu {
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--teal);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ozet-kutu-tarih {
+        flex: 1.4 1 280px;
+      }
+
+      .tarih-dizi {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+        align-items: flex-end;
+      }
+
+      .tarih-dizi label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #64748b;
+        min-width: 0;
+      }
+
+      .tarih-dizi label .tarih-etiket-metin {
+        display: block;
+      }
+
+      .tarih-dizi input[type="date"] {
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 500;
+        padding: 0.45rem 0.55rem;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: #fff;
+        color: var(--text);
+        min-height: 2.4rem;
+        transition:
+          border-color 0.15s ease,
+          box-shadow 0.15s ease;
+      }
+
+      .tarih-dizi input[type="date"]:hover {
+        border-color: #cbd5e1;
+      }
+
+      .tarih-dizi input[type="date"]:focus {
+        outline: none;
+        border-color: rgba(15, 118, 110, 0.45);
+        box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.2);
+      }
+
+      .btn-liste-yenile {
+        font: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.5rem 1rem;
+        min-height: 2.4rem;
+        border-radius: 9px;
+        border: 1px solid rgba(15, 118, 110, 0.35);
+        background: linear-gradient(180deg, var(--teal), #0d9488);
+        color: #fff;
+        cursor: pointer;
+        white-space: nowrap;
+        box-shadow: 0 2px 10px -4px rgba(15, 118, 110, 0.45);
+        transition:
+          transform 0.12s ease,
+          box-shadow 0.15s ease,
+          filter 0.15s ease;
+      }
+
+      .btn-liste-yenile:hover:not(:disabled) {
+        filter: brightness(1.05);
+        transform: translateY(-1px);
+        box-shadow: 0 6px 18px -6px rgba(15, 118, 110, 0.45);
+      }
+
+      .btn-liste-yenile:active:not(:disabled) {
+        transform: translateY(0);
+      }
+
+      .btn-liste-yenile:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      .btn-cari-listesi {
+        font: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.55rem 1rem;
+        border-radius: 999px;
+        border: 1px solid rgba(109, 40, 217, 0.35);
+        background: var(--surface);
+        color: var(--violet);
+        cursor: pointer;
+        white-space: nowrap;
+        box-shadow: var(--shadow);
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease,
+          transform 0.12s ease;
+      }
+
+      .btn-cari-listesi:hover:not(:disabled) {
+        background: var(--violet-soft);
+        border-color: rgba(109, 40, 217, 0.5);
+        transform: translateY(-1px);
+      }
+
+      .btn-cari-listesi:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      .btn-cari-listesi.btn-gecmis-faturalar {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+      }
+
+      .gecmis-kabul-bekleyen-rozet {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 1.35rem;
+        height: 1.35rem;
+        padding: 0 0.35rem;
+        border-radius: 999px;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        line-height: 1;
+        background: rgba(220, 38, 38, 0.14);
+        color: #b91c1c;
+        border: 1px solid rgba(220, 38, 38, 0.35);
+      }
+
+      .gecmis-kabul-bekleyen-rozet[hidden] {
+        display: none !important;
+      }
+
+      .ozet-kutu-sayac {
+        flex: 0 1 140px;
+        text-align: center;
+      }
+
+      .ozet-kutu-sayac .ozet-kutu-baslik {
+        text-align: center;
+      }
+
+      .ozet-kutu-sayac .ozet-kutu-deger {
+        margin: 0;
+        text-align: center;
+      }
+
+      .grid-wrap {
+        margin-top: 1.75rem;
+      }
+
+      .grid-baslik-kontroller {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        align-items: center;
+      }
+
+      .grid-secim-araclari {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.5rem 0.6rem 0.5rem 0.7rem;
+        border-radius: 14px;
+        border: 2px solid rgba(109, 40, 217, 0.32);
+        background: linear-gradient(
+          145deg,
+          rgba(237, 233, 254, 0.72),
+          rgba(255, 255, 255, 0.94)
+        );
+        box-shadow:
+          0 3px 14px -10px rgba(109, 40, 217, 0.45),
+          0 0 0 1px rgba(255, 255, 255, 0.65) inset;
+      }
+
+      .grid-secim-etiket {
+        font-size: 0.625rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--violet);
+        white-space: nowrap;
+        margin-right: 0.1rem;
+      }
+
+      .btn-grid-secim {
+        font: inherit;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4rem;
+        font-size: 0.8125rem;
+        font-weight: 700;
+        padding: 0.55rem 1rem;
+        min-height: 2.6rem;
+        border-radius: 11px;
+        cursor: pointer;
+        white-space: nowrap;
+        border: 2px solid transparent;
+        transition:
+          transform 0.12s ease,
+          box-shadow 0.15s ease,
+          background 0.15s ease,
+          border-color 0.15s ease;
+      }
+
+      .btn-grid-secim:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.35);
+      }
+
+      .btn-grid-ikon {
+        font-size: 1.05rem;
+        line-height: 1;
+        opacity: 0.95;
+      }
+
+      .btn-grid-secim-sec {
+        background: #fff;
+        border-color: rgba(109, 40, 217, 0.48);
+        color: var(--violet);
+        box-shadow: 0 3px 12px -8px rgba(109, 40, 217, 0.42);
+      }
+
+      .btn-grid-secim-sec:hover:not(:disabled) {
+        background: var(--violet-soft);
+        transform: translateY(-2px);
+        box-shadow: 0 8px 22px -12px rgba(109, 40, 217, 0.48);
+      }
+
+      .btn-grid-secim-kaldir {
+        background: rgba(248, 250, 252, 0.98);
+        border-color: rgba(71, 85, 105, 0.42);
+        color: #334155;
+      }
+
+      .btn-grid-secim-kaldir:hover:not(:disabled) {
+        background: #f1f5f9;
+        border-color: #475569;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 18px -12px rgba(15, 23, 42, 0.22);
+      }
+
+      .btn-grid-secim-kaldir:focus-visible {
+        box-shadow: 0 0 0 3px rgba(71, 85, 105, 0.35);
+      }
+
+      .btn-grid-secim:disabled {
+        opacity: 0.52;
+        cursor: not-allowed;
+        transform: none;
+        box-shadow: none;
+      }
+
+      .btn-mikro-toplu-onay {
+        font: inherit;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.45rem;
+        font-size: 0.875rem;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        padding: 0.65rem 1.35rem;
+        min-height: 2.75rem;
+        border-radius: 13px;
+        border: 2px solid rgba(6, 95, 70, 0.52);
+        background: linear-gradient(
+          165deg,
+          #10b981 0%,
+          #059669 40%,
+          #047857 100%
+        );
+        color: #fff;
+        cursor: pointer;
+        white-space: nowrap;
+        box-shadow:
+          0 6px 22px -10px rgba(5, 150, 105, 0.62),
+          0 0 0 1px rgba(255, 255, 255, 0.28) inset;
+        transition:
+          transform 0.12s ease,
+          box-shadow 0.15s ease,
+          filter 0.15s ease;
+      }
+
+      .btn-mikro-toplu-onay-ikincil {
+        margin-left: 0.55rem;
+        border-color: rgba(79, 70, 229, 0.48);
+        background: linear-gradient(
+          165deg,
+          #818cf8 0%,
+          #6366f1 45%,
+          #4f46e5 100%
+        );
+        box-shadow:
+          0 6px 22px -10px rgba(79, 70, 229, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.22) inset;
+      }
+
+      .btn-mikro-toplu-onay-ikincil:hover:not(:disabled) {
+        box-shadow:
+          0 12px 34px -14px rgba(79, 70, 229, 0.62),
+          0 0 0 1px rgba(255, 255, 255, 0.28) inset;
+      }
+
+      .btn-mikro-toplu-onay-ikon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1.35rem;
+        height: 1.35rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.22);
+        font-size: 0.85rem;
+        font-weight: 900;
+        line-height: 1;
+      }
+
+      .btn-mikro-toplu-onay:hover:not(:disabled) {
+        filter: brightness(1.07);
+        transform: translateY(-2px);
+        box-shadow:
+          0 12px 34px -14px rgba(5, 150, 105, 0.72),
+          0 0 0 1px rgba(255, 255, 255, 0.32) inset;
+      }
+
+      .btn-mikro-toplu-onay:active:not(:disabled) {
+        transform: translateY(0);
+      }
+
+      .btn-mikro-toplu-onay:focus-visible {
+        outline: none;
+        box-shadow:
+          0 0 0 3px rgba(16, 185, 129, 0.45),
+          0 6px 22px -10px rgba(5, 150, 105, 0.62),
+          0 0 0 1px rgba(255, 255, 255, 0.28) inset;
+      }
+
+      .btn-mikro-toplu-onay:disabled {
+        opacity: 0.56;
+        cursor: not-allowed;
+        transform: none;
+        filter: none;
+        box-shadow: 0 2px 10px -8px rgba(15, 23, 42, 0.2);
+      }
+
+      .filtre-arac {
+        position: relative;
+        margin-bottom: 1.15rem;
+        border-radius: var(--radius);
+        border: 1px solid rgba(15, 118, 110, 0.14);
+        background: linear-gradient(
+          165deg,
+          rgba(255, 255, 255, 0.98) 0%,
+          #fff 42%,
+          #f8fafc 120%
+        );
+        box-shadow:
+          0 4px 28px -10px rgba(15, 23, 42, 0.1),
+          0 0 0 1px rgba(255, 255, 255, 0.75) inset;
+        overflow: hidden;
+      }
+
+      .filtre-arac::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        background: linear-gradient(
+          180deg,
+          var(--teal-bright),
+          var(--violet)
+        );
+        border-radius: var(--radius) 0 0 var(--radius);
+        pointer-events: none;
+      }
+
+      .filtre-sapka {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.85rem;
+        padding: 1rem 1.35rem 0.95rem 1.55rem;
+        background: linear-gradient(
+          125deg,
+          rgba(204, 251, 241, 0.5) 0%,
+          rgba(237, 233, 254, 0.4) 55%,
+          rgba(248, 250, 252, 0.9) 100%
+        );
+        border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+      }
+
+      .filtre-sapka-ikon {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 2.5rem;
+        height: 2.5rem;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid rgba(15, 118, 110, 0.18);
+        color: var(--teal);
+        font-size: 1.25rem;
+        line-height: 1;
+        box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.12);
+      }
+
+      .filtre-sapka-metin {
+        min-width: 0;
+        padding-top: 0.08rem;
+      }
+
+      .filtre-sapka-baslik {
+        margin: 0;
+        font-size: 0.9375rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+      }
+
+      .filtre-sapka-aciklama {
+        margin: 0.2rem 0 0;
+        font-size: 0.78rem;
+        line-height: 1.45;
+        color: var(--muted);
+        font-weight: 500;
+        max-width: 36rem;
+      }
+
+      .filtre-govde {
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+        gap: 1rem 1rem;
+        padding: 1.2rem 1.35rem 1.3rem 1.55rem;
+        align-items: end;
+      }
+
+      @media (max-width: 900px) {
+        .filtre-govde {
+          grid-template-columns: 1fr 1fr;
+        }
+
+        .filtre-etiket-genis {
+          grid-column: 1 / -1;
+        }
+
+        .filtre-temizle {
+          grid-column: 1 / -1;
+          justify-self: stretch;
+        }
+      }
+
+      @media (max-width: 520px) {
+        .filtre-govde {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .filtre-etiket {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: #475569;
+      }
+
+      .filtre-etiket-genis {
+        min-width: 0;
+      }
+
+      .filtre-arama-wrap {
+        position: relative;
+        display: block;
+      }
+
+      .filtre-arama-wrap::before {
+        content: "";
+        position: absolute;
+        left: 0.85rem;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 1.15rem;
+        height: 1.15rem;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='7.5' cy='7.5' r='4.5'/%3E%3Cpath d='M12 12 16 16'/%3E%3C/svg%3E")
+          center / contain no-repeat;
+        pointer-events: none;
+        opacity: 0.9;
+      }
+
+      .filtre-input,
+      .filtre-select {
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 500;
+        width: 100%;
+        min-height: 2.65rem;
+        padding: 0.55rem 0.8rem;
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        background: #fff;
+        color: var(--text);
+        text-transform: none;
+        letter-spacing: normal;
+        min-width: 0;
+        transition:
+          border-color 0.15s ease,
+          box-shadow 0.15s ease,
+          background 0.15s ease;
+      }
+
+      .filtre-input.filtre-input-arama {
+        padding-left: 2.55rem;
+      }
+
+      .filtre-input:hover,
+      .filtre-select:hover {
+        border-color: #cbd5e1;
+      }
+
+      .filtre-input:focus {
+        outline: none;
+        border-color: rgba(15, 118, 110, 0.45);
+        box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.2);
+        background: #fff;
+      }
+
+      .filtre-select:focus {
+        outline: none;
+        border-color: rgba(109, 40, 217, 0.4);
+        box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.12);
+      }
+
+      .filtre-select {
+        appearance: none;
+        padding-right: 2.25rem;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 0.65rem center;
+        background-color: #fff;
+        cursor: pointer;
+      }
+
+      .filtre-input::placeholder {
+        color: #94a3b8;
+        font-weight: 400;
+      }
+
+      .filtre-temizle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem;
+        font: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.58rem 1.1rem;
+        min-height: 2.65rem;
+        border-radius: 11px;
+        border: 1px solid rgba(15, 118, 110, 0.25);
+        background: linear-gradient(180deg, #fff, #f0fdfa);
+        color: var(--teal);
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          transform 0.12s ease,
+          box-shadow 0.15s ease,
+          border-color 0.15s ease,
+          background 0.15s ease;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      }
+
+      .filtre-temizle::before {
+        content: "↺";
+        font-size: 1rem;
+        line-height: 1;
+        opacity: 0.85;
+      }
+
+      .filtre-temizle:hover {
+        border-color: rgba(15, 118, 110, 0.45);
+        background: linear-gradient(180deg, #ecfdf5, #ccfbf1);
+        box-shadow: 0 4px 14px -6px rgba(15, 118, 110, 0.35);
+        transform: translateY(-1px);
+      }
+
+      .filtre-temizle:active {
+        transform: translateY(0);
+      }
+
+      .filtre-bos {
+        margin: 0 0 1rem;
+        padding: 1.35rem 1.5rem;
+        text-align: center;
+        font-size: 0.875rem;
+        line-height: 1.5;
+        font-weight: 500;
+        color: #64748b;
+        background: linear-gradient(180deg, #f8fafc, #f1f5f9);
+        border-radius: var(--radius-sm);
+        border: 1px dashed rgba(100, 116, 139, 0.35);
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset;
+      }
+
+      .filtre-bos[hidden] {
+        display: none !important;
+      }
+
+      .analiz-panel {
+        margin-top: 1.5rem;
+        border-radius: var(--radius);
+        border: 1px solid rgba(109, 40, 217, 0.22);
+        background: linear-gradient(
+          155deg,
+          rgba(250, 245, 255, 0.97) 0%,
+          #fff 42%,
+          rgba(240, 253, 250, 0.85) 100%
+        );
+        box-shadow:
+          0 8px 36px -14px rgba(91, 33, 182, 0.25),
+          0 0 0 1px rgba(255, 255, 255, 0.75) inset;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .analiz-panel::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        background: linear-gradient(180deg, var(--violet), var(--teal-bright));
+        border-radius: var(--radius) 0 0 var(--radius);
+        pointer-events: none;
+      }
+
+      .analiz-panel[hidden] {
+        display: none !important;
+      }
+
+      .analiz-sapka {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.85rem;
+        padding: 1rem 1.35rem 0.85rem 1.55rem;
+        border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+        background: linear-gradient(
+          125deg,
+          rgba(237, 233, 254, 0.65) 0%,
+          rgba(204, 251, 241, 0.35) 100%
+        );
+      }
+
+      .analiz-sapka-ikon {
+        flex-shrink: 0;
+        width: 2.4rem;
+        height: 2.4rem;
+        border-radius: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.9);
+        border: 1px solid rgba(109, 40, 217, 0.2);
+        font-size: 1.2rem;
+        line-height: 1;
+        box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.15);
+      }
+
+      .analiz-sapka-baslik {
+        margin: 0;
+        font-size: 1.0625rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+      }
+
+      .analiz-sapka-alt {
+        margin: 0.35rem 0 0;
+        font-size: 0.8125rem;
+        line-height: 1.55;
+        color: var(--muted);
+        font-weight: 500;
+        max-width: 46rem;
+      }
+
+      .analiz-govde {
+        padding: 1.05rem 1.35rem 1.35rem 1.55rem;
+      }
+
+      .analiz-net-aciklama {
+        margin: 0 0 1rem;
+        padding: 0.85rem 1rem;
+        border-radius: var(--radius-sm);
+        background: #f8fafc;
+        border: 1px solid var(--border);
+        font-size: 0.8125rem;
+        line-height: 1.55;
+        color: #475569;
+      }
+
+      .analiz-net-aciklama strong {
+        color: var(--text);
+      }
+
+      .analiz-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+        gap: 0.65rem;
+        margin-bottom: 1.15rem;
+      }
+
+      .analiz-kpi {
+        padding: 0.75rem 0.85rem;
+        border-radius: var(--radius-sm);
+        background: #fff;
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+      }
+
+      .analiz-kpi-etiket {
+        display: block;
+        font-size: 0.65rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #64748b;
+        margin-bottom: 0.35rem;
+        line-height: 1.3;
+      }
+
+      .analiz-kpi-deger {
+        font-size: 1.25rem;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
+        word-break: break-word;
+      }
+
+      .analiz-kpi-deger-tutar {
+        color: var(--teal);
+        font-size: 1.1rem;
+      }
+
+      .analiz-kpi-not {
+        display: block;
+        margin-top: 0.35rem;
+        font-size: 0.68rem;
+        line-height: 1.4;
+        color: #94a3b8;
+        font-weight: 500;
+      }
+
+      .analiz-bolum {
+        margin-top: 1.15rem;
+        padding-top: 1rem;
+        border-top: 1px solid rgba(226, 232, 240, 0.95);
+      }
+
+      .analiz-bolum:first-of-type {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: none;
+      }
+
+      .analiz-bolum-baslik {
+        margin: 0 0 0.35rem;
+        font-size: 0.9375rem;
+        font-weight: 700;
+        color: var(--text);
+        letter-spacing: -0.02em;
+      }
+
+      .analiz-bolum-alt {
+        margin: 0 0 0.65rem;
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        color: var(--muted);
+        font-weight: 500;
+        max-width: 52rem;
+      }
+
+      .analiz-paragraf-kutu {
+        margin: 0 0 0.75rem;
+        padding: 0.65rem 0.85rem;
+        border-radius: var(--radius-sm);
+        background: rgba(204, 251, 241, 0.35);
+        border: 1px solid rgba(15, 118, 110, 0.18);
+        font-size: 0.8125rem;
+        line-height: 1.55;
+        color: #334155;
+      }
+
+      .analiz-paragraf-kutu strong {
+        color: #0f766e;
+      }
+
+      .analiz-tablo-wrap {
+        overflow-x: auto;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: #fff;
+        margin-top: 0.35rem;
+      }
+
+      .analiz-tablo {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.78rem;
+      }
+
+      .analiz-tablo th,
+      .analiz-tablo td {
+        padding: 0.55rem 0.65rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      .analiz-tablo th {
+        background: #f8fafc;
+        font-weight: 700;
+        color: #64748b;
+        white-space: nowrap;
+      }
+
+      .analiz-tablo th.num {
+        text-align: right;
+      }
+
+      .analiz-tablo td.num {
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        white-space: nowrap;
+      }
+
+      .analiz-tablo tbody tr:last-child td {
+        border-bottom: none;
+      }
+
+      .analiz-tablo .col-urun {
+        min-width: 160px;
+        max-width: 280px;
+        word-break: break-word;
+      }
+
+      .analiz-durum {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem 1rem;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--violet);
+      }
+
+      .analiz-durum[hidden] {
+        display: none !important;
+      }
+
+      .analiz-durum-metin {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+      }
+
+      .analiz-nabiz {
+        width: 0.45rem;
+        height: 0.45rem;
+        border-radius: 50%;
+        background: var(--teal-bright);
+        box-shadow: 0 0 0 0 rgba(20, 184, 166, 0.45);
+        animation: analiz-nabiz 1.35s ease-out infinite;
+      }
+
+      @keyframes analiz-nabiz {
+        0% {
+          transform: scale(1);
+          box-shadow: 0 0 0 0 rgba(20, 184, 166, 0.45);
+        }
+        70% {
+          transform: scale(1.15);
+          box-shadow: 0 0 0 10px rgba(20, 184, 166, 0);
+        }
+        100% {
+          transform: scale(1);
+          box-shadow: 0 0 0 0 rgba(20, 184, 166, 0);
+        }
+      }
+
+      .analiz-ilerleme {
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .analiz-icerik {
+        margin-top: 0.85rem;
+      }
+
+      .analiz-icerik[hidden] {
+        display: none !important;
+      }
+
+      .analiz-paragraf {
+        margin: 0 0 0.85rem;
+        font-size: 0.875rem;
+        line-height: 1.65;
+        color: #334155;
+        font-weight: 450;
+      }
+
+      .analiz-paragraf:last-child {
+        margin-bottom: 0;
+      }
+
+      .analiz-paragraf strong {
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .analiz-liste {
+        margin: 0.35rem 0 0;
+        padding-left: 1.15rem;
+        font-size: 0.84rem;
+        line-height: 1.55;
+        color: #475569;
+      }
+
+      .analiz-liste li {
+        margin-bottom: 0.35rem;
+      }
+
+      .analiz-liste li:last-child {
+        margin-bottom: 0;
+      }
+
+      #filtre-panel[hidden] {
+        display: none !important;
+      }
+
+      .grid-baslik {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 1rem;
+        flex-wrap: wrap;
+      }
+
+      .grid-baslik h2 {
+        margin: 0;
+        font-size: 0.82rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--muted);
+      }
+
+      #fatura-grid,
+      #fatura-grid-coklu-irsaliye,
+      #fatura-grid-irsaliyesiz {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+        gap: 1rem;
+      }
+
+      #fatura-grid-coklu-irsaliye-wrap,
+      #fatura-grid-irsaliyesiz-wrap {
+        margin-top: 2rem;
+        padding-top: 1.25rem;
+        border-top: 2px dashed #cbd5e1;
+      }
+
+      #fatura-grid-coklu-irsaliye-wrap[hidden],
+      #fatura-grid-irsaliyesiz-wrap[hidden] {
+        display: none !important;
+      }
+
+      .fatura-kart-coklu-irsaliye {
+        border-color: #6366f1;
+        background: linear-gradient(180deg, #eef2ff 0%, #fff 48%);
+      }
+
+      .fatura-kart-coklu-rozet {
+        display: inline-block;
+        margin-bottom: 0.35rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #3730a3;
+        background: #e0e7ff;
+        border: 1px solid #a5b4fc;
+      }
+
+      .fatura-kart-irsaliyesiz {
+        border-color: #94a3b8;
+        background: linear-gradient(180deg, #f8fafc 0%, #fff 42%);
+      }
+
+      .fatura-kart-irsaliyesiz .fatura-kart-kabul {
+        margin-top: 0.35rem;
+      }
+
+      #fatura-grid[hidden],
+      #empty-state[hidden] {
+        display: none !important;
+      }
+
+      .fatura-kart {
+        position: relative;
+        border-radius: var(--radius);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+        transition:
+          box-shadow 0.2s ease,
+          transform 0.2s ease;
+      }
+
+      .fatura-kart::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        background: linear-gradient(180deg, var(--teal-bright), var(--teal));
+        border-radius: var(--radius) 0 0 var(--radius);
+      }
+
+      .fatura-kart:hover {
+        box-shadow: var(--shadow-lg);
+        transform: translateY(-2px);
+      }
+
+      .fatura-kart-inner {
+        padding: 1.15rem 1.15rem 1.15rem 1.35rem;
+      }
+
+      .fatura-aksiyonlar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-top: 1rem;
+        padding-top: 0.85rem;
+        border-top: 1px solid var(--border);
+      }
+
+      .fatura-btn {
+        flex: 1;
+        min-width: 5.25rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        font-family: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease;
+      }
+
+      .fatura-btn-pdf {
+        background: linear-gradient(180deg, #f0fdfa, #fff);
+        border-color: rgba(15, 118, 110, 0.35);
+        color: var(--teal);
+      }
+
+      .fatura-btn-pdf:hover {
+        background: #ecfdf5;
+      }
+
+      .fatura-btn-xml {
+        background: #f5f3ff;
+        border-color: rgba(109, 40, 217, 0.35);
+        color: var(--violet);
+      }
+
+      .fatura-btn-xml:hover {
+        background: #ede9fe;
+      }
+
+      .fatura-btn-irsaliye {
+        background: linear-gradient(180deg, #fffbeb, #fff);
+        border-color: rgba(180, 83, 9, 0.38);
+        color: #b45309;
+      }
+
+      .fatura-btn-irsaliye:hover {
+        background: #fef3c7;
+      }
+
+      .fatura-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .fatura-tip {
+        display: inline-block;
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 0.28rem 0.6rem;
+        border-radius: 6px;
+        margin-bottom: 0.65rem;
+      }
+
+      .tip-temel {
+        background: var(--teal-soft);
+        color: #0f766e;
+      }
+
+      .tip-ticari {
+        background: var(--violet-soft);
+        color: var(--violet);
+      }
+
+      .tip-diger {
+        background: #f1f5f9;
+        color: var(--muted);
+      }
+
+      .fatura-no {
+        margin: 0;
+        font-size: 1.125rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
+        word-break: break-all;
+      }
+
+      .fatura-cari {
+        margin: 0.55rem 0 0;
+        font-size: 0.875rem;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      .fatura-kart-ek {
+        margin: 0.35rem 0 0;
+        font-size: 0.78rem;
+        line-height: 1.38;
+        font-weight: 600;
+        color: #0d9488;
+        word-break: break-word;
+      }
+
+      .fatura-kart-ek-beklemede {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .fatura-kart-ek-bos {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .fatura-kart-ek-uyari {
+        color: #b45309;
+        font-weight: 600;
+      }
+
+      .bos {
+        text-align: center;
+        padding: 3rem 1.5rem;
+        border-radius: var(--radius);
+        border: 2px dashed var(--border);
+        background: rgba(255, 255, 255, 0.6);
+      }
+
+      .bos p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+
+      .bos a {
+        display: inline-block;
+        margin-top: 1rem;
+        color: var(--teal);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .bos a:hover {
+        text-decoration: underline;
+      }
+
+      .fatura-kart-irsaliye-durum {
+        margin: 0.35rem 0 0;
+        font-size: 0.72rem;
+        line-height: 1.35;
+        font-weight: 600;
+        color: #92400e;
+        word-break: break-word;
+      }
+
+      .fatura-kart-irsaliye-durum-hata {
+        color: #b91c1c;
+      }
+
+      .fatura-kart-kabul {
+        margin: 0.45rem 0 0;
+        padding: 0.65rem 0.75rem;
+        border-radius: 12px;
+        border: 2px solid rgba(13, 148, 136, 0.4);
+        background: linear-gradient(
+          165deg,
+          rgba(240, 253, 250, 0.88),
+          rgba(255, 255, 255, 0.75)
+        );
+        box-shadow: 0 4px 18px -12px rgba(15, 118, 110, 0.35);
+      }
+
+      .fatura-kart-kabul[hidden] {
+        display: none !important;
+      }
+
+      .fatura-kart-kabul-metin {
+        margin: 0 0 0.45rem;
+        font-size: 0.72rem;
+        line-height: 1.35;
+        font-weight: 600;
+        color: #0f766e;
+      }
+
+      .fatura-kart-kabul-sec-etiket {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        margin: 0 0 0.55rem;
+        padding: 0.52rem 0.65rem;
+        border-radius: 10px;
+        border: 2px dashed rgba(109, 40, 217, 0.38);
+        background: rgba(255, 255, 255, 0.92);
+        font-size: 0.78rem;
+        font-weight: 700;
+        line-height: 1.35;
+        color: #5b21b6;
+        cursor: pointer;
+        user-select: none;
+        transition:
+          border-color 0.15s ease,
+          background 0.15s ease,
+          box-shadow 0.15s ease;
+      }
+
+      .fatura-kart-kabul-sec-etiket:hover {
+        border-color: rgba(109, 40, 217, 0.55);
+        background: #faf5ff;
+        box-shadow: 0 2px 12px -8px rgba(109, 40, 217, 0.35);
+      }
+
+      .fatura-kart-kabul-sec-etiket input[type="checkbox"] {
+        width: 1.2rem;
+        height: 1.2rem;
+        margin: 0;
+        flex-shrink: 0;
+        accent-color: var(--violet);
+        cursor: pointer;
+      }
+
+      .fatura-btn-kabul {
+        flex: 1 1 100%;
+        min-height: 2.65rem;
+        font-size: 0.875rem;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        background: linear-gradient(
+          165deg,
+          #10b981 0%,
+          #059669 45%,
+          #047857 100%
+        );
+        border: 2px solid rgba(6, 95, 70, 0.48);
+        color: #fff;
+        box-shadow:
+          0 5px 16px -10px rgba(5, 150, 105, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+      }
+
+      .fatura-btn-kabul:hover:not(:disabled) {
+        filter: brightness(1.06);
+        border-color: rgba(6, 95, 70, 0.55);
+      }
+
+      .fatura-btn-kabul:focus-visible {
+        outline: none;
+        box-shadow:
+          0 0 0 3px rgba(16, 185, 129, 0.45),
+          0 5px 16px -10px rgba(5, 150, 105, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+      }
+
+      .fatura-btn-kabul:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        filter: grayscale(0.25);
+      }
+
+      .fatura-kart-hint {
+        margin: 0.75rem 0 0;
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--teal);
+        opacity: 0.9;
+      }
+
+      .pdf-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+      }
+
+      .pdf-modal[hidden] {
+        display: none !important;
+      }
+
+      .pdf-modal-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(4px);
+      }
+
+      .pdf-modal-panel {
+        position: relative;
+        z-index: 1;
+        width: min(96vw, 960px);
+        height: min(90vh, 820px);
+        background: var(--surface);
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-lg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .pdf-modal-bar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.75rem 1rem;
+        border-bottom: 1px solid var(--border);
+        background: #f8fafc;
+      }
+
+      .pdf-modal-bar h2 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+      }
+
+      .pdf-modal-kapat {
+        padding: 0.45rem 1rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        font-family: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .pdf-modal-kapat:hover {
+        background: #f1f5f9;
+      }
+
+      .pdf-modal-body {
+        flex: 1;
+        position: relative;
+        min-height: 0;
+        background: #525659;
+      }
+
+      .pdf-yukleniyor {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+        font-weight: 600;
+        color: #fff;
+        background: rgba(15, 23, 42, 0.35);
+        z-index: 2;
+      }
+
+      .pdf-yukleniyor[hidden] {
+        display: none !important;
+      }
+
+      .pdf-cerceve {
+        width: 100%;
+        height: 100%;
+        border: none;
+        display: block;
+      }
+
+      .xml-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 1010;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+      }
+
+      .xml-modal[hidden] {
+        display: none !important;
+      }
+
+      .xml-modal-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.5);
+        backdrop-filter: blur(4px);
+      }
+
+      .xml-modal-panel {
+        position: relative;
+        z-index: 1;
+        width: min(98vw, 920px);
+        height: min(92vh, 900px);
+        background: var(--surface);
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-lg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .xml-modal-bar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.75rem 1rem;
+        border-bottom: 1px solid var(--border);
+        background: #faf5ff;
+      }
+
+      .xml-modal-bar h2 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--violet);
+      }
+
+      .xml-modal-body {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        background: #f8fafc;
+      }
+
+      .xml-yukleniyor {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+        font-weight: 600;
+        color: var(--muted);
+        background: rgba(248, 250, 252, 0.92);
+        z-index: 2;
+      }
+
+      .xml-yukleniyor[hidden] {
+        display: none !important;
+      }
+
+      .kalem-panel {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        padding: 0.85rem 1rem 1rem;
+        overflow: hidden;
+      }
+
+      .kalem-panel[hidden] {
+        display: none !important;
+      }
+
+      .kalem-ozet {
+        margin: 0;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .xml-ebelge-kimlik-ozet {
+        margin: 0 0 0.35rem;
+        font-size: 0.72rem;
+        line-height: 1.45;
+        color: var(--muted);
+        word-break: break-word;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      }
+
+      .irsaliye-satir {
+        margin: 0;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: #0d9488;
+        line-height: 1.4;
+      }
+
+      .irsaliye-satir[hidden] {
+        display: none !important;
+      }
+
+      .sube-satir-uyari {
+        color: #b45309;
+        font-weight: 600;
+      }
+
+      .kalem-table-wrap {
+        flex: 1;
+        min-height: 120px;
+        overflow: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+      }
+
+      .kalem-tablosu {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.78rem;
+      }
+
+      .kalem-tablosu th,
+      .kalem-tablosu td {
+        padding: 0.55rem 0.65rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      .kalem-tablosu th {
+        position: sticky;
+        top: 0;
+        background: #f1f5f9;
+        font-weight: 600;
+        color: var(--muted);
+        z-index: 1;
+        white-space: nowrap;
+      }
+
+      .kalem-tablosu tbody tr:hover td {
+        background: #f8fafc;
+      }
+
+      .kalem-tablosu .num {
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
+      .kalem-tablosu .col-urun {
+        min-width: 180px;
+        max-width: 320px;
+      }
+
+      .kalem-tablosu .col-xml-guid {
+        min-width: 160px;
+        max-width: 280px;
+        font-size: 0.68rem;
+        line-height: 1.35;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+      }
+
+      .cari-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 1020;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+      }
+
+      .cari-modal[hidden] {
+        display: none !important;
+      }
+
+      .cari-modal-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.5);
+        backdrop-filter: blur(4px);
+      }
+
+      .cari-modal-panel {
+        position: relative;
+        z-index: 1;
+        width: min(98vw, 960px);
+        height: min(92vh, 880px);
+        background: var(--surface);
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-lg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .cari-modal-bar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.75rem 1rem;
+        border-bottom: 1px solid var(--border);
+        background: linear-gradient(180deg, #ecfdf5, #f8fafc);
+      }
+
+      .cari-modal-bar h2 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--teal);
+      }
+
+      .cari-modal-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+        padding: 0.85rem 1rem 1rem;
+        background: #f8fafc;
+      }
+
+      .cari-modal-aciklama {
+        margin: 0;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      .cari-modal-aciklama code {
+        font-size: 0.78em;
+        padding: 0.12rem 0.35rem;
+        border-radius: 6px;
+        background: var(--teal-soft);
+        color: var(--teal);
+      }
+
+      .cari-modal-arac {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .cari-modal-arac input[type="search"] {
+        flex: 1 1 180px;
+        min-width: 0;
+        font: inherit;
+        font-size: 0.875rem;
+        padding: 0.45rem 0.65rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .cari-modal-arac input[type="search"]:focus {
+        outline: none;
+        border-color: rgba(15, 118, 110, 0.45);
+        box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.18);
+      }
+
+      .gecmis-modal-arac-satir {
+        align-items: flex-end;
+      }
+
+      .gecmis-filtre-etiket {
+        display: flex;
+        flex-direction: column;
+        gap: 0.28rem;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: #64748b;
+      }
+
+      .gecmis-filtre-etiket .filtre-select {
+        min-width: 240px;
+      }
+
+      .btn-cari-modal-ikincil {
+        font: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.45rem 0.85rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        cursor: pointer;
+      }
+
+      .btn-cari-modal-ikincil:hover:not(:disabled) {
+        background: #f1f5f9;
+      }
+
+      .btn-cari-modal-ikincil:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      .cari-modal-durum {
+        margin: 0;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: #b45309;
+        min-height: 1.25rem;
+      }
+
+      .cari-modal-durum.cari-modal-durum-uyari {
+        color: #b45309;
+      }
+
+      .cari-modal-durum.cari-modal-durum-tamam {
+        color: var(--teal);
+        font-weight: 600;
+      }
+
+      .cari-yukleniyor {
+        margin: 0;
+        padding: 1rem;
+        text-align: center;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .cari-yukleniyor[hidden] {
+        display: none !important;
+      }
+
+      .cari-table-wrap {
+        flex: 1;
+        min-height: 140px;
+        overflow: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+      }
+
+      .cari-tablosu {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8125rem;
+      }
+
+      .cari-tablosu th,
+      .cari-tablosu td {
+        padding: 0.45rem 0.65rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      .cari-tablosu th {
+        position: sticky;
+        top: 0;
+        background: #f1f5f9;
+        font-weight: 700;
+        color: var(--text);
+        z-index: 1;
+      }
+
+      .cari-tablosu tbody tr:hover td {
+        background: rgba(20, 184, 166, 0.06);
+      }
+
+      .cari-tablosu .col-kod {
+        font-family: ui-monospace, monospace;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .cari-tablosu .col-stok-guid {
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+        font-size: 0.78rem;
+        word-break: break-all;
+        color: #334155;
+        max-width: min(28rem, 42vw);
+      }
+
+      .gecmis-modal-genis {
+        width: min(98vw, 1080px);
+      }
+
+      /* Geçmiş faturalar: tüm içerik gövdede tek dikey kaydırma (sağda çubuk) */
+      #gecmis-modal .cari-modal-body {
+        overflow-y: auto;
+        overflow-x: auto;
+        scrollbar-gutter: stable;
+        scrollbar-width: auto;
+        scrollbar-color: #64748b #e2e8f0;
+      }
+
+      #gecmis-modal .gecmis-tablosu-wrap.cari-table-wrap {
+        flex: 0 0 auto;
+        overflow: visible;
+        min-height: 140px;
+      }
+
+      #gecmis-modal .gecmis-detay-kalem-wrap {
+        max-height: none;
+        overflow: visible;
+      }
+
+      #gecmis-modal .cari-modal-body::-webkit-scrollbar {
+        width: 12px;
+      }
+
+      #gecmis-modal .cari-modal-body::-webkit-scrollbar-track {
+        background: #e2e8f0;
+        border-radius: 6px;
+      }
+
+      #gecmis-modal .cari-modal-body::-webkit-scrollbar-thumb {
+        background: #64748b;
+        border-radius: 6px;
+        border: 2px solid #e2e8f0;
+      }
+
+      #gecmis-modal .cari-modal-body::-webkit-scrollbar-thumb:hover {
+        background: #475569;
+      }
+
+      /* Kabul tamamlandı özeti: uzun içerik taşmasın, gövde dikey kaydırılsın */
+      #kabul-ozet-modal .cari-modal-body {
+        overflow-y: auto;
+        overflow-x: auto;
+        scrollbar-gutter: stable;
+        scrollbar-width: auto;
+        scrollbar-color: #64748b #e2e8f0;
+      }
+
+      #kabul-ozet-modal .cari-modal-body::-webkit-scrollbar {
+        width: 12px;
+      }
+
+      #kabul-ozet-modal .cari-modal-body::-webkit-scrollbar-track {
+        background: #e2e8f0;
+        border-radius: 6px;
+      }
+
+      #kabul-ozet-modal .cari-modal-body::-webkit-scrollbar-thumb {
+        background: #64748b;
+        border-radius: 6px;
+        border: 2px solid #e2e8f0;
+      }
+
+      #kabul-ozet-modal .cari-modal-body::-webkit-scrollbar-thumb:hover {
+        background: #475569;
+      }
+
+      #stok-kaydet-onay-modal .cari-modal-panel {
+        max-width: 34rem;
+      }
+
+      .stok-kaydet-onay-form {
+        display: grid;
+        gap: 0.65rem 0.85rem;
+        margin-top: 0.5rem;
+      }
+
+      .stok-kaydet-onay-form label {
+        display: grid;
+        gap: 0.25rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #334155;
+      }
+
+      .stok-kaydet-onay-form input,
+      .stok-kaydet-onay-form select {
+        font: inherit;
+        padding: 0.45rem 0.55rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        background: #fff;
+      }
+
+      .stok-kaydet-onay-form input:focus,
+      .stok-kaydet-onay-form select:focus {
+        outline: 2px solid #3b82f6;
+        outline-offset: 1px;
+      }
+
+      .stok-kaydet-onay-muh {
+        margin-top: 0.35rem;
+        padding: 0.55rem 0.65rem;
+        border-radius: 6px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        font-size: 0.78rem;
+        color: #475569;
+        line-height: 1.45;
+      }
+
+      .stok-kaydet-onay-arac {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-top: 1rem;
+        justify-content: flex-end;
+      }
+
+      .btn-stok-kaydet-onayla {
+        padding: 0.5rem 1.1rem;
+        border: none;
+        border-radius: 8px;
+        background: #16a34a;
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .btn-stok-kaydet-onayla:hover {
+        background: #15803d;
+      }
+
+      .btn-stok-kaydet-iptal {
+        padding: 0.5rem 1rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        background: #fff;
+        color: #334155;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .btn-stok-kaydet-iptal:hover {
+        background: #f1f5f9;
+      }
+
+      #stok-kaydet-onay-baglam {
+        font-size: 0.85rem;
+        color: #475569;
+        line-height: 1.45;
+        margin: 0;
+      }
+
+      .gecmis-detay-panel {
+        margin-top: 0.85rem;
+        padding: 0.75rem 1rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: #fff;
+      }
+
+      .gecmis-detay-panel[hidden] {
+        display: none !important;
+      }
+
+      .gecmis-detay-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.5rem;
+      }
+
+      .gecmis-detay-bar span {
+        font-size: 0.8125rem;
+        font-weight: 700;
+        color: var(--teal);
+      }
+
+      .gecmis-detay-ozet-wrap {
+        margin-bottom: 0.65rem;
+      }
+
+      .gecmis-detay-alt-bolum {
+        margin-top: 0.35rem;
+      }
+
+      .gecmis-detay-alt-bolum[hidden] {
+        display: none !important;
+      }
+
+      .gecmis-detay-dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 38%) 1fr;
+        gap: 0.35rem 0.85rem;
+        align-items: baseline;
+      }
+
+      .gecmis-detay-dl dt {
+        margin: 0;
+        font-weight: 700;
+        font-size: 0.78rem;
+        color: var(--teal);
+      }
+
+      .gecmis-detay-dl dd {
+        margin: 0;
+        word-break: break-word;
+        font-size: 0.8125rem;
+      }
+
+      .gecmis-detay-hata {
+        color: #b91c1c;
+        font-weight: 600;
+        margin: 0 0 0.5rem;
+        font-size: 0.875rem;
+      }
+
+      .gecmis-detay-pdf-durum {
+        margin: 0 0 0.45rem;
+        font-size: 0.8125rem;
+        color: var(--muted);
+      }
+
+      .gecmis-detay-pdf-durum.gecmis-detay-hata {
+        color: #b91c1c;
+      }
+
+      .gecmis-detay-pdf-wrap {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+        background: #f8fafc;
+        margin-bottom: 1rem;
+      }
+
+      .gecmis-detay-pdf-iframe {
+        display: block;
+        width: 100%;
+        height: min(52vh, 480px);
+        border: none;
+        background: #fff;
+      }
+
+      .gecmis-detay-kalem-baslik {
+        margin: 0 0 0.45rem;
+        font-size: 0.91rem;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .gecmis-detay-kalem-wrap {
+        max-height: min(38vh, 320px);
+        overflow: auto;
+      }
+
+      .gecmis-detay-kalem-tablo {
+        font-size: 0.8125rem;
+      }
+
+      .gecmis-detay-bos-huc {
+        text-align: center;
+        color: var(--muted);
+        padding: 0.85rem !important;
+      }
+
+      .kabul-ozet-banner {
+        padding: 0.65rem 0.85rem;
+        margin-bottom: 1rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid rgba(13, 148, 136, 0.35);
+        background: linear-gradient(
+          135deg,
+          rgba(240, 253, 250, 0.95) 0%,
+          rgba(255, 255, 255, 0.98) 100%
+        );
+        font-size: 0.875rem;
+        line-height: 1.5;
+        color: var(--text);
+      }
+
+      .kabul-ozet-banner strong {
+        display: inline;
+        color: var(--teal);
+      }
+
+      .kabul-ozet-bolum {
+        margin-bottom: 1.15rem;
+        padding-bottom: 0.85rem;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .kabul-ozet-bolum:last-of-type {
+        border-bottom: none;
+      }
+
+      .kabul-ozet-bolum-baslik {
+        margin: 0 0 0.45rem;
+        font-size: 0.94rem;
+        font-weight: 800;
+        color: var(--text);
+      }
+
+      .kabul-ozet-bolum-aciklama {
+        margin: 0 0 0.65rem;
+        font-size: 0.8125rem;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+
+      .kabul-ozet-mini-tablo {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8125rem;
+      }
+
+      .kabul-ozet-mini-tablo th,
+      .kabul-ozet-mini-tablo td {
+        border: 1px solid var(--border);
+        padding: 0.4rem 0.55rem;
+        text-align: left;
+      }
+
+      .kabul-ozet-mini-tablo thead th {
+        background: #f1f5f9;
+        font-weight: 700;
+        font-size: 0.76rem;
+      }
+
+      .kabul-ozet-mini-tablo.kabul-ozet-stok-vurgu tbody td:first-child {
+        background: rgba(240, 253, 250, 0.65);
+      }
+
+      .kabul-ozet-bos {
+        margin: 0;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        font-style: italic;
+      }
+
+      .kabul-ozet-teknik {
+        margin-top: 0.25rem;
+        font-size: 0.8125rem;
+      }
+
+      .kabul-ozet-icerik {
+        font-size: 0.875rem;
+        color: var(--text);
+      }
+
+      .kabul-ozet-baslik-metin {
+        margin: 0 0 0.85rem;
+        line-height: 1.5;
+        color: var(--muted);
+        font-weight: 600;
+      }
+
+      .kabul-ozet-dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 42%) 1fr;
+        gap: 0.4rem 0.85rem;
+        align-items: baseline;
+      }
+
+      .kabul-ozet-dl dt {
+        margin: 0;
+        font-weight: 700;
+        font-size: 0.78rem;
+        color: var(--teal);
+      }
+
+      .kabul-ozet-dl dd {
+        margin: 0;
+        word-break: break-word;
+        font-size: 0.8125rem;
+      }
+
+      .kabul-ozet-adimlar-baslik {
+        margin: 1rem 0 0.35rem;
+        font-size: 0.8125rem;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .kabul-ozet-adimlar {
+        margin: 0 0 0.6rem;
+        padding-left: 1.35rem;
+        line-height: 1.55;
+        font-size: 0.8125rem;
+        color: var(--text);
+      }
+
+      .kabul-ozet-adimlar li {
+        margin-bottom: 0.35rem;
+      }
+
+      /* İvme sohbet paneli */
+      .asistan-fab {
+        position: fixed;
+        bottom: 1.25rem;
+        right: 1.25rem;
+        z-index: 1040;
+        width: 3.5rem;
+        height: 3.5rem;
+        border-radius: 999px;
+        border: 2px solid rgba(255, 255, 255, 0.35);
+        cursor: pointer;
+        font-size: 1.4rem;
+        line-height: 1;
+        background: linear-gradient(
+          145deg,
+          var(--teal-bright) 0%,
+          var(--teal) 42%,
+          #0f766e 100%
+        );
+        color: #fff;
+        box-shadow:
+          0 4px 14px rgba(15, 118, 110, 0.35),
+          0 12px 36px rgba(15, 118, 110, 0.22);
+        transition:
+          transform 0.18s ease,
+          box-shadow 0.18s ease;
+      }
+
+      .asistan-fab:hover {
+        transform: translateY(-2px) scale(1.04);
+        box-shadow:
+          0 8px 22px rgba(15, 118, 110, 0.45),
+          0 18px 44px rgba(15, 118, 110, 0.28);
+      }
+
+      .asistan-fab:active {
+        transform: translateY(0) scale(0.98);
+      }
+
+      .asistan-panel {
+        position: fixed;
+        bottom: 5.35rem;
+        right: 1rem;
+        width: min(460px, calc(100vw - 1.75rem));
+        height: min(78vh, 760px);
+        max-height: calc(100vh - 5.5rem);
+        z-index: 1040;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface);
+        border-radius: 18px;
+        border: 1px solid rgba(226, 232, 240, 0.95);
+        box-shadow:
+          0 4px 6px -1px rgba(15, 23, 42, 0.06),
+          0 24px 48px -12px rgba(15, 23, 42, 0.18);
+        overflow: hidden;
+      }
+
+      .asistan-panel[hidden] {
+        display: none !important;
+      }
+
+      .asistan-panel-bar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.85rem;
+        padding: 1rem 1.05rem 0.95rem;
+        background: linear-gradient(
+          165deg,
+          #f8fafc 0%,
+          #f0fdfa 55%,
+          #ecfeff 100%
+        );
+        border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+      }
+
+      .asistan-panel-bar-sol {
+        display: flex;
+        gap: 0.65rem;
+        align-items: flex-start;
+        min-width: 0;
+      }
+
+      .asistan-panel-bar-ikon {
+        flex-shrink: 0;
+        width: 2.35rem;
+        height: 2.35rem;
+        border-radius: 12px;
+        display: grid;
+        place-items: center;
+        font-size: 1.15rem;
+        background: linear-gradient(135deg, #ccfbf1 0%, #99f6e4 100%);
+        border: 1px solid #5eead4;
+      }
+
+      .asistan-panel-bar h2 {
+        margin: 0;
+        font-size: 1.05rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+      }
+
+      .asistan-panel-bar p {
+        margin: 0.35rem 0 0;
+        font-size: 0.78rem;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      .asistan-panel-bar-kapat {
+        flex-shrink: 0;
+        padding: 0.4rem 0.75rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.85);
+        font-family: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        cursor: pointer;
+        color: var(--text);
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease;
+      }
+
+      .asistan-panel-bar-kapat:hover {
+        background: #fff;
+        border-color: #cbd5e1;
+      }
+
+      /* Orta bölüm: mesajlar + durum (flex ile tam yükseklik, kaydırma tek yerde) */
+      .asistan-sohbet-govde {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .asistan-mesaj-alani {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        scroll-behavior: smooth;
+        padding: 1rem 1rem 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.85rem;
+        background:
+          linear-gradient(180deg, #fafbfc 0%, #f4f4f5 50%, #f8fafc 100%);
+      }
+
+      .asistan-mesaj-alani::-webkit-scrollbar {
+        width: 8px;
+      }
+
+      .asistan-mesaj-alani::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 999px;
+      }
+
+      .asistan-mesaj-alani::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+      }
+
+      .asistan-satir {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        max-width: 100%;
+      }
+
+      .asistan-satir-kullanici {
+        align-self: flex-end;
+        align-items: flex-end;
+      }
+
+      .asistan-satir-asistan {
+        align-self: flex-start;
+        align-items: flex-start;
+      }
+
+      .asistan-satir-sistem {
+        align-self: stretch;
+        align-items: stretch;
+      }
+
+      .asistan-etiket {
+        font-size: 0.6875rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #94a3b8;
+        padding: 0 0.15rem;
+      }
+
+      .asistan-satir-kullanici .asistan-etiket {
+        color: #0f766e;
+      }
+
+      .asistan-baloncuk {
+        max-width: min(100%, 22rem);
+        padding: 0.65rem 0.85rem;
+        border-radius: 14px;
+        font-size: 0.875rem;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      }
+
+      .asistan-baloncuk-kullanici {
+        background: linear-gradient(160deg, #ccfbf1 0%, #99f6e4 100%);
+        color: #0f172a;
+        border: 1px solid rgba(45, 212, 191, 0.65);
+        border-bottom-right-radius: 5px;
+      }
+
+      .asistan-baloncuk-model {
+        background: #ffffff;
+        border: 1px solid var(--border);
+        color: var(--text);
+        border-bottom-left-radius: 5px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+      }
+
+      .asistan-baloncuk-sistem {
+        max-width: none;
+        background: linear-gradient(180deg, #fffbeb 0%, #fef9c3 100%);
+        border: 1px solid #fde047;
+        color: #713f12;
+        font-size: 0.8125rem;
+        border-radius: 12px;
+      }
+
+      .asistan-durum {
+        flex-shrink: 0;
+        padding: 0.45rem 1rem 0.5rem;
+        margin: 0;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--muted);
+        border-top: 1px solid rgba(226, 232, 240, 0.65);
+        background: rgba(248, 250, 252, 0.9);
+        min-height: 1.75rem;
+      }
+
+      .asistan-durum.asistan-durum-hata {
+        color: #b91c1c;
+        background: #fef2f2;
+      }
+
+      .asistan-form {
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        padding: 0.85rem 1rem 1rem;
+        border-top: 1px solid var(--border);
+        background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      }
+
+      .asistan-form-satir {
+        display: flex;
+        gap: 0.55rem;
+        align-items: flex-end;
+      }
+
+      .asistan-form textarea {
+        flex: 1;
+        min-height: 3.25rem;
+        max-height: 140px;
+        resize: vertical;
+        padding: 0.65rem 0.75rem;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        font-family: inherit;
+        font-size: 0.875rem;
+        line-height: 1.45;
+        background: #fff;
+      }
+
+      .asistan-form textarea:focus {
+        outline: none;
+        border-color: var(--teal-bright);
+        box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.18);
+      }
+
+      .asistan-form-ipucu {
+        margin: 0;
+        font-size: 0.6875rem;
+        color: var(--muted);
+        padding-left: 0.15rem;
+      }
+
+      .asistan-form-ipucu kbd {
+        font-family: ui-monospace, monospace;
+        font-size: 0.65rem;
+        padding: 0.08rem 0.28rem;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        background: #f1f5f9;
+      }
+
+      .asistan-gonder {
+        flex-shrink: 0;
+        padding: 0.62rem 1.15rem;
+        border-radius: 12px;
+        border: none;
+        background: linear-gradient(135deg, var(--teal) 0%, #0d9488 100%);
+        color: #fff;
+        font-family: inherit;
+        font-weight: 700;
+        font-size: 0.875rem;
+        cursor: pointer;
+        box-shadow: 0 2px 8px rgba(15, 118, 110, 0.35);
+        transition:
+          transform 0.12s ease,
+          box-shadow 0.12s ease;
+      }
+
+      .asistan-gonder:hover:not(:disabled) {
+        transform: translateY(-1px);
+        box-shadow: 0 4px 14px rgba(15, 118, 110, 0.42);
+      }
+
+      .asistan-gonder:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      .alt-not {
+        margin-top: 2.5rem;
+        text-align: center;
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="ambient" aria-hidden="true"></div>
+    <div class="layout">
+      <div class="ust-bar">
+        <a class="geri" href="index.html"
+          ><span aria-hidden="true">←</span> Girişe dön</a
+        >
+        <div class="ust-bar-sag">
+          <button
+            type="button"
+            class="btn-cari-listesi"
+            id="stok-listesi-ac-btn"
+            disabled
+            title="Önce giriş yapıp listeyi açın"
+          >
+            Stoklar
+          </button>
+          <button
+            type="button"
+            class="btn-cari-listesi btn-gecmis-faturalar"
+            id="gecmis-faturalar-ac-btn"
+            disabled
+            title="Önce giriş yapıp listeyi açın"
+          >
+            Geçmiş faturalar
+            <span
+              id="gecmis-kabul-bekleyen-rozet"
+              class="gecmis-kabul-bekleyen-rozet"
+              hidden
+              aria-live="polite"
+              aria-label="Kabul bekleyen arşiv kaydı sayısı"
+            ></span>
+          </button>
+        </div>
+      </div>
+
+      <header class="sayfa-kahraman">
+        <p class="sayfa-kahraman-etiket">Gelen e-Faturalar</p>
+        <h1 class="sayfa-kahraman-unvan" id="hero-unvan">
+          Yöre Süt Ürünleri Gıda ve İnşaat Pazarlama Sanayi Ticaret A.Ş.
+        </h1>
+        <p class="sayfa-kahraman-aciklama">
+          Aşağıda yalnızca seçili tedarikçi ünvanına ait e-faturalar listelenir.
+          <strong>PDF</strong> görüntüleyebilir,
+          <strong>Kalemler</strong> ile satır detayına bakabilirsiniz. Dönem
+          tarihlerini değiştirip listeyi Mikro üzerinden yeniden çekebilirsiniz.
+        </p>
+        <details class="irsaliye-rehber-details">
+          <summary>İrsaliye güncellemede hangi ID (sth_Guid)?</summary>
+          <div class="irsaliye-rehber-icerik">
+            <p>
+              <strong>IrsaliyeDuzeltV2</strong> içinde yazmanız gereken değer
+              <code>sth_Guid</code>: Mikro’da <strong>o irsaliye evrakına bağlı
+              stok hareket satırının</strong> GUID’idir (<code>STOK_HAREKETLERI</code>
+              benzeri tablo; evrak seri/sıra + satır).
+            </p>
+            <p>
+              <strong>Stoklar</strong> ekranındaki <code>sto_Guid</code> ise
+              <strong>stok kartı</strong> kimliğidir; buraya yazılmaz. Yanlış
+              yazınca Mikro «İrsaliye satırı bulunamadı» der — stok kaydı var
+              olsa bile.
+            </p>
+            <p>
+              <strong>Satır seçimi (otomatik):</strong> Önce SqlVeri’den gelen
+              listede <code>sth_stok_kod</code> ile fatura satırındaki stok kodu
+              eşlenir; olmazsa Xml ile Sql sırası için hesaplanan plan
+              (<code>guidPlan</code>); olmazsa fatura satırı Xml uzantısı / UUID
+              (<code>ublSatirMikroGuidBul</code>). Bulunan kimlik
+              <code>sth_Guid</code> olarak kullanılır.
+            </p>
+            <p>
+              Sql sonucu boş veya çözülemiyorsa irsaliye numarası, Sql filtresi
+              ve <code>sth_evraktip</code> süzgecini sunucu tarafı irsaliye
+              ayarlarından kontrol edin.
+            </p>
+            <p>
+              <strong>Fatura satırı &gt; irsaliye satırı:</strong> Mikro’daki aynı
+              irsaliyede örneğin 7 hareket satırı varken e-faturada 88 kalem olabilir.
+              Uygulama önce SqlVeri’den gelen <code>sth_Guid</code> satırlarını stok kodu
+              ve sırayla eşler; kalem fazlaysa kalan satırlarda <code>sth_Guid</code>
+              üretilemeyebilir — bu durumda Mikro’da gerçekten kaç stok hareket satırı
+              olduğunu SqlVeri / SQL ile doğrulamanız gerekir (destek: Sql Veri Oku V2).
+            </p>
+            <p>
+              Manuel kontrol için Mikro SQL’de irsaliye numaranıza göre (örnek,
+              seri <code>CBC</code> sıra <code>99214</code> yerine kendi değeriniz):
+            </p>
+            <pre>SELECT sth_Guid, sth_satirno, sth_stok_kod, sth_miktar, sth_evraktip
+FROM STOK_HAREKETLERI WITH (NOLOCK)
+WHERE sth_iptal = 0
+  AND LOWER(LTRIM(RTRIM(CAST(sth_evrakno_seri AS NVARCHAR(40))))) = LOWER(N'CBC')
+  AND sth_evrakno_sira = 99214
+ORDER BY sth_satirno;</pre>
+          </div>
+        </details>
+        <div class="ozet-panel">
+          <div class="ozet-panel-satir">
+            <div class="ozet-kutu">
+              <span class="ozet-kutu-baslik">Tedarikçi ünvanı</span>
+              <span class="ozet-kutu-deger" id="meta-filtre">—</span>
+            </div>
+            <div class="ozet-kutu ozet-kutu-tarih">
+              <span class="ozet-kutu-baslik">Dönem (GİB aralığı)</span>
+              <div class="tarih-dizi">
+                <label>
+                  <span class="tarih-etiket-metin">Başlangıç</span>
+                  <input type="date" id="tarih-ilk" name="tarih-ilk" />
+                </label>
+                <label>
+                  <span class="tarih-etiket-metin">Bitiş</span>
+                  <input type="date" id="tarih-son" name="tarih-son" />
+                </label>
+                <button type="button" class="btn-liste-yenile" id="liste-yenile-btn">
+                  Listeyi güncelle
+                </button>
+              </div>
+            </div>
+            <div class="ozet-kutu ozet-kutu-sayac">
+              <span class="ozet-kutu-baslik">Kayıt sayısı</span>
+              <p class="ozet-kutu-deger ozet-kutu-deger-vurgu" id="sayac-metin">
+                0 fatura
+              </p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="grid-wrap">
+        <div class="grid-baslik">
+          <h2>Faturalar</h2>
+          <div class="grid-baslik-kontroller">
+            <div
+              class="grid-secim-araclari"
+              role="group"
+              aria-label="Toplu seçim araçları"
+            >
+              <span class="grid-secim-etiket">Toplu seçim</span>
+              <button
+                type="button"
+                class="btn-grid-secim btn-grid-secim-sec"
+                id="grid-gorunurleri-sec"
+                disabled
+                title="Görünür kartlarda «Toplu işlemde seç» kutularını işaretler"
+              >
+                <span class="btn-grid-ikon" aria-hidden="true">☑</span>
+                Görünürleri seç
+              </button>
+              <button
+                type="button"
+                class="btn-grid-secim btn-grid-secim-kaldir"
+                id="grid-secim-temizle"
+                disabled
+                title="Tüm seçim kutularını kaldırır"
+              >
+                <span class="btn-grid-ikon" aria-hidden="true">✕</span>
+                Seçimi kaldır
+              </button>
+            </div>
+            <button
+              type="button"
+              class="btn-mikro-toplu-onay"
+              id="grid-secilenleri-kabul"
+              disabled
+              title="İşaretli faturalarda önce İrsaliye, sonra toplu Mikro gelen fatura kabulü"
+            >
+              <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">✓</span>
+              Seçilenleri Mikro’da kabul et
+            </button>
+            <button
+              type="button"
+              class="btn-mikro-toplu-onay btn-mikro-toplu-onay-ikincil"
+              id="grid-tumunu-otomatik-kabul"
+              disabled
+              title="Görünür listede kabul bekleyen tüm faturalar: sırayla İrsaliye, sonra toplu kabul"
+            >
+              <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">⏭</span>
+              Tümünü otomatik kabul
+            </button>
+          </div>
+        </div>
+        <div
+          class="filtre-arac"
+          id="filtre-panel"
+          role="search"
+          aria-label="Fatura arama ve filtre"
+        >
+          <header class="filtre-sapka">
+            <span class="filtre-sapka-ikon" aria-hidden="true">⌕</span>
+            <div class="filtre-sapka-metin">
+              <p class="filtre-sapka-baslik">Filtrele ve ara</p>
+              <p class="filtre-sapka-aciklama">
+                Fatura numarası, cari ünvan veya karttaki irsaliye / şube
+                metinlerinde arar. Şube seçiminde liste, XML özetleri
+                yüklendikten sonra daralır. Mikro kabulü için karttaki yeşil
+                «Fatura kabul» veya üstte «Tümünü otomatik kabul» kullanın;
+                birden fazla fatura için mor «Toplu seçim» ile işaretleyip
+                «Seçilenleri Mikro’da kabul et» (önce İrsaliye, sonra kabul)
+                ile onaylayın.
+              </p>
+            </div>
+          </header>
+          <div class="filtre-govde">
+            <label class="filtre-etiket filtre-etiket-genis">
+              Arama
+              <span class="filtre-arama-wrap">
+                <input
+                  type="search"
+                  id="filtre-arama"
+                  class="filtre-input filtre-input-arama"
+                  placeholder="Örn. fatura no, CBC-, SBE, cari…"
+                  autocomplete="off"
+                  enterkeyhint="search"
+                />
+              </span>
+            </label>
+            <label class="filtre-etiket">
+              Şube
+              <select id="filtre-sube" class="filtre-select">
+                <option value="">Tüm şubeler</option>
+              </select>
+            </label>
+            <button type="button" class="filtre-temizle" id="filtre-temizle">
+              Sıfırla
+            </button>
+          </div>
+        </div>
+        <p id="filtre-bos" class="filtre-bos" hidden role="status"></p>
+        <div id="fatura-grid" class="fatura-grid"></div>
+        <section id="fatura-grid-coklu-irsaliye-wrap" hidden>
+          <div class="grid-baslik">
+            <h2>Birden fazla irsaliye olanlar</h2>
+            <p
+              id="fatura-grid-coklu-irsaliye-sayac"
+              class="grid-baslik-alt"
+              style="margin: 0; font-size: 0.82rem; color: var(--muted)"
+            >
+              0 fatura
+            </p>
+          </div>
+          <p class="cari-modal-aciklama" style="margin: 0 0 1rem">
+            e-Fatura XML’inde <strong>birden fazla</strong> irsaliye numarası olan
+            belgeler burada listelenir. «Fatura kabul» tüm irsaliyeleri Mikro’da tek
+            faturada birleştirmeyi dener.
+          </p>
+          <div id="fatura-grid-coklu-irsaliye" class="fatura-grid"></div>
+        </section>
+        <section id="fatura-grid-irsaliyesiz-wrap" hidden>
+          <div class="grid-baslik">
+            <h2>İrsaliyesi olmayan faturalar</h2>
+            <p
+              id="fatura-grid-irsaliyesiz-sayac"
+              class="grid-baslik-alt"
+              style="margin: 0; font-size: 0.82rem; color: var(--muted)"
+            >
+              0 fatura
+            </p>
+          </div>
+          <p class="cari-modal-aciklama" style="margin: 0 0 1rem">
+            e-Fatura XML’inde irsaliye numarası bulunmayan belgeler burada
+            listelenir. Bu kartlarda yalnızca <strong>Fatura kabul</strong>
+            kullanılır (İrsaliye / PDF / Kalemler gizli).
+          </p>
+          <div id="fatura-grid-irsaliyesiz" class="fatura-grid"></div>
+        </section>
+        <section
+          id="analiz-panel"
+          class="analiz-panel"
+          hidden
+          aria-labelledby="analiz-baslik"
+        >
+          <header class="analiz-sapka">
+            <span class="analiz-sapka-ikon" aria-hidden="true">✦</span>
+            <div>
+              <h3 class="analiz-sapka-baslik" id="analiz-baslik">
+                Seçili dönem özeti
+              </h3>
+              <p class="analiz-sapka-alt">
+                Sayfadaki tarihler ne ise özet de ona göredir. Her faturanın
+                dijital kopyası (e-Fatura XML) okunur; ürün satırları birleştirilir,
+                tutarlar toplanır. Bu bir tahmin veya yapay zeka değildir; kurallı
+                hesaplama ve liste sıralamasıdır. Bazı faturalar açılamazsa rakamlar
+                eksik kalır — özeti mutlaka resmi belge veya muhasebe kaydıyla
+                doğrulayın.
+              </p>
+            </div>
+          </header>
+          <div class="analiz-govde">
+            <div id="analiz-durum" class="analiz-durum" hidden>
+              <span class="analiz-durum-metin"
+                ><span class="analiz-nabiz" aria-hidden="true"></span>
+                <span id="analiz-durum-soz"
+                  >Faturalar tek tek okunuyor…</span
+                ></span
+              >
+              <span id="analiz-ilerleme" class="analiz-ilerleme"></span>
+            </div>
+            <div id="analiz-icerik" class="analiz-icerik" hidden></div>
+          </div>
+        </section>
+        <div id="empty-state" class="bos" hidden>
+          <p id="empty-msg"></p>
+          <a href="index.html">Giriş sayfasına git</a>
+        </div>
+      </div>
+
+      <p class="alt-not">İvmegida · Operasyon</p>
+    </div>
+
+    <div id="pdf-modal" class="pdf-modal" hidden>
+      <div class="pdf-modal-backdrop" id="pdf-modal-backdrop"></div>
+      <div
+        class="pdf-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pdf-modal-title"
+      >
+        <div class="pdf-modal-bar">
+          <h2 id="pdf-modal-title">Fatura PDF</h2>
+          <button type="button" class="pdf-modal-kapat" id="pdf-modal-kapat">
+            Kapat
+          </button>
+        </div>
+        <div class="pdf-modal-body">
+          <p id="pdf-yukleniyor" class="pdf-yukleniyor">PDF yükleniyor…</p>
+          <iframe
+            id="pdf-cerceve"
+            class="pdf-cerceve"
+            title="Fatura PDF önizleme"
+          ></iframe>
+        </div>
+      </div>
+    </div>
+    <div id="xml-modal" class="xml-modal" hidden>
+      <div class="xml-modal-backdrop" id="xml-modal-backdrop"></div>
+      <div
+        class="xml-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="xml-modal-title"
+      >
+        <div class="xml-modal-bar">
+          <h2 id="xml-modal-title">Fatura kalemleri</h2>
+          <button type="button" class="pdf-modal-kapat" id="xml-modal-kapat">
+            Kapat
+          </button>
+        </div>
+        <div class="xml-modal-body">
+          <p id="xml-yukleniyor" class="xml-yukleniyor">XML yükleniyor…</p>
+          <div id="kalem-panel" class="kalem-panel" hidden>
+            <p id="kalem-ozet" class="kalem-ozet"></p>
+            <p
+              id="xml-ebelge-kimlik-ozet"
+              class="xml-ebelge-kimlik-ozet"
+              title="XML / EBelge’den okunan UUID ve ham metinde yakalanan sth_guid benzeri değerler; Mikro DB satır kimliği garantisi değildir."
+            ></p>
+            <p id="irsaliye-satir" class="irsaliye-satir" hidden></p>
+            <p id="sube-satir" class="irsaliye-satir" hidden></p>
+            <div class="kalem-table-wrap">
+              <table class="kalem-tablosu" aria-label="Fatura satırları">
+                <thead>
+                  <tr>
+                    <th>Sıra</th>
+                    <th class="col-urun">Mal / hizmet</th>
+                    <th>Miktar</th>
+                    <th>Birim</th>
+                    <th>Birim fiyat</th>
+                    <th>Satır tutarı</th>
+                    <th>XML / EBelge kimlikleri</th>
+                  </tr>
+                </thead>
+                <tbody id="kalem-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="gecmis-modal" class="cari-modal" hidden>
+      <div class="cari-modal-backdrop" id="gecmis-modal-backdrop"></div>
+      <div
+        class="cari-modal-panel gecmis-modal-genis"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="gecmis-modal-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="gecmis-modal-title">Geçmiş faturalar</h2>
+          <button type="button" class="pdf-modal-kapat" id="gecmis-modal-kapat">
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <p class="cari-modal-aciklama">
+            Bu tablo sunucuda <strong>data/fatura-arsiv.db</strong> içinde saklanan
+            işlenmiş faturaları listeler (XML çekildiğinde kalemler ve tam metin
+            birikebilir). Varsayılan: <strong>Mikro kabulü tamamlananlar</strong>;
+            «Kabul bekleyenler» ile henüz kabul zamanı yazılmamış arşiv kayıtlarını,
+            «Tüm işlenenler» ile tamamını görebilirsiniz. Ana sayfadaki
+            <strong>Geçmiş faturalar</strong> düğmesinde kırmızı rakam, bekleyen
+            arşiv sayısıdır. Özet ve içerik için satırdaki <strong>PDF</strong> veya
+            <strong>Kalemler</strong> düğmelerini kullanın. Satır birim fiyatları
+            UBL kalemlerde; Mikro stok kartında <code>sto_satis_fiyat</code> çoğu
+            kurulumda gelmez;
+            <code>sto_standartmaliyet</code> maliyet göstergesi olabilir.
+          </p>
+          <div class="cari-modal-arac gecmis-modal-arac-satir">
+            <label class="gecmis-filtre-etiket">
+              Göster
+              <select id="gecmis-filtre-kabul" class="filtre-select">
+                <option value="kabul" selected>Yalnızca Mikro kabulü yapılmış</option>
+                <option value="bekliyor">Kabul bekleyenler (arşiv)</option>
+                <option value="hepsi">Tüm işlenenler</option>
+              </select>
+            </label>
+            <button type="button" class="btn-cari-modal-ikincil" id="gecmis-modal-yenile">
+              Yenile
+            </button>
+          </div>
+          <p id="gecmis-modal-durum" class="cari-modal-durum" aria-live="polite"></p>
+          <div class="cari-table-wrap gecmis-tablosu-wrap">
+            <table class="cari-tablosu" aria-label="Yerel arşivdeki faturalar">
+              <thead>
+                <tr>
+                  <th>e-Fatura no</th>
+                  <th>Tarih</th>
+                  <th>Şube</th>
+                  <th>Kalem</th>
+                  <th>İrs.</th>
+                  <th>Durum</th>
+                  <th>XML</th>
+                  <th>Kabul zamanı</th>
+                  <th>PDF</th>
+                  <th>Kalemler</th>
+                </tr>
+              </thead>
+              <tbody id="gecmis-modal-tbody"></tbody>
+            </table>
+          </div>
+          <div id="gecmis-detay-panel" class="gecmis-detay-panel" hidden>
+            <div class="gecmis-detay-bar">
+              <span id="gecmis-detay-baslik-metin">Fatura özeti</span>
+              <button type="button" class="btn-cari-modal-ikincil" id="gecmis-detay-kapat">
+                Detayı kapat
+              </button>
+            </div>
+            <div id="gecmis-detay-ozet" class="gecmis-detay-ozet-wrap"></div>
+            <div id="gecmis-detay-pdf-bolum" class="gecmis-detay-alt-bolum">
+              <p
+                id="gecmis-detay-pdf-durum"
+                class="gecmis-detay-pdf-durum"
+                aria-live="polite"
+              ></p>
+              <div class="gecmis-detay-pdf-wrap">
+                <iframe
+                  id="gecmis-detay-pdf-cerceve"
+                  class="gecmis-detay-pdf-iframe"
+                  title="e-Fatura PDF önizleme"
+                ></iframe>
+              </div>
+            </div>
+            <div id="gecmis-detay-kalem-bolum" class="gecmis-detay-alt-bolum">
+            <h3 class="gecmis-detay-kalem-baslik">Fatura kalemleri</h3>
+            <div class="cari-table-wrap gecmis-detay-kalem-wrap">
+              <table
+                class="cari-tablosu gecmis-detay-kalem-tablo"
+                aria-label="Arşiv fatura kalemleri"
+              >
+                <thead>
+                  <tr>
+                    <th>Sıra</th>
+                    <th>Ürün</th>
+                    <th>Miktar</th>
+                    <th>Birim</th>
+                    <th>Birim fiyat</th>
+                    <th>Tutar</th>
+                  </tr>
+                </thead>
+                <tbody id="gecmis-detay-kalem-tbody"></tbody>
+              </table>
+            </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="stok-modal" class="cari-modal" hidden>
+      <div class="cari-modal-backdrop" id="stok-modal-backdrop"></div>
+      <div
+        class="cari-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stok-modal-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="stok-modal-title">Mikro stok kartları</h2>
+          <button type="button" class="pdf-modal-kapat" id="stok-modal-kapat">
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <p class="cari-modal-aciklama">
+            Sunucunun çektiği stok tamponu (sayfa sayfa). Tablo:
+            <strong>stok adı</strong> ve stok kartı kimliği
+            <strong>sto_Guid</strong>. <code>IrsaliyeDuzeltV2</code> gövdesindeki
+            <code>sth_Guid</code> irsaliye <em>hareket satırıdır</em>;
+            <strong>sto_Guid ile aynı değildir</strong> — sto_Guid’i sth_Guid
+            yazmak Mikro’da «İrsaliye satırı bulunamadı» üretir. İrsaliye için
+            <code>sth_Guid</code>, Xml veya SqlVeri’den gelmelidir; tampon yalnızca
+            stok kodu eşlemesi içindir.
+          </p>
+          <div class="cari-modal-arac">
+            <input
+              type="search"
+              id="stok-modal-arama"
+              placeholder="Ada veya GUID ile süz…"
+              autocomplete="off"
+              enterkeyhint="search"
+            />
+            <button type="button" class="btn-cari-modal-ikincil" id="stok-modal-yenile">
+              Tamponu sıfırla ve yeniden çek
+            </button>
+          </div>
+          <p id="stok-modal-durum" class="cari-modal-durum" aria-live="polite"></p>
+          <p id="stok-modal-yukleniyor" class="cari-yukleniyor" hidden>
+            Stoklar yükleniyor…
+          </p>
+          <div class="cari-table-wrap">
+            <table class="cari-tablosu" aria-label="Mikro stok adı ve GUID">
+              <thead>
+                <tr>
+                  <th scope="col">Stok adı</th>
+                  <th scope="col">sto_Guid (ID)</th>
+                </tr>
+              </thead>
+              <tbody id="stok-modal-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="cari-modal" class="cari-modal" hidden>
+      <div class="cari-modal-backdrop" id="cari-modal-backdrop"></div>
+      <div
+        class="cari-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cari-modal-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="cari-modal-title">Mikro cari listesi</h2>
+          <button type="button" class="pdf-modal-kapat" id="cari-modal-kapat">
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <p class="cari-modal-aciklama">
+            İrsaliye ve <strong>IRSALIYE_PREFIX_CARI_JSON</strong> için kullanacağınız
+            <code>cari_kod</code> değerleri Mikro’daki kayıtlarla aynı olmalıdır.
+          </p>
+          <div class="cari-modal-arac">
+            <input
+              type="search"
+              id="cari-modal-arama"
+              placeholder="Kod veya ünvanda ara…"
+              autocomplete="off"
+              enterkeyhint="search"
+            />
+            <button type="button" class="btn-cari-modal-ikincil" id="cari-modal-yenile">
+              Baştan yükle
+            </button>
+            <button
+              type="button"
+              class="btn-cari-modal-ikincil"
+              id="cari-modal-daha-fazla"
+              disabled
+            >
+              Sonraki kayıtlar
+            </button>
+          </div>
+          <p id="cari-modal-durum" class="cari-modal-durum" aria-live="polite"></p>
+          <p id="cari-yukleniyor" class="cari-yukleniyor" hidden>
+            Liste alınıyor…
+          </p>
+          <div class="cari-table-wrap">
+            <table class="cari-tablosu" aria-label="Mikro cari kodları">
+              <thead>
+                <tr>
+                  <th class="col-kod">Cari kod</th>
+                  <th>Ünvan 1</th>
+                  <th>Ünvan 2</th>
+                </tr>
+              </thead>
+              <tbody id="cari-modal-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="stok-kaydet-onay-modal" class="cari-modal" hidden>
+      <div class="cari-modal-backdrop" id="stok-kaydet-onay-backdrop"></div>
+      <div
+        class="cari-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stok-kaydet-onay-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="stok-kaydet-onay-title">Yeni stok kartı (StokKaydetV2)</h2>
+          <button
+            type="button"
+            class="pdf-modal-kapat"
+            id="stok-kaydet-onay-kapat"
+          >
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <p id="stok-kaydet-onay-baglam" class="cari-modal-aciklama"></p>
+          <form
+            id="stok-kaydet-onay-form"
+            class="stok-kaydet-onay-form"
+            autocomplete="off"
+          >
+            <label>
+              Stok kodu (sto_kod)
+              <input type="text" id="stok-kaydet-onay-sto_kod" required />
+            </label>
+            <label>
+              Stok adı (sto_isim)
+              <input type="text" id="stok-kaydet-onay-sto_isim" required />
+            </label>
+            <label>
+              Birim (sto_birim1_ad)
+              <input
+                type="text"
+                id="stok-kaydet-onay-sto_birim1_ad"
+                list="stok-kaydet-birim-list"
+                required
+              />
+            </label>
+            <datalist id="stok-kaydet-birim-list">
+              <option value="ADET"></option>
+              <option value="KG"></option>
+              <option value="LT"></option>
+              <option value="PKT"></option>
+              <option value="KOLI"></option>
+            </datalist>
+            <label>
+              Ana grup (sto_anagrup_kod)
+              <input
+                type="text"
+                id="stok-kaydet-onay-sto_anagrup_kod"
+                list="stok-kaydet-anagrup-list"
+                required
+              />
+            </label>
+            <datalist id="stok-kaydet-anagrup-list"></datalist>
+            <label>
+              Barkod (isteğe bağlı)
+              <input type="text" id="stok-kaydet-onay-bar_kodu" />
+            </label>
+            <label>
+              Peşin satış fiyatı (sfiyat_fiyati)
+              <input
+                type="number"
+                id="stok-kaydet-onay-sfiyat_fiyati"
+                min="0"
+                step="0.01"
+              />
+            </label>
+            <label>
+              KDV % (fatura satırından; muhasebe 153.01.xxx buna göre)
+              <input
+                type="number"
+                id="stok-kaydet-onay-sto_perakende_vergi"
+                min="0"
+                max="100"
+                step="1"
+              />
+            </label>
+            <label hidden>
+              Toptan KDV % (perakende ile aynı)
+              <input
+                type="number"
+                id="stok-kaydet-onay-sto_toptan_vergi"
+                min="0"
+                max="100"
+                step="1"
+              />
+            </label>
+          </form>
+          <div id="stok-kaydet-onay-muh" class="stok-kaydet-onay-muh" hidden></div>
+          <div class="stok-kaydet-onay-arac">
+            <button type="button" class="btn-stok-kaydet-iptal" id="stok-kaydet-onay-iptal">
+              İptal
+            </button>
+            <button type="button" class="btn-stok-kaydet-onayla" id="stok-kaydet-onay-onayla">
+              Onayla ve kaydet
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="kabul-ozet-modal" class="cari-modal" hidden>
+      <div class="cari-modal-backdrop" id="kabul-ozet-backdrop"></div>
+      <div
+        class="cari-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="kabul-ozet-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="kabul-ozet-title">Fatura kabul tamamlandı</h2>
+          <button type="button" class="pdf-modal-kapat" id="kabul-ozet-kapat">
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <div id="kabul-ozet-icerik" class="kabul-ozet-icerik"></div>
+        </div>
+      </div>
+    </div>
+
+    <button
+      type="button"
+      id="asistan-fab"
+      class="asistan-fab"
+      aria-expanded="false"
+      aria-controls="asistan-panel"
+      title="İvme sohbet — fatura yardımı"
+    >
+      💬
+    </button>
+    <div id="asistan-panel" class="asistan-panel" hidden role="dialog" aria-modal="false">
+      <div class="asistan-panel-bar">
+        <div class="asistan-panel-bar-sol">
+          <span class="asistan-panel-bar-ikon" aria-hidden="true">💬</span>
+          <div>
+            <h2>İvme sohbet</h2>
+            <p>
+              İvme ekranında listelenen faturaların özeti her mesajda bağlam olarak yapay zekâya gider.
+              Resmi kayıt veya danışmanlık değildir; kritik işlemlerde muhasebenizi doğrulayın.
+            </p>
+          </div>
+        </div>
+        <button type="button" class="asistan-panel-bar-kapat" id="asistan-kapat">
+          Kapat
+        </button>
+      </div>
+      <div class="asistan-sohbet-govde">
+        <div id="asistan-mesaj-alani" class="asistan-mesaj-alani"></div>
+        <p id="asistan-durum" class="asistan-durum" aria-live="polite"></p>
+      </div>
+      <form id="asistan-form" class="asistan-form" autocomplete="off">
+        <div class="asistan-form-satir">
+          <textarea
+            id="asistan-girdi"
+            rows="3"
+            placeholder="İvme için sorun: örn. bu şubedeki faturalar, irsaliye CBC-…, KDV / kalem özeti…"
+            enterkeyhint="send"
+          ></textarea>
+          <button type="submit" class="asistan-gonder" id="asistan-gonder">
+            Gönder
+          </button>
+        </div>
+        <p class="asistan-form-ipucu">
+          <kbd>Enter</kbd> ile gönder · <kbd>Shift</kbd>+<kbd>Enter</kbd> yeni satır
+        </p>
+      </form>
+    </div>
+    <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
+    <script src="./yore-faturalar.js?v=2026060842"></script>
+  </body>
+</html>

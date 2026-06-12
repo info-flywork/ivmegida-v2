@@ -1,0 +1,1312 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>İvmegida — Operasyon merkezi</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+    rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f3f6f9;
+      --bg-elevated: #ffffff;
+      --bg-warm: #eef6f2;
+      --text: #14212b;
+      --text-muted: #5c6b7a;
+      --border: #dce3ea;
+      --border-strong: #c5d0db;
+      --accent: #0f766e;
+      --accent-hover: #0d9488;
+      --accent-soft: rgba(15, 118, 110, 0.12);
+      --accent-text: #0d4f4a;
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --blue-soft: rgba(37, 99, 235, 0.08);
+      --shadow: 0 1px 2px rgba(20, 33, 43, 0.06);
+      --shadow-md: 0 8px 24px rgba(20, 33, 43, 0.08), 0 2px 8px rgba(20, 33, 43, 0.04);
+      --radius: 14px;
+      --radius-sm: 10px;
+      --font: "Plus Jakarta Sans", system-ui, sans-serif;
+      --max: 1240px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font);
+      color: var(--text);
+      background: var(--bg);
+      line-height: 1.45;
+    }
+
+    .mesh {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(900px 420px at 12% -8%, rgba(15, 118, 110, 0.09), transparent 55%),
+        radial-gradient(700px 380px at 88% 8%, rgba(37, 99, 235, 0.08), transparent 50%),
+        radial-gradient(600px 400px at 50% 105%, rgba(217, 119, 6, 0.06), transparent 45%),
+        linear-gradient(180deg, #fbfcfe 0%, var(--bg) 38%, var(--bg-warm) 100%);
+    }
+
+    .page {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .topbar-inner {
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 0.85rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .brand-block {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.85rem;
+      letter-spacing: 0.03em;
+      color: #fff;
+      background: linear-gradient(145deg, var(--accent-hover), var(--accent));
+      box-shadow: var(--shadow-md);
+    }
+
+    .brand-text strong {
+      display: block;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-text span {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .topbar-tags {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.35rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-muted);
+    }
+
+    .pill-live {
+      border-color: rgba(15, 118, 110, 0.35);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .shell {
+      flex: 1;
+      width: 100%;
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 1.25rem 1.25rem 2rem;
+      display: grid;
+      gap: 1.25rem;
+      grid-template-columns: 1fr;
+      align-items: start;
+    }
+
+    @media (min-width: 1024px) {
+      .shell {
+        grid-template-columns: 1fr minmax(300px, 380px);
+        padding: 1.5rem 1.5rem 2.25rem;
+        gap: 1.75rem;
+      }
+    }
+
+    .main {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      min-width: 0;
+    }
+
+    .hero {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem 1.35rem 1.5rem;
+      box-shadow: var(--shadow);
+    }
+
+    .hero-eyebrow {
+      margin: 0 0 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+    }
+
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(1.45rem, 3.2vw, 2rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+      max-width: 28rem;
+    }
+
+    .hero-lead {
+      margin: 0.65rem 0 0;
+      font-size: 1rem;
+      color: var(--text-muted);
+      max-width: 36rem;
+    }
+
+    .stats {
+      margin-top: 1.25rem;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.65rem;
+    }
+
+    @media (max-width: 560px) {
+      .stats {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .stat {
+      padding: 0.85rem 0.95rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, #fbfdff 0%, var(--bg-warm) 100%);
+    }
+
+    .stat b {
+      display: block;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .stat span {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+
+    @media (max-width: 640px) {
+      .tiles {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .tile {
+      margin: 0;
+      padding: 1rem 1rem 1.05rem;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      min-height: 100%;
+    }
+
+    .tile-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 1.1rem;
+      background: var(--accent-soft);
+      margin-bottom: 0.15rem;
+    }
+
+    .tile h2 {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .tile p {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    .tile-tag {
+      margin-top: 0.35rem;
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .board {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.1rem 1.15rem;
+      box-shadow: var(--shadow);
+    }
+
+    .board-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .board-head h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    .board-head span {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    .list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    .list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 0.75rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: #fbfcfe;
+      font-size: 0.8125rem;
+    }
+
+    .list li strong {
+      font-weight: 600;
+    }
+
+    .status {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 0.25rem 0.5rem;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+
+    .status-wait {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .status-ok {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .status-run {
+      background: var(--blue-soft);
+      color: #1d4ed8;
+    }
+
+    .aside {
+      position: relative;
+    }
+
+    @media (min-width: 1024px) {
+      .aside {
+        position: sticky;
+        top: 4.5rem;
+      }
+    }
+
+    .form-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem 1.25rem 1.4rem;
+      box-shadow: var(--shadow-md);
+    }
+
+    .form-head {
+      margin-bottom: 1.2rem;
+    }
+
+    .form-head h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .form-head p {
+      margin: 0.35rem 0 0;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    .form-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 0.95rem;
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 0.35rem;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 0.78rem 0.95rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.9375rem;
+      transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease;
+    }
+
+    .field input::placeholder {
+      color: #9aa8b5;
+    }
+
+    .field input:hover {
+      border-color: var(--border-strong);
+    }
+
+    .field input:focus {
+      outline: none;
+      border-color: var(--accent-hover);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.65rem;
+    }
+
+    @media (max-width: 420px) {
+      .row-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .submit-wrap {
+      margin-top: 0.15rem;
+    }
+
+    .submit-btn {
+      width: 100%;
+      padding: 0.88rem 1.1rem;
+      border: none;
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: #fff;
+      cursor: pointer;
+      background: linear-gradient(180deg, var(--accent-hover), var(--accent));
+      box-shadow: 0 2px 0 rgba(0, 0, 0, 0.06) inset, 0 8px 20px rgba(15, 118, 110, 0.25);
+      transition:
+        transform 0.12s ease,
+        box-shadow 0.12s ease,
+        filter 0.12s ease;
+    }
+
+    .submit-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      filter: brightness(1.03);
+    }
+
+    .submit-btn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .submit-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .out {
+      margin-top: 1rem;
+      padding: 0.85rem 0.9rem;
+      border-radius: var(--radius-sm);
+      background: #f4f7fa;
+      border: 1px solid var(--border);
+      font-size: 0.68rem;
+      line-height: 1.45;
+      overflow: auto;
+      max-height: 220px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text-muted);
+    }
+
+    .out.err {
+      background: #fff5f5;
+      border-color: #fecaca;
+      color: #b91c1c;
+    }
+
+    .foot {
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 0 1.25rem 1.25rem;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    /* Üç aşamalı operasyon yolu (sunum) */
+    .flow-roadmap {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.35rem 1.35rem 1.45rem;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .flow-roadmap::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg,
+          rgba(15, 118, 110, 0.06) 0%,
+          transparent 42%,
+          rgba(37, 99, 235, 0.05) 100%);
+      pointer-events: none;
+    }
+
+    .flow-roadmap-inner {
+      position: relative;
+      z-index: 1;
+    }
+
+    .flow-roadmap-head {
+      margin-bottom: 1.15rem;
+    }
+
+    .flow-roadmap-head h2 {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .flow-roadmap-head p {
+      margin: 0.4rem 0 0;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+      max-width: 48rem;
+    }
+
+    .flow-diagram {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      gap: 0.35rem 0.25rem;
+      align-items: stretch;
+    }
+
+    @media (max-width: 860px) {
+      .flow-diagram {
+        grid-template-columns: 1fr;
+        gap: 0;
+      }
+    }
+
+    .flow-node {
+      padding: 1rem 1rem 1.05rem;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--border);
+      background: linear-gradient(180deg, #ffffff 0%, #fafcfd 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      min-height: 100%;
+    }
+
+    .flow-node-done {
+      border-color: rgba(15, 118, 110, 0.45);
+      background: linear-gradient(165deg, #f0fdfa 0%, #ecfdf5 100%);
+      box-shadow: 0 0 0 1px rgba(15, 118, 110, 0.08);
+    }
+
+    .flow-node-active {
+      border-color: rgba(37, 99, 235, 0.4);
+      background: linear-gradient(165deg, #eff6ff 0%, #f8fafc 100%);
+      box-shadow:
+        0 0 0 1px rgba(37, 99, 235, 0.1),
+        0 12px 28px rgba(37, 99, 235, 0.07);
+    }
+
+    .flow-node-next {
+      border-style: dashed;
+      border-color: var(--border-strong);
+      background: #fafbfc;
+      opacity: 0.95;
+    }
+
+    .flow-node-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.65rem;
+    }
+
+    .flow-badge-num {
+      flex-shrink: 0;
+      width: 2.25rem;
+      height: 2.25rem;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.95rem;
+      color: #fff;
+      background: linear-gradient(145deg, var(--accent-hover), var(--accent));
+      box-shadow: var(--shadow);
+    }
+
+    .flow-node-active .flow-badge-num {
+      background: linear-gradient(145deg, #2563eb, #1d4ed8);
+    }
+
+    .flow-node-next .flow-badge-num {
+      background: linear-gradient(145deg, #64748b, #475569);
+    }
+
+    .flow-node-title {
+      margin: 0;
+      font-size: 0.93rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      line-height: 1.25;
+    }
+
+    .flow-node ul {
+      margin: 0;
+      padding: 0 0 0 1rem;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+
+    .flow-node ul li {
+      margin-bottom: 0.2rem;
+    }
+
+    .flow-tag {
+      margin-top: auto;
+      padding-top: 0.35rem;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.25rem;
+    }
+
+    .flow-step-pct {
+      font-size: 0.75rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+      letter-spacing: -0.02em;
+    }
+
+    .flow-node-done .flow-step-pct {
+      color: var(--accent-text);
+    }
+
+    .flow-node-active .flow-step-pct {
+      color: #1d4ed8;
+    }
+
+    .flow-ribbon {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.055em;
+      padding: 0.32rem 0.55rem;
+      border-radius: 999px;
+    }
+
+    .flow-ribbon-done {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    .flow-ribbon-active {
+      background: var(--blue-soft);
+      color: #1d4ed8;
+    }
+
+    .flow-ribbon-next {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .flow-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 2rem;
+    }
+
+    .flow-arrow svg {
+      width: 100%;
+      max-width: 3rem;
+      height: auto;
+      color: var(--border-strong);
+    }
+
+    @media (max-width: 860px) {
+      .flow-arrow {
+        min-height: 1.25rem;
+        padding: 0.35rem 0;
+      }
+
+      .flow-arrow svg {
+        transform: rotate(90deg);
+        max-width: 2rem;
+      }
+    }
+
+    .flow-mini-chart {
+      margin-top: 1rem;
+      padding-top: 1rem;
+      border-top: 1px dashed var(--border);
+    }
+
+    .flow-mini-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.65rem;
+    }
+
+    .flow-mini-head>p {
+      margin: 0;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .flow-overall-pct {
+      margin: 0;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--accent-text);
+      letter-spacing: -0.02em;
+    }
+
+    .flow-overall-pct span {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .flow-bars {
+      display: flex;
+      align-items: stretch;
+      gap: 0.55rem;
+    }
+
+    .flow-bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.35rem;
+      min-width: 0;
+    }
+
+    .flow-pct {
+      font-size: 0.8rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.03em;
+      color: var(--text);
+    }
+
+    .flow-pct-done {
+      color: var(--accent-text);
+    }
+
+    .flow-pct-active {
+      color: #1d4ed8;
+    }
+
+    .flow-pct-next {
+      color: var(--text-muted);
+    }
+
+    .flow-bar-track {
+      width: 100%;
+      height: 4.75rem;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #eef2f7 0%, #e2e8f0 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .flow-bar-fill {
+      width: 100%;
+      border-radius: 8px 8px 2px 2px;
+      min-height: 4px;
+      transition: height 0.35s ease;
+    }
+
+    .flow-bar-fill-done {
+      background: linear-gradient(180deg, #2dd4bf, var(--accent));
+    }
+
+    .flow-bar-fill-active {
+      background: linear-gradient(180deg, #60a5fa, #2563eb);
+    }
+
+    .flow-bar-fill-next {
+      background: linear-gradient(180deg, #cbd5e1, #94a3b8);
+    }
+
+    .flow-bar-fill-ai {
+      background: linear-gradient(180deg, #a78bfa, #7c3aed);
+    }
+
+    .flow-bar-name {
+      font-size: 0.65rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.25;
+    }
+
+    .flow-pct-ai {
+      color: #6d28d9;
+    }
+
+    .flow-bars-four .flow-bar-col {
+      min-width: 3.25rem;
+    }
+
+    @media (max-width: 560px) {
+      .flow-bars-four {
+        flex-wrap: wrap;
+      }
+
+      .flow-bars-four .flow-bar-col {
+        flex: 1 1 calc(50% - 0.35rem);
+        max-width: calc(50% - 0.35rem);
+      }
+    }
+
+    .flow-ai-block {
+      margin-top: 1.1rem;
+      padding: 1rem 1.05rem 1.05rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(124, 58, 237, 0.28);
+      background: linear-gradient(165deg, #faf5ff 0%, #f8fafc 55%, #ffffff 100%);
+    }
+
+    .flow-ai-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.65rem;
+    }
+
+    .flow-ai-head h3 {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .flow-ai-head>div:first-child p {
+      margin: 0.35rem 0 0;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+      max-width: 36rem;
+    }
+
+    .flow-ai-pill-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.25rem;
+    }
+
+    .flow-ai-pill {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 0.32rem 0.55rem;
+      border-radius: 999px;
+      background: rgba(124, 58, 237, 0.14);
+      color: #6d28d9;
+    }
+
+    .flow-ai-pct-main {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #5b21b6;
+      letter-spacing: -0.03em;
+    }
+
+    .flow-ai-details {
+      margin: 0;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.92);
+      overflow: hidden;
+    }
+
+    .flow-ai-details summary {
+      cursor: pointer;
+      padding: 0.72rem 0.85rem;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--text);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      user-select: none;
+    }
+
+    .flow-ai-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .flow-ai-details summary::after {
+      content: "▼";
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      transition: transform 0.2s ease;
+    }
+
+    .flow-ai-details[open] summary::after {
+      transform: rotate(-180deg);
+    }
+
+    .flow-ai-details-body {
+      padding: 0 0.85rem 0.85rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+
+    .flow-ai-details-body ul {
+      margin: 0.55rem 0 0;
+      padding: 0 0 0 1.1rem;
+    }
+
+    .flow-ai-details-body li {
+      margin-bottom: 0.35rem;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="mesh" aria-hidden="true"></div>
+  <div class="page">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-block">
+          <span class="logo">IV</span>
+          <div class="brand-text">
+            <strong>İvmegida</strong>
+            <span>Fatura ve operasyon akışı</span>
+          </div>
+        </div>
+        <div class="topbar-tags">
+          <span class="pill pill-live">Canlı kuyruk</span>
+          <span class="pill">Tek panel</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell">
+      <main class="main">
+        <section class="hero" aria-labelledby="hero-title">
+          <p class="hero-eyebrow">Hızlı operasyon</p>
+          <h1 id="hero-title">Faturaları tek tık yakınında kabul edin</h1>
+          <p class="hero-lead">
+            Bekleyen belgeleri sıraya alın, toplu onaylayın ve günlük kapanışa
+            hazır kayıtları dakikalar içinde tamamlayın. Giriş sonrası Yöre Süt
+            faturaları ayrı bir sayfada listelenir.
+          </p>
+          <div class="stats">
+            <div class="stat">
+              <b>18</b>
+              <span>Bugün onaylanan</span>
+            </div>
+            <div class="stat">
+              <b>6</b>
+              <span>Kuyrukta bekleyen</span>
+            </div>
+            <div class="stat">
+              <b>42 sn</b>
+              <span>Ort. ilk işlem</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="flow-roadmap" aria-labelledby="flow-title">
+          <div class="flow-roadmap-inner">
+            <header class="flow-roadmap-head">
+              <h2 id="flow-title">e-Fatura operasyonu ve yapay zeka ilerlemesi</h2>
+              <p>
+                Operasyon tarafında liste tamamlandı, irsaliye düzenleme başladı
+                (endpoint netleştirmesi için mail sonrası devam), fatura kabul
+                sırada. Ayrıca yapay zeka entegrasyon çizgisi izleniyor. Aşağıda
+                operasyonun üç aşaması ile yapay zeka ilerlemesinin tamamlanma
+                yüzdeleri gösterilir; genel ilerleme bu dört değerin aritmetik
+                ortalaması ile hesaplanır.
+              </p>
+            </header>
+
+            <div class="flow-diagram" role="list">
+              <article class="flow-node flow-node-done" role="listitem">
+                <div class="flow-node-top">
+                  <span class="flow-badge-num" aria-hidden="true">1</span>
+                  <div>
+                    <h3 class="flow-node-title">
+                      Fatura ve irsaliye listeleme
+                    </h3>
+                  </div>
+                </div>
+                <ul>
+                  <li>Yöre gelen e-faturaların listelenmesi</li>
+                  <li>İrsaliye / şube bilgisinin kart üzerinde görünür olması</li>
+                </ul>
+                <div class="flow-tag">
+                  <span class="flow-ribbon flow-ribbon-done">Tamamlandı</span>
+                  <span class="flow-step-pct">Tamamlanma: %100</span>
+                </div>
+              </article>
+
+              <div class="flow-arrow" aria-hidden="true">
+                <svg viewBox="0 0 48 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M2 12h36m0 0-7-7m7 7-7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                    stroke-linejoin="round" />
+                </svg>
+              </div>
+
+              <article class="flow-node flow-node-active" role="listitem">
+                <div class="flow-node-top">
+                  <span class="flow-badge-num" aria-hidden="true">2</span>
+                  <div>
+                    <h3 class="flow-node-title">İrsaliye düzenleme</h3>
+                  </div>
+                </div>
+                <ul>
+                  <li>Mikro üzerinden irsaliye satırlarının düzeltilmesi</li>
+                  <li>
+                    Gerekli endpoint’lerin mail ile netleştirilmesi — sonrasında
+                    tam entegrasyon
+                  </li>
+                </ul>
+                <div class="flow-tag">
+                  <span class="flow-ribbon flow-ribbon-active">Devam ediyor</span>
+                  <span class="flow-step-pct">Tamamlanma: %35</span>
+                </div>
+              </article>
+
+              <div class="flow-arrow" aria-hidden="true">
+                <svg viewBox="0 0 48 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M2 12h36m0 0-7-7m7 7-7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                    stroke-linejoin="round" />
+                </svg>
+              </div>
+
+              <article class="flow-node flow-node-next" role="listitem">
+                <div class="flow-node-top">
+                  <span class="flow-badge-num" aria-hidden="true">3</span>
+                  <div>
+                    <h3 class="flow-node-title">Faturayı kabul</h3>
+                  </div>
+                </div>
+                <ul>
+                  <li>İrsaliye akışı tamamlandıktan sonra kabul işlemi</li>
+                  <li>Bekleyen belgelerin onay ve kapanışı</li>
+                </ul>
+                <div class="flow-tag">
+                  <span class="flow-ribbon flow-ribbon-next">Sırada</span>
+                  <span class="flow-step-pct">Tamamlanma: %0</span>
+                </div>
+              </article>
+            </div>
+
+            <div class="flow-mini-chart" role="group"
+              aria-label="Tamamlanma yüzdeleri: Liste yüzde yüz, İrsaliye yüzde otuz beş, Kabul yüzde sıfır, Yapay zeka yüzde elli beş. Genel ilerleme yüzde kırk sekiz.">
+              <div class="flow-mini-head">
+                <p>İlerleme özeti</p>
+                <p class="flow-overall-pct">
+                  Genel ilerleme: <span>48%</span>
+                </p>
+              </div>
+              <div class="flow-bars flow-bars-four">
+                <div class="flow-bar-col">
+                  <span class="flow-pct flow-pct-done">100%</span>
+                  <div class="flow-bar-track">
+                    <div class="flow-bar-fill flow-bar-fill-done" style="height: 100%"></div>
+                  </div>
+                  <span class="flow-bar-name">Liste</span>
+                </div>
+                <div class="flow-bar-col">
+                  <span class="flow-pct flow-pct-active">35%</span>
+                  <div class="flow-bar-track">
+                    <div class="flow-bar-fill flow-bar-fill-active" style="height: 35%"></div>
+                  </div>
+                  <span class="flow-bar-name">İrsaliye</span>
+                </div>
+                <div class="flow-bar-col">
+                  <span class="flow-pct flow-pct-next">0%</span>
+                  <div class="flow-bar-track">
+                    <div class="flow-bar-fill flow-bar-fill-next" style="height: 4px"></div>
+                  </div>
+                  <span class="flow-bar-name">Kabul</span>
+                </div>
+                <div class="flow-bar-col">
+                  <span class="flow-pct flow-pct-ai">55%</span>
+                  <div class="flow-bar-track">
+                    <div class="flow-bar-fill flow-bar-fill-ai" style="height: 55%"></div>
+                  </div>
+                  <span class="flow-bar-name">YZ</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flow-ai-block" aria-labelledby="flow-ai-title">
+              <div class="flow-ai-head">
+                <div>
+                  <h3 id="flow-ai-title">Yapay zeka ilerlemesi</h3>
+                  <p>
+                    İvme sohbet üzerinden liste bağlamında soru-cevap; şube ve
+                    irsaliye indeksleri ile kalem özetleri modele iletilir.
+                  </p>
+                </div>
+                <div class="flow-ai-pill-wrap">
+                  <span class="flow-ai-pill">Devam ediyor</span>
+                  <p class="flow-ai-pct-main">%55</p>
+                </div>
+              </div>
+              <details class="flow-ai-details">
+                <summary>Yapay zeka entegrasyonu</summary>
+                <div class="flow-ai-details-body">
+                  <p>
+                    Tamamlanan ve süren başlıklar operasyon sayfası (Yöre
+                    faturaları) ile sunucu köprüsü üzerinden özetlenmiştir.
+                  </p>
+                  <ul>
+                    <li>
+                      İvme sohbet arayüzü (panel, gönderim, Enter ile mesaj)
+                    </li>
+                    <li>
+                      E-belge XML önbelleği: kalem satırları, irsaliye ve sipariş
+                      referansları, şube eşlemesi
+                    </li>
+                    <li>
+                      Sunucu üzerinden LLM sohbet tamamlama ve güvenli sistem
+                      mesajı ile bağlam aktarımı
+                    </li>
+                    <li>
+                      Sırada: otomatik aksiyon önerileri, kabul akışı ile
+                      bağlantı ve ek iş kuralları
+                    </li>
+                  </ul>
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <div class="tiles">
+          <article class="tile">
+            <div class="tile-ico" aria-hidden="true">⚡</div>
+            <h2>Anında fatura kabulü</h2>
+            <p>Satır detaylarını açmadan onay akışına alın; uyarılar tek listede birikir.</p>
+            <span class="tile-tag">1–2 adım</span>
+          </article>
+          <article class="tile">
+            <div class="tile-ico" aria-hidden="true">📑</div>
+            <h2>Toplu işlem</h2>
+            <p>Aynı tedarikçiden gelen faturaları seçip tek onayla kapatın.</p>
+            <span class="tile-tag">Liste seçimi</span>
+          </article>
+          <article class="tile">
+            <div class="tile-ico" aria-hidden="true">🎯</div>
+            <h2>Öncelik sırası</h2>
+            <p>Vade ve tutara göre sıralama; kritik kalemler üstte kalır.</p>
+            <span class="tile-tag">Otomatik sıra</span>
+          </article>
+          <article class="tile">
+            <div class="tile-ico" aria-hidden="true">🔔</div>
+            <h2>Anlık tamamlanma</h2>
+            <p>Kabul tamamlanınca liste anında yenilenir; bekleme süresi kısalır.</p>
+            <span class="tile-tag">Canlı liste</span>
+          </article>
+        </div>
+
+        <section class="board" aria-labelledby="board-title">
+          <div class="board-head">
+            <h2 id="board-title">Kuyruk özeti</h2>
+            <span>Gün içi — örnek veri</span>
+          </div>
+          <ul class="list">
+            <li>
+              <span><strong>FT-26-1842</strong> · ABC Gıda A.Ş.</span>
+              <span class="status status-wait">Bekliyor</span>
+            </li>
+            <li>
+              <span><strong>FT-26-1837</strong> · Marmara Lojistik</span>
+              <span class="status status-run">İnceleniyor</span>
+            </li>
+            <li>
+              <span><strong>FT-26-1829</strong> · Kuzey Soğuk Zincir</span>
+              <span class="status status-ok">Kabul</span>
+            </li>
+            <li>
+              <span><strong>FT-26-1821</strong> · Ege Toptan</span>
+              <span class="status status-ok">Kabul</span>
+            </li>
+          </ul>
+        </section>
+      </main>
+
+      <aside class="aside">
+        <div class="form-card">
+          <header class="form-head">
+            <h1>Oturum aç</h1>
+            <p>Panele bağlanmak için bilgilerinizi girin.</p>
+          </header>
+
+          <form id="login-form" class="form-grid" novalidate>
+            <div class="field">
+              <label for="kullaniciKodu">Kullanıcı kodu</label>
+              <input id="kullaniciKodu" name="kullaniciKodu" type="text" autocomplete="username" value="SRV" required />
+            </div>
+            <div class="field">
+              <label for="sifre">Şifre</label>
+              <input id="sifre" name="sifre" type="password" autocomplete="current-password" value="145306" />
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="calismaYili">Çalışma yılı</label>
+                <input id="calismaYili" name="calismaYili" type="text" inputmode="numeric" value="2026" required />
+              </div>
+              <div class="field">
+                <label for="veriTabani">Veri tabanı</label>
+                <input id="veriTabani" name="veriTabani" type="text" value="IG25" />
+              </div>
+            </div>
+            <div class="submit-wrap">
+              <button type="submit" class="submit-btn" id="submit-btn">
+                Giriş yap
+              </button>
+            </div>
+          </form>
+
+          <pre id="out" class="out" hidden></pre>
+        </div>
+      </aside>
+    </div>
+
+    <p class="foot">İvmegida · Operasyon ve fatura kabul ekranı</p>
+  </div>
+  <script src="./app.js?v=202602085"></script>
+</body>
+
+</html>
