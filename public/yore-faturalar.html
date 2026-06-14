@@ -2560,6 +2560,89 @@
         margin-bottom: 0.35rem;
       }
 
+      .toplu-kabul-banner {
+        margin-bottom: 0.85rem;
+      }
+
+      .toplu-kabul-ozet-tablo {
+        font-size: 0.78rem;
+      }
+
+      .toplu-kabul-ozet-tablo tbody tr.toplu-kabul-satir-ok {
+        background: rgba(240, 253, 244, 0.75);
+      }
+
+      .toplu-kabul-ozet-tablo tbody tr.toplu-kabul-satir-hata {
+        background: rgba(254, 242, 242, 0.85);
+      }
+
+      .toplu-kabul-sonuc-etiket {
+        display: inline-block;
+        padding: 0.12rem 0.45rem;
+        border-radius: 4px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .toplu-kabul-sonuc-ok {
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
+      }
+
+      .toplu-kabul-sonuc-hata {
+        background: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fca5a5;
+      }
+
+      .toplu-kabul-asama-hucre {
+        display: inline-block;
+        padding: 0.1rem 0.35rem;
+        border-radius: 3px;
+        font-size: 0.68rem;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .toplu-kabul-asama-tamam {
+        background: #dcfce7;
+        color: #166534;
+      }
+
+      .toplu-kabul-asama-hata {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+
+      .toplu-kabul-asama-atlandi {
+        background: #f1f5f9;
+        color: #64748b;
+      }
+
+      .toplu-kabul-asama-beklemede {
+        color: #94a3b8;
+      }
+
+      .toplu-kabul-neden {
+        max-width: 16rem;
+        font-size: 0.76rem;
+        line-height: 1.45;
+        word-break: break-word;
+      }
+
+      .toplu-kabul-detay-satir td {
+        background: #f8fafc;
+        border-top: none;
+        padding-top: 0;
+      }
+
+      .toplu-kabul-detay {
+        margin: 0.25rem 0 0.5rem;
+        font-size: 0.76rem;
+      }
+
       /* İvme sohbet paneli */
       .asistan-fab {
         position: fixed;
@@ -3099,8 +3182,8 @@ ORDER BY sth_satirno;</pre>
                 yüklendikten sonra daralır. Mikro kabulü için karttaki yeşil
                 «Fatura kabul» veya üstte «Tümünü otomatik kabul» kullanın;
                 birden fazla fatura için mor «Toplu seçim» ile işaretleyip
-                «Seçilenleri Mikro’da kabul et» (önce İrsaliye, sonra kabul)
-                ile onaylayın.
+                «Seçilenleri Mikro’da kabul et» (her fatura sırayla: irsaliye → evrak → kabul;
+                bitince özet listesi).
               </p>
             </div>
           </header>
@@ -3679,6 +3762,6 @@ ORDER BY sth_satirno;</pre>
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=2026061247"></script>
+    <script src="./yore-faturalar.js?v=2026061248"></script>
   </body>
 </html>

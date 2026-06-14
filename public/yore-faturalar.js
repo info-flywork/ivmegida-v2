@@ -1468,6 +1468,682 @@ function belgeMikroEvrakGerekliMi(uid) {
   return !!alimSatimEvragiSatirKurgula(uid).satir;
 }
 
+/**
+ * @param {"tamam"|"hata"|"atlandi"|"beklemede"} durum
+ * @param {string} [mesaj]
+ */
+function faturaKabulAsamaKaydi(durum, mesaj = "") {
+  return { durum, mesaj: String(mesaj || "").trim() };
+}
+
+/**
+ * @param {string} uid
+ * @param {string} [zamanIso]
+ */
+function faturaKartiKabulTamamlandiIsaretle(uid, zamanIso) {
+  const card = kartGuidIleBul(uid);
+  if (!card || GELEN_FATURA_MIKRO_KABUL_ATLA) return;
+  const zaman = zamanIso || new Date().toISOString();
+  void faturaArsivSunucuyaGonder({
+    guid: uid,
+    mikroKabulZaman: zaman,
+    eFaturaID: card.dataset?.efaturaId,
+    cariUnvan: card.dataset?.cariUnvan,
+    faturaTipi: card.dataset?.faturaTipMetin,
+  });
+  const btn = card.querySelector('button[data-ac="fatura-kabul"]');
+  if (btn) {
+    btn.textContent = "Kabul gönderildi";
+    btn.disabled = true;
+  }
+  card.dataset.mikroKabulTamam = "1";
+  const btnIr = card.querySelector('button[data-ac="irsaliye-sync"]');
+  if (btnIr) {
+    btnIr.disabled = true;
+    btnIr.textContent = "İrsaliye tamam";
+    btnIr.title = "Mikro kabulü tamamlandı; irsaliye yeniden gönderilmez.";
+  }
+  const cb = card.querySelector('input[data-ek="kabul-sec"]');
+  if (cb) {
+    cb.checked = false;
+    cb.disabled = true;
+  }
+}
+
+/**
+ * Tek belge: Mikro evrak + GİB kabul (irsaliye aşaması önceden bitmiş olmalı).
+ * @param {string} uid
+ * @param {Record<string, unknown>} [kabulOzeti]
+ * @param {{ sessizAlert?: boolean }} [opts]
+ */
+async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
+  const sessiz = opts.sessizAlert === true;
+  /** @type {string[]} */
+  const kabulAdimlari = Array.isArray(kabulOzeti.islemAdimlari)
+    ? [.../** @type {string[]} */ (kabulOzeti.islemAdimlari)]
+    : [];
+  /** @type {{ evrak: { durum: string, mesaj: string }, gibKabul: { durum: string, mesaj: string } }} */
+  const asamalar = {
+    evrak: faturaKabulAsamaKaydi("beklemede"),
+    gibKabul: faturaKabulAsamaKaydi("beklemede"),
+  };
+
+  if (!oturum?.auth) {
+    const m = "Oturum bilgisi yok.";
+    asamalar.evrak = faturaKabulAsamaKaydi("hata", m);
+    asamalar.gibKabul = faturaKabulAsamaKaydi("atlandi", "Oturum yok.");
+    return { basarili: false, asamalar, hataOzeti: m, kabulAdimlari };
+  }
+
+  const card = kartGuidIleBul(uid);
+  const belgeNo = String(card?.dataset?.efaturaId ?? "").trim();
+  const irliste = irsaliyeNoListesiXmlden(uid);
+  const evrakGerekli = belgeMikroEvrakGerekliMi(uid);
+  let evrakOk = false;
+  /** @type {string} */
+  let evrakHata = "";
+
+  if (irliste.length > 0) {
+    const meta = asistanXmlMetaCache.get(uid);
+    const gibEvrakIr = gibFaturaNoEvrakKimligiCoz(belgeNo);
+    const irOzSatir = Array.isArray(kabulOzeti.irsaliyeSatirOzeti)
+      ? /** @type {unknown[]} */ (kabulOzeti.irsaliyeSatirOzeti)
+      : [];
+    const mikroMap =
+      kabulOzeti.mikroIrsaliyeEvrakMap &&
+      typeof kabulOzeti.mikroIrsaliyeEvrakMap === "object"
+        ? /** @type {Record<string, { sth_evrakno_seri: string, sth_evrakno_sira: number, sth_evraktip?: number }>} */ (
+            kabulOzeti.mikroIrsaliyeEvrakMap
+          )
+        : {};
+    try {
+      const iz = await irsaliyedenFaturaTekBelge(uid, irliste, {
+        belgeNo,
+        gibEvrakIr,
+        issueDateIso:
+          meta?.issueDateIso ??
+          (typeof kabulOzeti.issueDateIso === "string"
+            ? kabulOzeti.issueDateIso
+            : undefined),
+        mikroIrsaliyeEvrakMap: mikroMap,
+        kabulAdimlari,
+        irsaliyeSatirOzeti: irOzSatir,
+      });
+      const irTesh =
+        iz.irsaliyedenTeshis != null &&
+        typeof iz.irsaliyedenTeshis === "object" &&
+        !Array.isArray(iz.irsaliyedenTeshis)
+          ? /** @type {Record<string, unknown>} */ (iz.irsaliyedenTeshis)
+          : null;
+      const mikroIcTesh =
+        irTesh?.mikroIcEvrak != null &&
+        typeof irTesh.mikroIcEvrak === "object" &&
+        !Array.isArray(irTesh.mikroIcEvrak)
+          ? /** @type {{ gosterim?: string, seri?: string, sira?: number, siraMetin?: string, evrakTip?: string }} */ (
+              irTesh.mikroIcEvrak
+            )
+          : null;
+      if (mikroIcTesh) mikroIcEvrakKartaYaz(card, mikroIcTesh);
+      if (irsaliyedenYanitEvrakOlustuMu(iz)) {
+        evrakOk = true;
+        const evOz = iz.evrakOzeti;
+        const serM =
+          evOz && typeof evOz === "object" && !Array.isArray(evOz)
+            ? String(
+                /** @type {Record<string, unknown>} */ (evOz).evrakno_seri ?? "",
+              ).trim()
+            : "";
+        const siraM =
+          evOz && typeof evOz === "object" && !Array.isArray(evOz)
+            ? String(
+                /** @type {Record<string, unknown>} */ (evOz).evrakno_sira ?? "",
+              ).trim()
+            : "";
+        asamalar.evrak = faturaKabulAsamaKaydi(
+          "tamam",
+          serM && siraM
+            ? `Alış faturası oluşturuldu (${serM}-${siraM})`
+            : mikroIcTesh?.gosterim
+              ? `Alış faturası oluşturuldu (${mikroIcTesh.gosterim})`
+              : "İrsaliyeden fatura evrakı oluşturuldu",
+        );
+      } else {
+        evrakHata =
+          mikroApiJsonHataMetni(iz) ||
+          String(iz.hata ?? "").trim() ||
+          "Mikro evrak oluşmadı";
+        asamalar.evrak = faturaKabulAsamaKaydi("hata", evrakHata);
+        asamalar.gibKabul = faturaKabulAsamaKaydi(
+          "atlandi",
+          "Evrak oluşmadığı için GİB kabul gönderilmedi.",
+        );
+        return {
+          basarili: false,
+          asamalar,
+          hataOzeti: evrakHata,
+          kabulAdimlari,
+        };
+      }
+    } catch (e) {
+      evrakHata = String((e instanceof Error && e.message) || e);
+      asamalar.evrak = faturaKabulAsamaKaydi("hata", evrakHata);
+      asamalar.gibKabul = faturaKabulAsamaKaydi(
+        "atlandi",
+        "Evrak oluşmadığı için GİB kabul gönderilmedi.",
+      );
+      return {
+        basarili: false,
+        asamalar,
+        hataOzeti: evrakHata,
+        kabulAdimlari,
+      };
+    }
+  } else if (evrakGerekli) {
+    const { satir, uyari } = alimSatimEvragiSatirKurgula(uid);
+    if (!satir) {
+      evrakHata = uyari || "AlımSatım evrak satırı oluşturulamadı.";
+      asamalar.evrak = faturaKabulAsamaKaydi("hata", evrakHata);
+      asamalar.gibKabul = faturaKabulAsamaKaydi(
+        "atlandi",
+        "Evrak oluşmadığı için GİB kabul gönderilmedi.",
+      );
+      return {
+        basarili: false,
+        asamalar,
+        hataOzeti: evrakHata,
+        kabulAdimlari,
+      };
+    }
+    try {
+      const rAs = await fetch(gelenFaturaKabulApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kullaniciKodu: oturum.auth.kullaniciKodu,
+          sifre: oturum.auth.sifre,
+          calismaYili: oturum.auth.calismaYili,
+          uuids: [uid],
+          atlaGelenFaturalarKabul: true,
+          sadeceEvrak: true,
+          alimSatimEvraklari: [satir],
+          alimSatimRootSubeNo: Number(satir.cha_subeno) || 0,
+        }),
+      });
+      const jAs = await rAs.json().catch(() => ({}));
+      const ae = jAs?.alimSatimEvragi;
+      if (ae?.basarili) {
+        evrakOk = true;
+        const ozAs = ae?.evrakOzeti;
+        const serM =
+          ozAs && typeof ozAs === "object" && !Array.isArray(ozAs)
+            ? String(
+                /** @type {Record<string, unknown>} */ (ozAs).evrakno_seri ?? "",
+              ).trim()
+            : "";
+        const siraM =
+          ozAs && typeof ozAs === "object" && !Array.isArray(ozAs)
+            ? String(
+                /** @type {Record<string, unknown>} */ (ozAs).evrakno_sira ?? "",
+              ).trim()
+            : "";
+        asamalar.evrak = faturaKabulAsamaKaydi(
+          "tamam",
+          serM && siraM
+            ? `AlımSatım evrak kaydı (${serM}-${siraM})`
+            : "AlımSatım evrak kaydı oluşturuldu",
+        );
+      } else {
+        evrakHata =
+          mikroApiJsonHataMetni(ae || jAs) ||
+          String(jAs.hata ?? "AlımSatım reddedildi.");
+        asamalar.evrak = faturaKabulAsamaKaydi("hata", evrakHata);
+        asamalar.gibKabul = faturaKabulAsamaKaydi(
+          "atlandi",
+          "Evrak oluşmadığı için GİB kabul gönderilmedi.",
+        );
+        return {
+          basarili: false,
+          asamalar,
+          hataOzeti: evrakHata,
+          kabulAdimlari,
+        };
+      }
+    } catch (e) {
+      evrakHata = String((e instanceof Error && e.message) || e);
+      asamalar.evrak = faturaKabulAsamaKaydi("hata", evrakHata);
+      asamalar.gibKabul = faturaKabulAsamaKaydi(
+        "atlandi",
+        "Evrak oluşmadığı için GİB kabul gönderilmedi.",
+      );
+      return {
+        basarili: false,
+        asamalar,
+        hataOzeti: evrakHata,
+        kabulAdimlari,
+      };
+    }
+  } else {
+    evrakOk = true;
+    asamalar.evrak = faturaKabulAsamaKaydi(
+      "atlandi",
+      "Bu belge için ayrı Mikro evrak adımı gerekmedi.",
+    );
+  }
+
+  if (GELEN_FATURA_MIKRO_KABUL_ATLA) {
+    asamalar.gibKabul = faturaKabulAsamaKaydi(
+      "atlandi",
+      "Test modu: GİB kabul atlandı (yalnızca evrak).",
+    );
+    if (evrakOk || !evrakGerekli) {
+      return { basarili: true, asamalar, hataOzeti: "", kabulAdimlari };
+    }
+    return {
+      basarili: false,
+      asamalar,
+      hataOzeti: evrakHata || "Evrak tamamlanamadı.",
+      kabulAdimlari,
+    };
+  }
+
+  if (!evrakOk && evrakGerekli) {
+    asamalar.gibKabul = faturaKabulAsamaKaydi(
+      "atlandi",
+      "Evrak oluşmadığı için GİB kabul gönderilmedi.",
+    );
+    return {
+      basarili: false,
+      asamalar,
+      hataOzeti: evrakHata || "Mikro evrak oluşmadı.",
+      kabulAdimlari,
+    };
+  }
+
+  /** @type {{ kod: string, ad: string, barkod?: string }[]} */
+  let stokEkKabulSonrasi = [];
+  const denemeUst = 2;
+  /** @type {{ basarili?: boolean, hata?: string }} */
+  let jSon = { basarili: false };
+  for (let deneme = 1; deneme <= denemeUst; deneme++) {
+    const r = await fetch(gelenFaturaKabulApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kullaniciKodu: oturum.auth.kullaniciKodu,
+        sifre: oturum.auth.sifre,
+        calismaYili: oturum.auth.calismaYili,
+        uuids: [uid],
+        atlaGelenFaturalarKabul: false,
+      }),
+    });
+    try {
+      jSon = await r.json();
+    } catch {
+      jSon = { basarili: false, hata: "Sunucu yanıtı okunamadı." };
+    }
+    const errTam = mikroApiJsonHataMetni(jSon);
+    if (jSon.basarili) break;
+
+    kabulAdimlari.push(
+      `GelenFaturalarKabul (${deneme}/${denemeUst}): reddedildi — ${errTam || jSon.hata || `HTTP ${r.status}`}`,
+    );
+
+    if (
+      deneme === 1 &&
+      mikroHatasiStokKaynakliMi(errTam || jSon.hata || "")
+    ) {
+      kabulAdimlari.push(
+        "Stok kaynaklı reddetme; DahiliStok deneniyor, ardından GİB kabul tekrarlanacak.",
+      );
+      const dh = await dahiliStokTumKalemXmlIle(uid, kabulAdimlari, uid.slice(0, 8));
+      stokEkKabulSonrasi = stokKartOzetiBirlestir(
+        stokEkKabulSonrasi,
+        dh.stokKartlariEklenen || [],
+      );
+      if (dh.basarili) {
+        kabulAdimlari.push("Dahili stok güncellendi; GİB kabul yeniden gönderiliyor.");
+        continue;
+      }
+      kabulAdimlari.push(
+        "Dahili stok gönderimi başarısız — GİB kabul yeniden denenmeyecek.",
+      );
+    }
+
+    const gibHata = errTam || jSon.hata || "Mikro fatura kabul reddedildi.";
+    asamalar.gibKabul = faturaKabulAsamaKaydi("hata", gibHata);
+    if (!sessiz) alert(gibHata);
+    return {
+      basarili: false,
+      asamalar,
+      hataOzeti: gibHata,
+      kabulAdimlari,
+      stokKartlariEklenen: stokEkKabulSonrasi,
+    };
+  }
+
+  if (!jSon?.basarili) {
+    const gibHata = String(jSon?.hata || "GİB kabul başarısız.");
+    asamalar.gibKabul = faturaKabulAsamaKaydi("hata", gibHata);
+    return {
+      basarili: false,
+      asamalar,
+      hataOzeti: gibHata,
+      kabulAdimlari,
+      stokKartlariEklenen: stokEkKabulSonrasi,
+    };
+  }
+
+  asamalar.gibKabul = faturaKabulAsamaKaydi(
+    "tamam",
+    "GİB gelen fatura kabulü tamamlandı.",
+  );
+  kabulAdimlari.push("GelenFaturalarKabul (GİB): başarılı.");
+  return {
+    basarili: true,
+    asamalar,
+    hataOzeti: "",
+    kabulAdimlari,
+    stokKartlariEklenen: stokEkKabulSonrasi,
+  };
+}
+
+/**
+ * Tek fatura: irsaliye → evrak → GİB (tam pipeline).
+ * @param {string} uid
+ */
+async function tekFaturaTamKabulIsle(uid) {
+  const g = String(uid || "").trim();
+  const card = kartGuidIleBul(g);
+  /** @type {{
+   *   guid: string,
+   *   eFaturaID: string,
+   *   cariUnvan: string,
+   *   faturaTipi: string,
+   *   subeAdi: string,
+   *   basarili: boolean,
+   *   asamalar: { irsaliye: { durum: string, mesaj: string }, evrak: { durum: string, mesaj: string }, gibKabul: { durum: string, mesaj: string } },
+   *   hataOzeti: string,
+   *   islemAdimlari: string[],
+   *   kabulOzeti?: Record<string, unknown>,
+   * }} */
+  const sonuc = {
+    guid: g,
+    eFaturaID: String(card?.dataset?.efaturaId ?? "").trim() || "—",
+    cariUnvan: String(card?.dataset?.cariUnvan ?? "").trim() || "—",
+    faturaTipi: String(card?.dataset?.faturaTipMetin ?? "").trim() || "—",
+    subeAdi: String(card?.dataset?.subeAdi ?? "").trim() || "—",
+    basarili: false,
+    asamalar: {
+      irsaliye: faturaKabulAsamaKaydi("beklemede"),
+      evrak: faturaKabulAsamaKaydi("beklemede"),
+      gibKabul: faturaKabulAsamaKaydi("beklemede"),
+    },
+    hataOzeti: "",
+    islemAdimlari: [],
+  };
+
+  if (!g || !oturum?.auth) {
+    sonuc.hataOzeti = "Oturum veya fatura GUID eksik.";
+    sonuc.asamalar.irsaliye = faturaKabulAsamaKaydi("hata", sonuc.hataOzeti);
+    sonuc.asamalar.evrak = faturaKabulAsamaKaydi("atlandi", "—");
+    sonuc.asamalar.gibKabul = faturaKabulAsamaKaydi("atlandi", "—");
+    return sonuc;
+  }
+
+  /** @type {Record<string, unknown>} */
+  let kabulOzeti = {};
+
+  if (card && kartIrsaliyesizMi(card)) {
+    sonuc.asamalar.irsaliye = faturaKabulAsamaKaydi(
+      "atlandi",
+      "İrsaliyesiz fatura — irsaliye adımı yok.",
+    );
+  } else {
+    const ir = await irsaliyeKalemleriArkaPlanda(g, { sessizUyarilar: true });
+    sonuc.islemAdimlari = Array.isArray(ir.islemAdimlari)
+      ? [...ir.islemAdimlari]
+      : [];
+    if (!ir.basarili) {
+      const m = String(ir.hata || "İrsaliye tamamlanamadı.").trim();
+      sonuc.asamalar.irsaliye = faturaKabulAsamaKaydi("hata", m);
+      sonuc.asamalar.evrak = faturaKabulAsamaKaydi(
+        "atlandi",
+        "İrsaliye başarısız — evrak adımına geçilmedi.",
+      );
+      sonuc.asamalar.gibKabul = faturaKabulAsamaKaydi(
+        "atlandi",
+        "İrsaliye başarısız — GİB kabul gönderilmedi.",
+      );
+      sonuc.hataOzeti = m;
+      return sonuc;
+    }
+    const irSay = Number(ir.irsaliyeGuncellenenSatir ?? 0) || 0;
+    sonuc.asamalar.irsaliye = faturaKabulAsamaKaydi(
+      "tamam",
+      irSay > 0
+        ? `${irSay} irsaliye kalemi işlendi`
+        : "İrsaliye senkronu tamamlandı",
+    );
+    kabulOzeti = {
+      irsaliyeGuncellenenSatir: ir.irsaliyeGuncellenenSatir ?? 0,
+      islemAdimlari: ir.islemAdimlari,
+      irsaliyeSatirOzeti: ir.irsaliyeSatirOzeti,
+      stokKartlariEklenen: ir.stokKartlariEklenen,
+      mikroIrsaliyeEvrakMap: ir.mikroIrsaliyeEvrakMap,
+      issueDateIso: ir.issueDateIso,
+    };
+  }
+
+  const evrakGib = await gelenFaturaTekBelgeKabulEt(g, kabulOzeti, {
+    sessizAlert: true,
+  });
+  sonuc.asamalar.evrak = evrakGib.asamalar.evrak;
+  sonuc.asamalar.gibKabul = evrakGib.asamalar.gibKabul;
+  sonuc.islemAdimlari = sonuc.islemAdimlari.concat(
+    evrakGib.kabulAdimlari || [],
+  );
+  sonuc.kabulOzeti = {
+    ...kabulOzeti,
+    stokKartlariEklenen: stokKartOzetiBirlestir(
+      /** @type {{ kod: string, ad: string, barkod?: string }[]} */ (
+        kabulOzeti.stokKartlariEklenen || []
+      ),
+      evrakGib.stokKartlariEklenen || [],
+    ),
+  };
+
+  if (evrakGib.basarili) {
+    sonuc.basarili = true;
+    faturaKartiKabulTamamlandiIsaretle(g);
+    if (card) faturaKabulAlaniniGoster(card);
+  } else {
+    sonuc.hataOzeti =
+      evrakGib.hataOzeti ||
+      sonuc.asamalar.gibKabul.mesaj ||
+      sonuc.asamalar.evrak.mesaj ||
+      "Kabul tamamlanamadı.";
+  }
+
+  return sonuc;
+}
+
+/**
+ * @param {"tamam"|"hata"|"atlandi"|"beklemede"|string} durum
+ */
+function topluKabulAsamaHucre(durum) {
+  const d = String(durum || "beklemede");
+  const span = document.createElement("span");
+  span.className = "toplu-kabul-asama-hucre";
+  if (d === "tamam") {
+    span.classList.add("toplu-kabul-asama-tamam");
+    span.textContent = "Tamam";
+    span.title = "Bu adım başarıyla tamamlandı";
+  } else if (d === "hata") {
+    span.classList.add("toplu-kabul-asama-hata");
+    span.textContent = "Hata";
+    span.title = "Bu adımda hata oluştu";
+  } else if (d === "atlandi") {
+    span.classList.add("toplu-kabul-asama-atlandi");
+    span.textContent = "Atlandı";
+    span.title = "Bu adım uygulanmadı veya gerekmedi";
+  } else {
+    span.classList.add("toplu-kabul-asama-beklemede");
+    span.textContent = "—";
+  }
+  return span;
+}
+
+/**
+ * @param {Awaited<ReturnType<typeof tekFaturaTamKabulIsle>>[]} sonuclar
+ */
+function topluKabulOzetiModalGoster(sonuclar) {
+  if (!kabulOzetModal || !kabulOzetIcerik) return;
+  kabulOzetIcerik.replaceChildren();
+
+  const baslikEl = document.getElementById("kabul-ozet-title");
+  const okN = sonuclar.filter((s) => s.basarili).length;
+  const failN = sonuclar.length - okN;
+  if (baslikEl) {
+    baslikEl.textContent =
+      failN === 0
+        ? `Toplu kabul tamamlandı (${okN} fatura)`
+        : `Toplu kabul özeti (${okN} başarılı, ${failN} başarısız)`;
+  }
+
+  const banner = document.createElement("div");
+  banner.className = "kabul-ozet-banner toplu-kabul-banner";
+  const banStrong = document.createElement("strong");
+  banStrong.textContent =
+    failN === 0
+      ? "Seçilen faturaların tamamı kabul edildi."
+      : `${okN} fatura kabul edildi, ${failN} fatura tamamlanamadı.`;
+  banner.appendChild(banStrong);
+  banner.appendChild(
+    document.createTextNode(
+      " Her satırda hangi aşamaların bittiğini görebilirsiniz; başarısız olanlar için kısa neden ve teknik adımlar aşağıdadır.",
+    ),
+  );
+
+  const tbl = document.createElement("table");
+  tbl.className = "kabul-ozet-mini-tablo toplu-kabul-ozet-tablo";
+  tbl.innerHTML =
+    "<thead><tr><th>Fatura</th><th>Cari</th><th>Sonuç</th><th>İrsaliye</th><th>Evrak</th><th>GİB kabul</th><th>Özet / neden</th></tr></thead>";
+  const tb = document.createElement("tbody");
+
+  for (const s of sonuclar) {
+    const tr = document.createElement("tr");
+    if (s.basarili) tr.classList.add("toplu-kabul-satir-ok");
+    else tr.classList.add("toplu-kabul-satir-hata");
+
+    const tdF = document.createElement("td");
+    const fStrong = document.createElement("strong");
+    fStrong.textContent = s.eFaturaID || "—";
+    tdF.appendChild(fStrong);
+    tr.appendChild(tdF);
+
+    const tdC = document.createElement("td");
+    tdC.textContent = s.cariUnvan || "—";
+    tr.appendChild(tdC);
+
+    const tdSon = document.createElement("td");
+    const sonEt = document.createElement("span");
+    sonEt.className = s.basarili
+      ? "toplu-kabul-sonuc-etiket toplu-kabul-sonuc-ok"
+      : "toplu-kabul-sonuc-etiket toplu-kabul-sonuc-hata";
+    sonEt.textContent = s.basarili ? "Kabul edildi" : "Edilmedi";
+    tdSon.appendChild(sonEt);
+    tr.appendChild(tdSon);
+
+    for (const key of /** @type {const} */ (["irsaliye", "evrak", "gibKabul"])) {
+      const td = document.createElement("td");
+      const hucre = topluKabulAsamaHucre(s.asamalar[key].durum);
+      hucre.title = s.asamalar[key].mesaj || hucre.title;
+      td.appendChild(hucre);
+      tr.appendChild(td);
+    }
+
+    const tdN = document.createElement("td");
+    tdN.className = "toplu-kabul-neden";
+    if (s.basarili) {
+      tdN.textContent = "Tüm gerekli adımlar tamamlandı.";
+    } else {
+      tdN.textContent = s.hataOzeti || "Bilinmeyen hata.";
+    }
+    tr.appendChild(tdN);
+
+    tb.appendChild(tr);
+
+    if (Array.isArray(s.islemAdimlari) && s.islemAdimlari.length > 0) {
+      const trDet = document.createElement("tr");
+      trDet.className = "toplu-kabul-detay-satir";
+      const tdDet = document.createElement("td");
+      tdDet.colSpan = 7;
+      const det = document.createElement("details");
+      det.className = "toplu-kabul-detay";
+      const summ = document.createElement("summary");
+      summ.textContent = `${s.eFaturaID} — teknik adımlar (${s.islemAdimlari.length})`;
+      det.appendChild(summ);
+      const ol = document.createElement("ol");
+      ol.className = "kabul-ozet-adimlar";
+      for (const adim of s.islemAdimlari) {
+        const li = document.createElement("li");
+        li.textContent = String(adim ?? "");
+        ol.appendChild(li);
+      }
+      det.appendChild(ol);
+      tdDet.appendChild(det);
+      trDet.appendChild(tdDet);
+      tb.appendChild(trDet);
+    }
+  }
+
+  tbl.appendChild(tb);
+  kabulOzetIcerik.appendChild(banner);
+  kabulOzetIcerik.appendChild(tbl);
+  kabulOzetModal.hidden = false;
+}
+
+/**
+ * @param {string[]} guidListe
+ */
+async function topluFaturaKabulAkisi(guidListe) {
+  const liste = (Array.isArray(guidListe) ? guidListe : [])
+    .map((g) => String(g || "").trim())
+    .filter(Boolean);
+  if (!liste.length) return;
+
+  if (!oturum?.auth) {
+    alert("Oturum bilgisi yok. Giriş sayfasından tekrar deneyin.");
+    return;
+  }
+
+  const topluBtns = [gridSecilenleriKabulBtn, gridTumunuOtomatikKabulBtn].filter(
+    Boolean,
+  );
+  for (const b of topluBtns) b.disabled = true;
+
+  /** @type {Awaited<ReturnType<typeof tekFaturaTamKabulIsle>>[]} */
+  const sonuclar = [];
+  for (let i = 0; i < liste.length; i++) {
+    const uid = liste[i];
+    const card = kartGuidIleBul(uid);
+    const btn = card?.querySelector('button[data-ac="fatura-kabul"]');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = `İşleniyor (${i + 1}/${liste.length})…`;
+    }
+    sonuclar.push(await tekFaturaTamKabulIsle(uid));
+    if (btn && !sonuclar[sonuclar.length - 1]?.basarili) {
+      btn.disabled = false;
+      btn.textContent = "Fatura kabul";
+    }
+  }
+
+  for (const b of topluBtns) b.disabled = false;
+  topluKabulOzetiModalGoster(sonuclar);
+  void arsivKabulOzetYenile();
+}
+
 /** İrsaliyedenFatura yanıtında gerçekten evrak oluştu mu (yalnızca `basarili` yetmez). */
 function irsaliyedenYanitEvrakOlustuMu(iz) {
   if (!iz || iz.basarili !== true) return false;
@@ -2213,12 +2889,12 @@ function mikroIslemOnayiAl(tur, baglam = {}) {
     case "secilenleri-kabul":
       metin =
         `${adetMetin} seçili fatura için işlem başlatılsın mı?\n\n` +
-        "Sırayla: İrsaliye güncellemesi (irsaliyeli belgeler), ardından toplu Mikro gelen fatura kabulü.";
+        "Her fatura sırayla tamamlanır (irsaliye → evrak → GİB kabul). Bir faturada hata olsa bile diğerlerine devam edilir. Bitince özet listesi açılır.";
       break;
     case "tumunu-otomatik-kabul":
       metin =
         `Görünür listedeki ${adetMetin} fatura için işlem başlatılsın mı?\n\n` +
-        "Sırayla: her belgede İrsaliye (irsaliyeli olanlar), ardından toplu Mikro gelen fatura kabulü.";
+        "Her fatura sırayla tamamlanır (irsaliye → evrak → GİB kabul). Hata olan atlanmaz; diğer faturalara devam edilir. Bitince özet listesi açılır.";
       break;
     default:
       return false;
@@ -8973,22 +9649,7 @@ async function gridSecilenleriMikroKabul() {
   }
   if (!mikroIslemOnayiAl("secilenleri-kabul", { adet: liste.length })) return;
 
-  for (const uid of liste) {
-    const card = kartGuidIleBul(uid);
-    if (card && kartIrsaliyesizMi(card)) continue;
-    const ir = await irsaliyeKalemleriArkaPlanda(uid, {
-      sessizUyarilar: true,
-    });
-    if (!ir.basarili) {
-      alert(
-        ir.hata ||
-          `İrsaliye tamamlanamadı (${String(uid).slice(0, 8)}…); kabul gönderilmedi.`,
-      );
-      return;
-    }
-  }
-
-  await gelenFaturalarMikroKabulEt(liste);
+  await topluFaturaKabulAkisi(liste);
 }
 
 /** Görünür gridde henüz Mikro kabulü gönderilmemiş fatura GUID'leri */
@@ -9018,22 +9679,7 @@ async function gridTumunuOtomatikKabulAkisi() {
   }
   if (!mikroIslemOnayiAl("tumunu-otomatik-kabul", { adet: guids.length })) return;
 
-  for (const uid of guids) {
-    const card = kartGuidIleBul(uid);
-    if (card && kartIrsaliyesizMi(card)) continue;
-    const ir = await irsaliyeKalemleriArkaPlanda(uid, {
-      sessizUyarilar: true,
-    });
-    if (!ir.basarili) {
-      alert(
-        ir.hata ||
-          `İrsaliye tamamlanamadı (${String(uid).slice(0, 8)}…); işlem durdu.`,
-      );
-      return;
-    }
-  }
-
-  await gelenFaturalarMikroKabulEt(guids);
+  await topluFaturaKabulAkisi(guids);
 }
 
 /**
