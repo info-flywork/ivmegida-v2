@@ -1879,6 +1879,7 @@ function irsaliyeSqlSatirKaydiNormalize(row) {
   let guid = "";
   let satirno = NaN;
   let stok = "";
+  let miktar = NaN;
   let evrakTip = NaN;
   let evrakSeriStr = "";
   let evrakSira = NaN;
@@ -1916,6 +1917,10 @@ function irsaliyeSqlSatirKaydiNormalize(row) {
     ) {
       const n = Number(v);
       if (Number.isFinite(n)) evrakTip = n;
+    }
+    if (Number.isNaN(miktar) && kl === "sth_miktar") {
+      const n = Number(v);
+      if (Number.isFinite(n)) miktar = n;
     }
     if (
       !stok &&
@@ -1965,6 +1970,7 @@ function irsaliyeSqlSatirKaydiNormalize(row) {
     sth_Guid: guid,
     sth_satirno: Number.isFinite(satirno) ? satirno : 0,
     sth_stok_kod: stok,
+    ...(Number.isFinite(miktar) ? { sth_miktar: miktar } : {}),
     ...(Number.isFinite(evrakTip) ? { sth_evraktip: evrakTip } : {}),
     ...(evrakSeriStr !== "" ? { sth_evrakno_seri: evrakSeriStr } : {}),
     ...(Number.isFinite(evrakSira) ? { sth_evrakno_sira: evrakSira } : {}),
