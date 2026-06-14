@@ -14,6 +14,19 @@ import {
   arsivSayimMikroKabul,
   arsivUpsert,
 } from "./faturaArsivDb.mjs";
+import {
+  stokKartDbAktifMi,
+  stokKartDbYapilandirildiMi,
+  stokKartlariListeOzet,
+  stokKartlariSay,
+  stokKartlariTopluUpsert,
+  stokKartMetaGet,
+  stokKartOzetUpsert,
+} from "./stokKartDb.mjs";
+import {
+  faturaMariaDbAktifMi,
+  faturaMariaUpsert,
+} from "./faturaMariaDb.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envPrimary = path.join(__dirname, ".env");
@@ -2598,6 +2611,301 @@ app.post("/api/cari-listesi", async (req, res) => {
 });
 
 /**
+ * Mikro StokListesiV2 — tek sayfa özet.
+ * @param {Record<string, unknown>} opts
+ */
+async function mikroStokListesiOzetSayfaCek(opts) {
+  const kullaniciKodu = String(opts.kullaniciKodu ?? "").trim();
+  const sifre = opts.sifre ?? "";
+  const yil =
+    Number.parseInt(String(opts.calismaYili ?? new Date().getFullYear()), 10) ||
+    new Date().getFullYear();
+  const firmaKodu =
+    String(opts.firmaKodu ?? opts.FirmaKodu ?? FIRMA_KODU).trim() ||
+    FIRMA_KODU;
+  const ilkTarih = String(opts.ilkTarih ?? `${yil}-01-01`).trim();
+  const sonTarih = String(opts.sonTarih ?? `${yil}-12-31`).trim();
+  const index = Math.max(
+    0,
+    Number.parseInt(String(opts.index ?? 0), 10) || 0,
+  );
+  const size = String(opts.size ?? "500");
+  const sort = String(opts.sort ?? "-sto_kod").trim();
+  const stokKod = String(opts.stokKod ?? "").trim();
+  const tarihTipi = Number.parseInt(String(opts.tarihTipi ?? "2"), 10);
+
+  const mikro = {
+    ApiKey: API_KEY,
+    CalismaYili: yil,
+    FirmaKodu: firmaKodu,
+    KullaniciKodu: kullaniciKodu,
+    Sifre: buildPasswordHash(sifre),
+  };
+
+  const payload = {
+    IlkTarih: ilkTarih,
+    Index: index,
+    Mikro: mikro,
+    Size: size,
+    SonTarih: sonTarih,
+    Sort: sort,
+    StokKod: stokKod,
+    TarihTipi: Number.isFinite(tarihTipi) ? tarihTipi : 2,
+  };
+
+  const upstream = await fetch(API_STOK_LISTESI_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, */*",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const text = await upstream.text();
+  /** @type {unknown} */
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!upstream.ok) {
+    return {
+      basarili: false,
+      hata:
+        "Stok listesi isteği başarısız (HTTP). API_STOK_LISTESI_URL veya sunucu adresini kontrol edin.",
+      yanit: data,
+      ozet: [],
+    };
+  }
+
+  if (!mikroSatirBasarili(data)) {
+    return {
+      basarili: false,
+      hata:
+        /** @type {{ result?: { ErrorMessage?: string }[] }} */ (data)?.result?.[0]
+          ?.ErrorMessage || "Stok listesi reddedildi veya boş döndü.",
+      yanit: data,
+      ozet: [],
+    };
+  }
+
+  const list = mikroStokListesiSatirlariAyikla(data);
+  const ozet = list
+    .map((row) => mikroStokListesiSatirOzet(row))
+    .filter((o) => String(o.sto_kod ?? "").trim());
+
+  return { basarili: true, yanit: data, ozet };
+}
+
+/**
+ * Mikro’dan tüm stok özetini sayfalayarak çeker ve MariaDB’ye yazar.
+ * @param {Record<string, unknown>} auth
+ * @param {string} firmaKodu
+ */
+async function mikroStokTamponunuTamCekVeDbKaydet(auth, firmaKodu) {
+  const kullaniciKodu = String(auth.kullaniciKodu ?? "").trim();
+  const sifre = auth.sifre ?? "";
+  const cy =
+    Number.parseInt(String(auth.calismaYili ?? new Date().getFullYear()), 10) ||
+    new Date().getFullYear();
+  const sayfaBoyutu = Math.max(
+    1,
+    Number.parseInt(String(process.env.STOK_TAMPON_SAYFA_BOYUTU ?? "500"), 10) ||
+      500,
+  );
+  const maxTur = Math.max(
+    1,
+    Number.parseInt(String(process.env.STOK_TAMPON_MAX_TUR ?? "500"), 10) || 500,
+  );
+
+  /** @type {Record<string, unknown>[]} */
+  const tum = [];
+  /** @type {Map<string, Record<string, unknown>>} */
+  const benzersiz = new Map();
+
+  for (let tur = 0, index = 0; tur < maxTur; tur++) {
+    const sayfa = await mikroStokListesiOzetSayfaCek({
+      kullaniciKodu,
+      sifre,
+      calismaYili: cy,
+      firmaKodu,
+      index,
+      size: String(sayfaBoyutu),
+      sort: "-sto_kod",
+      tarihTipi: 2,
+      ilkTarih: `${cy}-01-01`,
+      sonTarih: `${cy}-12-31`,
+    });
+    if (!sayfa.basarili || !sayfa.ozet?.length) break;
+    for (const o of sayfa.ozet) {
+      const kod = String(o.sto_kod ?? "").trim();
+      if (!kod || benzersiz.has(kod)) continue;
+      benzersiz.set(kod, o);
+      tum.push(o);
+    }
+    if (sayfa.ozet.length < sayfaBoyutu) break;
+    index += 1;
+  }
+
+  if (await stokKartDbAktifMi()) {
+    await stokKartlariTopluUpsert(firmaKodu, cy, tum, { tamSenkron: true });
+    console.log(
+      `[ivmegida][stok-db] Tam senkron: ${tum.length} kart → MariaDB (${firmaKodu}/${cy}).`,
+    );
+  }
+
+  return tum;
+}
+
+/**
+ * Yeni/güncel tek stok kartını Mikro’dan çekip MariaDB’ye yazar (arka plan).
+ * @param {Record<string, unknown>} auth
+ * @param {string} firmaKodu
+ * @param {string} stoKod
+ */
+async function mikroStokKartArkaPlanGuncelle(auth, firmaKodu, stoKod) {
+  const kod = String(stoKod ?? "").trim();
+  if (!kod) return;
+  if (!(await stokKartDbAktifMi())) return;
+
+  const sayfa = await mikroStokListesiOzetSayfaCek({
+    kullaniciKodu: auth.kullaniciKodu,
+    sifre: auth.sifre,
+    calismaYili: auth.calismaYili,
+    firmaKodu,
+    stokKod: kod,
+    index: 0,
+    size: "50",
+    sort: "-sto_kod",
+    tarihTipi: 2,
+  });
+
+  const cy =
+    Number.parseInt(String(auth.calismaYili ?? new Date().getFullYear()), 10) ||
+    new Date().getFullYear();
+
+  if (sayfa.basarili && sayfa.ozet?.length) {
+    const hit =
+      sayfa.ozet.find((o) => String(o.sto_kod ?? "").trim() === kod) ||
+      sayfa.ozet[0];
+    if (hit) {
+      await stokKartOzetUpsert(firmaKodu, cy, hit);
+      console.log(
+        `[ivmegida][stok-db] Arka plan güncelleme: «${kod}» (Guid: ${String(hit.sto_Guid ?? "").slice(0, 8) || "—"}…).`,
+      );
+      return;
+    }
+  }
+
+  console.warn(
+    `[ivmegida][stok-db] Arka plan: Mikro’da «${kod}» bulunamadı; yerel kayıt korunuyor.`,
+  );
+}
+
+/**
+ * StokKaydet gövdesinden özet satırı (Guid henüz yok olabilir).
+ * @param {Record<string, unknown>} stok
+ * @param {string} [barKodu]
+ */
+function mikroStokGonderilenStoktanOzet(stok, barKodu = "") {
+  const bar =
+    String(barKodu ?? "").trim() ||
+    (Array.isArray(stok.barkodlar) && stok.barkodlar[0]
+      ? String(
+          /** @type {Record<string, unknown>} */ (stok.barkodlar[0]).bar_kodu ??
+            "",
+        ).trim()
+      : "");
+  return {
+    sto_kod: String(stok.sto_kod ?? "").trim(),
+    sto_isim: String(stok.sto_isim ?? "").trim(),
+    sto_kisa_ismi: String(stok.sto_kisa_ismi ?? stok.sto_isim ?? "").trim(),
+    sto_birim1_ad: String(stok.sto_birim1_ad ?? "").trim(),
+    sto_anagrup_kod: String(stok.sto_anagrup_kod ?? "").trim(),
+    ...(bar ? { bar_kodu: bar } : {}),
+    sto_perakende_vergi: stok.sto_perakende_vergi,
+    sto_toptan_vergi: stok.sto_toptan_vergi,
+  };
+}
+
+/**
+ * MariaDB stok önbelleği — doluysa Mikro’ya gitmez; boşsa veya zorlaSenkron ise tam çeker.
+ * Gövde: kullaniciKodu, sifre, calismaYili, firmaKodu?, zorlaSenkron?
+ */
+app.post("/api/stok-tampon", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const sifre = body.sifre ?? "";
+    const cy =
+      Number.parseInt(String(body.calismaYili), 10) || new Date().getFullYear();
+    const firmaKodu =
+      String(body.firmaKodu ?? body.FirmaKodu ?? FIRMA_KODU).trim() ||
+      FIRMA_KODU;
+    const zorlaSenkron =
+      body.zorlaSenkron === true || body.zorlaSenkron === "true";
+
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    const dbAktif = await stokKartDbAktifMi();
+    if (dbAktif && !zorlaSenkron) {
+      const say = await stokKartlariSay(firmaKodu, cy);
+      if (say > 0) {
+        const ozet = await stokKartlariListeOzet(firmaKodu, cy);
+        const meta = await stokKartMetaGet(firmaKodu, cy);
+        return res.json({
+          basarili: true,
+          ozet,
+          kaynak: "mariadb",
+          kayitSayisi: ozet.length,
+          meta: meta
+            ? {
+                sonTamSenkron: meta.son_tam_senkron ?? null,
+                sonArtimSenkron: meta.son_artim_senkron ?? null,
+              }
+            : null,
+        });
+      }
+    }
+
+    const ozet = await mikroStokTamponunuTamCekVeDbKaydet(
+      { kullaniciKodu, sifre, calismaYili: cy },
+      firmaKodu,
+    );
+
+    return res.json({
+      basarili: true,
+      ozet,
+      kaynak: dbAktif ? "mikro" : "mikro_db_yok",
+      kayitSayisi: ozet.length,
+      senkron: true,
+      dbAktif,
+      dbYapilandirildi: stokKartDbYapilandirildiMi(),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/**
  * Mikro StokListesiV2 — stok kartı listesi (sto_kod, sto_Guid vb.).
  * Gövde: kullaniciKodu, sifre, calismaYili
  * İsteğe bağlı: ilkTarih, sonTarih, index, size, sort, stokKod, tarihTipi, firmaKodu
@@ -4685,6 +4993,28 @@ app.post("/api/stok-kaydet", async (req, res) => {
       });
     }
 
+    const authKayit = {
+      kullaniciKodu,
+      sifre,
+      calismaYili: cy,
+    };
+    const stokDbAktif = await stokKartDbAktifMi();
+    if (stokDbAktif) {
+      const ozetYerel = mikroStokGonderilenStoktanOzet(stok, barKodu);
+      void stokKartOzetUpsert(firmaKodu, cy, ozetYerel).catch((e) => {
+        console.warn(
+          `[ivmegida][stok-db] StokKaydet sonrası yerel yazım: ${e?.message || e}`,
+        );
+      });
+      void mikroStokKartArkaPlanGuncelle(authKayit, firmaKodu, stoKod).catch(
+        (e) => {
+          console.warn(
+            `[ivmegida][stok-db] Arka plan Mikro güncelleme: ${e?.message || e}`,
+          );
+        },
+      );
+    }
+
     return res.json({
       basarili: true,
       yanit: data,
@@ -4692,6 +5022,7 @@ app.post("/api/stok-kaydet", async (req, res) => {
       kdvCozum,
       muhYaprak: mikroTicariMalYaprakHesapKdvden(kdvCozum),
       vergiPntr,
+      stokDbGuncellendi: stokDbAktif,
     });
   } catch (err) {
     console.error(err);
@@ -6132,8 +6463,8 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
   }
 });
 
-/** Yerel SQLite — işlenen fatura XML özetleri (camelCase veya snake_case gövde) */
-app.post("/api/fatura-arsiv", (req, res) => {
+/** Yerel SQLite + MariaDB — işlenen fatura XML özetleri (camelCase veya snake_case gövde) */
+app.post("/api/fatura-arsiv", async (req, res) => {
   try {
     const b = req.body || {};
     const kk = String(b.kullaniciKodu ?? b.kullanici_kodu ?? "").trim();
@@ -6144,7 +6475,7 @@ app.post("/api/fatura-arsiv", (req, res) => {
         hata: "kullaniciKodu ve guid zorunludur.",
       });
     }
-    arsivUpsert({
+    const arsivGovde = {
       kullanici_kodu: kk,
       guid,
       e_fatura_id: b.eFaturaID ?? b.e_fatura_id,
@@ -6164,8 +6495,20 @@ app.post("/api/fatura-arsiv", (req, res) => {
       irsaliye_guncelleme_zaman:
         b.irsaliyeGuncellemeZaman ?? b.irsaliye_guncelleme_zaman,
       mikro_kabul_zaman: b.mikroKabulZaman ?? b.mikro_kabul_zaman,
-    });
-    return res.json({ basarili: true });
+    };
+    arsivUpsert(arsivGovde);
+
+    let mariaDb = false;
+    if (await faturaMariaDbAktifMi()) {
+      mariaDb = true;
+      void faturaMariaUpsert(arsivGovde).catch((e) => {
+        console.warn(
+          `[ivmegida][fatura-db] MariaDB yazımı: ${e?.message || e}`,
+        );
+      });
+    }
+
+    return res.json({ basarili: true, mariaDb });
   } catch (err) {
     console.error(err);
     res.status(500).json({
@@ -6872,6 +7215,28 @@ const server = app.listen(PORT, HOST, () => {
   if (!String(OPENAI_API_KEY).trim()) {
     console.warn(
       `[ivmegida] OPENAI_API_KEY boş — İvme sohbet ve stok birim/analiz (POST /api/stok-alan-ai-oneri) için .env ekleyin. Denenen yol: ${envPrimary} (var: ${fs.existsSync(envPrimary)})`,
+    );
+  }
+  if (stokKartDbYapilandirildiMi()) {
+    void Promise.all([stokKartDbAktifMi(), faturaMariaDbAktifMi()]).then(
+      ([stokOk, faturaOk]) => {
+        const dbAd = String(process.env.MARIADB_DATABASE ?? "").trim();
+        if (stokOk) {
+          console.log(`[ivmegida] Stok önbelleği: MariaDB (${dbAd}) hazır.`);
+        }
+        if (faturaOk) {
+          console.log(`[ivmegida] Fatura arşivi: MariaDB (${dbAd}) hazır.`);
+        }
+        if (!stokOk && !faturaOk) {
+          console.warn(
+            "[ivmegida] MariaDB yapılandırıldı ancak bağlantı kurulamadı — MARIADB_HOST ve Remote MySQL IP iznini kontrol edin.",
+          );
+        }
+      },
+    );
+  } else {
+    console.warn(
+      "[ivmegida] MariaDB yapılandırması yok — stok tamponu ve fatura arşivi yalnızca yerel SQLite / Mikro ile çalışır.",
     );
   }
 });

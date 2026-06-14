@@ -703,10 +703,14 @@ async function mikroStokKaydetSatirdan(auth, k, secenekler) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(govde),
     });
-    return await r.json().catch(() => ({
+    const son = await r.json().catch(() => ({
       basarili: false,
       hata: "StokKaydet yanıtı okunamadı.",
     }));
+    if (son.basarili) {
+      stokListeOzetiTamponunuSifirla();
+    }
+    return son;
   } catch (e) {
     return { basarili: false, hata: String(e?.message || e) };
   }
@@ -2215,6 +2219,10 @@ function stokListesiApiUrl() {
   return `${apiBaseUrl()}/api/stok-listesi`;
 }
 
+function stokTamponApiUrl() {
+  return `${apiBaseUrl()}/api/stok-tampon`;
+}
+
 function yoreListeApiUrl() {
   return `${apiBaseUrl()}/api/yore-faturalar`;
 }
@@ -2525,7 +2533,9 @@ async function stokModalTamponuYukle(sifirla) {
     stokDurum.textContent = "Mikro stok listesi çekiliyor…";
   }
   try {
-    await stokListeOzetiTamponunuDoldur(oturum.auth, null);
+    await stokListeOzetiTamponunuDoldur(oturum.auth, null, {
+      zorlaSenkron: sifirla,
+    });
     const tum = stokListeOzetiTumSatirlar;
     stokModalSiraliTampon = Array.isArray(tum)
       ? [...tum].sort((a, b) =>
@@ -4613,93 +4623,82 @@ function stokListesiIndexSayfaModuMu() {
 }
 
 /**
- * Mikro StokListesiV2 özetini sayfalayarak doldurur.
- * Index her zaman 0’dan başlar; bir yanıtta tam sayfa (`sayfaBoyutu`) kadar kayıt geldiyse Index bir artırılıp tekrar istenir.
- * Son istekte dönen satır sayısı sayfa boyutundan az ise döngü biter (ek istek yok).
+ * MariaDB / Mikro stok özetini sunucudan alır; bellek haritalarını kurar.
+ * DB doluysa Mikro’ya gitmez (sunucu `/api/stok-tampon`). Yeni StokKaydet sonrası bellek sıfırlanır.
  * @param {{ kullaniciKodu: string, sifre: string, calismaYili: number }} auth
  * @param {HTMLElement | null} [durumEl]
+ * @param {{ zorlaSenkron?: boolean }} [secenekler]
  */
-async function stokListeOzetiTamponunuDoldur(auth, durumEl = null) {
+async function stokListeOzetiTamponunuDoldur(auth, durumEl = null, secenekler = {}) {
   const anahtar = `${String(auth.kullaniciKodu ?? "").trim()}|${String(auth.calismaYili ?? "")}|stok_ix_seq`;
-  if (stokListeOzetiHarita && stokListeOzetiTamponAnahtar === anahtar) {
+  if (
+    stokListeOzetiHarita &&
+    stokListeOzetiTamponAnahtar === anahtar &&
+    !secenekler.zorlaSenkron
+  ) {
     return stokListeOzetiHarita;
   }
 
   if (!stokListeOzetiYuklemesiPromise) {
     const hedefAnahtar = anahtar;
+    const zorlaSenkron = secenekler.zorlaSenkron === true;
     stokListeOzetiYuklemesiPromise = (async () => {
       const cy =
         Number.parseInt(String(auth.calismaYili ?? ""), 10) ||
         new Date().getFullYear();
-      const sayfaBoyutu = Math.max(
-        1,
-        Number.parseInt(String(STOK_LISTESI_TAMPON_SIZE), 10) || 500,
-      );
+      if (durumEl) {
+        durumEl.textContent = zorlaSenkron
+          ? "Stok önbelleği: Mikro’dan yeniden senkron…"
+          : "Stok önbelleği: yükleniyor…";
+      }
+      const r = await fetch(stokTamponApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kullaniciKodu: auth.kullaniciKodu,
+          sifre: auth.sifre,
+          calismaYili: cy,
+          ...(zorlaSenkron ? { zorlaSenkron: true } : {}),
+        }),
+      });
+      /** @type {{ basarili?: boolean, ozet?: Record<string, unknown>[], kaynak?: string, hata?: string }} */
+      const j = await r.json().catch(() => ({}));
+      const ozet = Array.isArray(j.ozet) ? j.ozet : [];
+      if (!j.basarili) {
+        throw new Error(
+          String(j.hata || "Stok tamponu alınamadı.").slice(0, 280),
+        );
+      }
+
       /** @type {Map<string, StokListeOzetiGirdi>} */
       const map = new Map();
-      let index = 0;
-
-      for (let tur = 0; tur < STOK_LISTESI_TAMPON_MAX_TUR; tur++) {
-        if (durumEl) {
-          durumEl.textContent = `Stok önbelleği: çekiliyor… (${map.size} kayıt, Index ${index})`;
-        }
-        const r = await fetch(stokListesiApiUrl(), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kullaniciKodu: auth.kullaniciKodu,
-            sifre: auth.sifre,
-            calismaYili: cy,
-            stokKod: "",
-            index,
-            size: String(sayfaBoyutu),
-            sort: "-sto_kod",
-            tarihTipi: 2,
-            ilkTarih: `${cy}-01-01`,
-            sonTarih: `${cy}-12-31`,
-            ozet: true,
-          }),
+      for (const o of ozet) {
+        const mk = stokKoduNormalizeEslestir(String(o?.sto_kod ?? ""));
+        if (!mk || map.has(mk)) continue;
+        const perv = o?.sto_perakende_vergi;
+        const topt = o?.sto_toptan_vergi;
+        const mal = o?.sto_standartmaliyet;
+        const pf = o?.sto_pasif_fl;
+        const barKodu = String(
+          /** @type {{ bar_kodu?: string }} */ (o).bar_kodu ?? "",
+        ).trim();
+        map.set(mk, {
+          sto_kod: String(o?.sto_kod ?? "").trim() || mk,
+          sto_Guid: stokOzetKaydindanStoGuidAl(
+            /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (o)),
+          ),
+          sto_isim: String(o?.sto_isim ?? "").trim(),
+          sto_kisa_ismi: String(o?.sto_kisa_ismi ?? "").trim(),
+          sto_birim1_ad: String(o?.sto_birim1_ad ?? "").trim(),
+          ...(barKodu ? { bar_kodu: barKodu } : {}),
+          sto_perakende_vergi:
+            perv != null && Number.isFinite(Number(perv)) ? Number(perv) : null,
+          sto_toptan_vergi:
+            topt != null && Number.isFinite(Number(topt)) ? Number(topt) : null,
+          sto_standartmaliyet:
+            mal != null && Number.isFinite(Number(mal)) ? Number(mal) : null,
+          sto_pasif_fl: typeof pf === "boolean" ? pf : null,
         });
-        /** @type {{ basarili?: boolean, ozet?: { sto_kod?: string, sto_Guid?: string, sto_isim?: string }[] }} */
-        const j = await r.json().catch(() => ({}));
-        const ozet = Array.isArray(j.ozet) ? j.ozet : [];
-        if (!j.basarili || ozet.length === 0) break;
-
-        for (const o of ozet) {
-          const mk = stokKoduNormalizeEslestir(String(o?.sto_kod ?? ""));
-          if (!mk || map.has(mk)) continue;
-          const perv = o?.sto_perakende_vergi;
-          const topt = o?.sto_toptan_vergi;
-          const mal = o?.sto_standartmaliyet;
-          const pf = o?.sto_pasif_fl;
-          const barKodu = String(
-            /** @type {{ bar_kodu?: string }} */ (o).bar_kodu ?? "",
-          ).trim();
-          map.set(mk, {
-            sto_kod: String(o?.sto_kod ?? "").trim() || mk,
-            sto_Guid: stokOzetKaydindanStoGuidAl(
-              /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (o)),
-            ),
-            sto_isim: String(o?.sto_isim ?? "").trim(),
-            sto_kisa_ismi: String(o?.sto_kisa_ismi ?? "").trim(),
-            sto_birim1_ad: String(o?.sto_birim1_ad ?? "").trim(),
-            ...(barKodu ? { bar_kodu: barKodu } : {}),
-            sto_perakende_vergi:
-              perv != null && Number.isFinite(Number(perv))
-                ? Number(perv)
-                : null,
-            sto_toptan_vergi:
-              topt != null && Number.isFinite(Number(topt))
-                ? Number(topt)
-                : null,
-            sto_standartmaliyet:
-              mal != null && Number.isFinite(Number(mal)) ? Number(mal) : null,
-            sto_pasif_fl: typeof pf === "boolean" ? pf : null,
-          });
-        }
-
-        if (ozet.length < sayfaBoyutu) break;
-        index += 1;
       }
 
       /** @type {Map<string, StokListeOzetiGirdi>} */
@@ -4720,8 +4719,14 @@ async function stokListeOzetiTamponunuDoldur(auth, durumEl = null) {
           if (bk && !barkodMap.has(bk)) barkodMap.set(bk, entry);
         }
       }
+      const kaynakEtiket =
+        j.kaynak === "mariadb"
+          ? "MariaDB önbellek"
+          : j.kaynak === "mikro"
+            ? "Mikro tam senkron"
+            : String(j.kaynak || "sunucu");
       if (durumEl) {
-        durumEl.textContent = `Stok önbelleği hazır (${map.size} kayıt).`;
+        durumEl.textContent = `Stok önbelleği hazır (${map.size} kayıt, ${kaynakEtiket}).`;
       }
       stokListeOzetiHarita = map;
       stokListeOzetiIsimTamMap = isimTam;
