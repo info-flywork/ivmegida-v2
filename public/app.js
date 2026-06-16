@@ -49,13 +49,18 @@ form.addEventListener("submit", async (e) => {
     });
     const data = await r.json();
 
-    if (data.basarili) {
+    const girisBasarili = data?.girisOk === true || data?.basarili === true;
+    if (girisBasarili) {
       const rows = data.yoreFaturalari || [];
       const kayit = {
         v: 2,
         filtreCariUnvan: data.filtreCariUnvan || "",
         tarihAraligi: data.tarihAraligi || {},
         yoreAdet: rows.length,
+        listeBilgiMesaji:
+          rows.length === 0 && typeof data.hata === "string"
+            ? data.hata
+            : "",
         auth: {
           kullaniciKodu: payload.kullaniciKodu,
           sifre: payload.sifre,

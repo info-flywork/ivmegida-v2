@@ -189,59 +189,6 @@
         max-width: 40rem;
       }
 
-      .irsaliye-rehber-details {
-        margin: 1rem 0 0;
-        max-width: 48rem;
-        padding: 0.65rem 1rem;
-        border-radius: var(--radius-sm);
-        border: 1px solid var(--border);
-        background: rgba(255, 255, 255, 0.75);
-        font-size: 0.8125rem;
-        line-height: 1.55;
-        color: var(--text);
-      }
-
-      .irsaliye-rehber-details summary {
-        cursor: pointer;
-        font-weight: 700;
-        color: var(--teal);
-        list-style-position: outside;
-      }
-
-      .irsaliye-rehber-details summary::-webkit-details-marker {
-        color: var(--teal);
-      }
-
-      .irsaliye-rehber-icerik {
-        margin-top: 0.65rem;
-        padding-top: 0.65rem;
-        border-top: 1px solid var(--border);
-        color: var(--muted);
-      }
-
-      .irsaliye-rehber-icerik strong {
-        color: var(--text);
-      }
-
-      .irsaliye-rehber-icerik code {
-        font-size: 0.78em;
-        padding: 0.1em 0.35em;
-        border-radius: 4px;
-        background: #f1f5f9;
-        color: #0f172a;
-      }
-
-      .irsaliye-rehber-icerik pre {
-        margin: 0.5rem 0 0;
-        padding: 0.65rem 0.75rem;
-        border-radius: var(--radius-sm);
-        background: #0f172a;
-        color: #e2e8f0;
-        font-size: 0.72rem;
-        overflow-x: auto;
-        line-height: 1.45;
-      }
-
       .ozet-panel {
         margin-top: 1.25rem;
       }
@@ -3033,54 +2980,6 @@
           <strong>Kalemler</strong> ile satır detayına bakabilirsiniz. Dönem
           tarihlerini değiştirip listeyi Mikro üzerinden yeniden çekebilirsiniz.
         </p>
-        <details class="irsaliye-rehber-details">
-          <summary>İrsaliye güncellemede hangi ID (sth_Guid)?</summary>
-          <div class="irsaliye-rehber-icerik">
-            <p>
-              <strong>IrsaliyeDuzeltV2</strong> içinde yazmanız gereken değer
-              <code>sth_Guid</code>: Mikro’da <strong>o irsaliye evrakına bağlı
-              stok hareket satırının</strong> GUID’idir (<code>STOK_HAREKETLERI</code>
-              benzeri tablo; evrak seri/sıra + satır).
-            </p>
-            <p>
-              <strong>Stoklar</strong> ekranındaki <code>sto_Guid</code> ise
-              <strong>stok kartı</strong> kimliğidir; buraya yazılmaz. Yanlış
-              yazınca Mikro «İrsaliye satırı bulunamadı» der — stok kaydı var
-              olsa bile.
-            </p>
-            <p>
-              <strong>Satır seçimi (otomatik):</strong> Önce SqlVeri’den gelen
-              listede <code>sth_stok_kod</code> ile fatura satırındaki stok kodu
-              eşlenir; olmazsa Xml ile Sql sırası için hesaplanan plan
-              (<code>guidPlan</code>); olmazsa fatura satırı Xml uzantısı / UUID
-              (<code>ublSatirMikroGuidBul</code>). Bulunan kimlik
-              <code>sth_Guid</code> olarak kullanılır.
-            </p>
-            <p>
-              Sql sonucu boş veya çözülemiyorsa irsaliye numarası, Sql filtresi
-              ve <code>sth_evraktip</code> süzgecini sunucu tarafı irsaliye
-              ayarlarından kontrol edin.
-            </p>
-            <p>
-              <strong>Fatura satırı &gt; irsaliye satırı:</strong> Mikro’daki aynı
-              irsaliyede örneğin 7 hareket satırı varken e-faturada 88 kalem olabilir.
-              Uygulama önce SqlVeri’den gelen <code>sth_Guid</code> satırlarını stok kodu
-              ve sırayla eşler; kalem fazlaysa kalan satırlarda <code>sth_Guid</code>
-              üretilemeyebilir — bu durumda Mikro’da gerçekten kaç stok hareket satırı
-              olduğunu SqlVeri / SQL ile doğrulamanız gerekir (destek: Sql Veri Oku V2).
-            </p>
-            <p>
-              Manuel kontrol için Mikro SQL’de irsaliye numaranıza göre (örnek,
-              seri <code>CBC</code> sıra <code>99214</code> yerine kendi değeriniz):
-            </p>
-            <pre>SELECT sth_Guid, sth_satirno, sth_stok_kod, sth_miktar, sth_evraktip
-FROM STOK_HAREKETLERI WITH (NOLOCK)
-WHERE sth_iptal = 0
-  AND LOWER(LTRIM(RTRIM(CAST(sth_evrakno_seri AS NVARCHAR(40))))) = LOWER(N'CBC')
-  AND sth_evrakno_sira = 99214
-ORDER BY sth_satirno;</pre>
-          </div>
-        </details>
         <div class="ozet-panel">
           <div class="ozet-panel-satir">
             <div class="ozet-kutu">

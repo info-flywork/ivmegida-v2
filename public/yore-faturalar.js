@@ -9936,8 +9936,10 @@ function listeyiEkranaUygula(data) {
   if (gridIrsaliyesizWrap) gridIrsaliyesizWrap.hidden = true;
 
   if (kalemler.length === 0) {
-    emptyMsg.textContent =
-      "Bu tarih aralığında bu tedarikçiye ait fatura bulunamadı.";
+    const bilgi = String(data.listeBilgiMesaji || "").trim();
+    emptyMsg.textContent = bilgi
+      ? `Fatura yok: ${bilgi}`
+      : "Bu tarih aralığında bu tedarikçiye ait fatura bulunamadı.";
     analizPaneliGizle();
   } else {
     emptyMsg.textContent = "";
