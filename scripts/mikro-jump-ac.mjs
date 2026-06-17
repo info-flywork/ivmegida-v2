@@ -1,5 +1,5 @@
 /**
- * Deneme: Mikro Jump — aç / öne getir / giriş (SRV → şifre → IG25) / ana ekran bekle.
+ * Deneme: Mikro Jump — aç / öne getir / aşama tespiti / giriş / ana ekran / hedef ekran.
  *
  * Kullanım:
  *   node scripts/mikro-jump-ac.mjs
@@ -31,15 +31,45 @@ const VARSAYILAN = {
     "MikroJump Kurumsal kaynak planlaması",
     "İVME GIDA",
   ],
+  hedefProgramKodu: "062205",
+  hedefEkranIpuclari: [
+    "Alış Faturası (062205)",
+    "Alis Faturasi (062205)",
+    "Alış Faturası",
+    "062205",
+  ],
   adimArasiMs: 700,
   girisHazirBeklemeMs: 1500,
   anaEkranTimeoutSn: 90,
   girisEkranTimeoutSn: 120,
+  hedefEkranTimeoutSn: 45,
+  hedefEkranOnceBeklemeMs: 3000,
+  evrakSonrasiBeklemeMs: 1200,
+  hedefEkranSifirlamaTimeoutSn: 25,
 };
 
 /** PowerShell: pencere odaklama (SetForegroundWindow + AttachThreadInput). */
 const PS_WIN_FOCUS_TYPE =
   "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeWinFocus { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr ProcessId); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach); public const int SW_RESTORE = 9; public const int SW_SHOW = 5; public static void Odakla(IntPtr h) { var fg = GetForegroundWindow(); var fgT = GetWindowThreadProcessId(fg, IntPtr.Zero); var cur = GetCurrentThreadId(); var tgt = GetWindowThreadProcessId(h, IntPtr.Zero); AttachThreadInput(cur, fgT, true); AttachThreadInput(cur, tgt, true); if (IsIconic(h)) { ShowWindow(h, SW_RESTORE); } else { ShowWindow(h, SW_SHOW); } SetForegroundWindow(h); AttachThreadInput(cur, tgt, false); AttachThreadInput(cur, fgT, false); } }'";
+
+/** Aynı PS oturumunda IvmeWinFocus yalnızca bir kez yüklenir (Add-Type çakışması önlenir). */
+const PS_WIN_FOCUS_ENSURE = `if (-not ('IvmeWinFocus' -as [type])) { ${PS_WIN_FOCUS_TYPE} }`;
+
+/** Win32 keybd_event ile Alt+E / Sağ Ok / Enter (SendKeys çakışmalarını azaltır). */
+const PS_KEYS_ALT_E_TYPE =
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; public static void AltE() { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(0x45, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(0x45, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } }'";
+
+const PS_KEYS_ALT_E_ENSURE = `if (-not ('IvmeKeys' -as [type])) { ${PS_KEYS_ALT_E_TYPE} }`;
+
+/** Pencere iç alanının ortasına sol tık. */
+const PS_MOUSE_SOL_TIK_TYPE =
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeMouse { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect); [DllImport(\"user32.dll\")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X, int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo); public const int LEFTDOWN = 0x0002; public const int LEFTUP = 0x0004; public static void SolTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void ClientOrtasinaTikla(IntPtr h) { RECT r; GetClientRect(h, out r); var pt = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 }; ClientToScreen(h, ref pt); SolTik(pt.X, pt.Y); } public static void EkrandaSolTik(int x, int y) { SolTik(x, y); } }'";
+
+const PS_MOUSE_SOL_TIK_ENSURE = `if (-not ('IvmeMouse' -as [type])) { ${PS_MOUSE_SOL_TIK_TYPE} }`;
+
+/** En iyi Mikro penceresini seç (handle var, başlığı uzun olanı tercih et). */
+const PS_EN_IYI_PENCERE =
+  "$hedef = $procs | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Sort-Object { ([string]$_.MainWindowTitle).Length } -Descending | Select-Object -First 1";
 
 /** @param {number} ms */
 function bekle(ms) {
@@ -67,6 +97,16 @@ function yapilandirmaOku() {
           .map((s) => s.trim())
           .filter(Boolean)
       : [...VARSAYILAN.anaEkranIpuclari];
+  const hedefEkranIpucuHam = String(
+    process.env.MIKRO_JUMP_HEDEF_EKRAN_IPUCU ?? "",
+  ).trim();
+  const hedefEkranIpuclari =
+    hedefEkranIpucuHam.length > 0
+      ? hedefEkranIpucuHam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [...VARSAYILAN.hedefEkranIpuclari];
   return {
     processName: (
       process.env.MIKRO_JUMP_PROCESS_NAME || VARSAYILAN.processName
@@ -77,6 +117,10 @@ function yapilandirmaOku() {
     sifre: String(process.env.MIKRO_JUMP_SIFRE ?? "").trim(),
     veritabani: String(process.env.MIKRO_JUMP_VERITABANI ?? "").trim(),
     anaEkranIpuclari,
+    hedefProgramKodu: (
+      process.env.MIKRO_JUMP_HEDEF_PROGRAM_KODU || VARSAYILAN.hedefProgramKodu
+    ).trim(),
+    hedefEkranIpuclari,
     adimArasiMs:
       Number(process.env.MIKRO_JUMP_ADIM_ARASI_MS) || VARSAYILAN.adimArasiMs,
     anaEkranTimeoutSn:
@@ -88,6 +132,18 @@ function yapilandirmaOku() {
     girisHazirBeklemeMs:
       Number(process.env.MIKRO_JUMP_GIRIS_HAZIR_BEKLEME_MS) ||
       VARSAYILAN.girisHazirBeklemeMs,
+    hedefEkranTimeoutSn:
+      Number(process.env.MIKRO_JUMP_HEDEF_EKRAN_TIMEOUT_SN) ||
+      VARSAYILAN.hedefEkranTimeoutSn,
+    hedefEkranOnceBeklemeMs:
+      Number(process.env.MIKRO_JUMP_HEDEF_EKRAN_ONCE_BEKLEME_MS) ||
+      VARSAYILAN.hedefEkranOnceBeklemeMs,
+    evrakSonrasiBeklemeMs:
+      Number(process.env.MIKRO_JUMP_EVRAK_SONRASI_BEKLEME_MS) ||
+      VARSAYILAN.evrakSonrasiBeklemeMs,
+    hedefEkranSifirlamaTimeoutSn:
+      Number(process.env.MIKRO_JUMP_HEDEF_SIFIRLAMA_TIMEOUT_SN) ||
+      VARSAYILAN.hedefEkranSifirlamaTimeoutSn,
   };
 }
 
@@ -109,7 +165,7 @@ export function mikroJumpPencereBilgisi(processName) {
   const adEsc = ad.replace(/'/g, "''");
   try {
     const cikti = powershellCalistir(
-      `$p = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1; if ($p) { $p.MainWindowTitle + '|||PENCERE' } else { '|||YOK' }`,
+      `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue; $p = $procs | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Sort-Object { ([string]$_.MainWindowTitle).Length } -Descending | Select-Object -First 1; if ($p) { $p.MainWindowTitle + '|||PENCERE' } else { '|||YOK' }`,
     );
     const parcalar = cikti.split("|||");
     return {
@@ -130,15 +186,246 @@ export function mikroJumpAnaPencereBasligi(processName) {
 }
 
 /**
+ * Süreçte görünür tüm pencere başlıklarını döndür.
+ * @param {string} processName
+ * @returns {string[]}
+ */
+export function mikroJumpTumPencereBasliklari(processName) {
+  const ad = String(processName || "MikroJump").replace(/\.exe$/i, "");
+  const adEsc = ad.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { '' ; exit }",
+        "$arr = @()",
+        "foreach ($p in $procs) { if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle) { $arr += [string]$p.MainWindowTitle } }",
+        "$arr -join '|||'",
+      ].join("; "),
+    );
+    return String(cikti || "")
+      .split("|||")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Mikro ana penceresindeki UI metnini (AutomationElement.Name) base64 olarak döndür.
+ * @param {string} processName
+ * @returns {string}
+ */
+function mikroJumpUiMetinAl(processName) {
+  const ad = String(processName || "MikroJump").replace(/\.exe$/i, "");
+  const adEsc = ad.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$p = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Sort-Object { ([string]$_.MainWindowTitle).Length } -Descending | Select-Object -First 1`,
+        "if (-not $p) { Write-Output ''; exit }",
+        "$root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)",
+        "if (-not $root) { Write-Output ''; exit }",
+        "$nodes = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$metin = ''",
+        "for ($i = 0; $i -lt $nodes.Count; $i++) { $n = $nodes.Item($i).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($metin))",
+      ].join("; "),
+    );
+    if (!cikti) return "";
+    return Buffer.from(cikti, "base64").toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * @param {string} metin
+ * @param {string[]} ipuclar
+ * @param {string} [programKodu]
+ * @returns {string|null} eşleşen ipucu
+ */
+function mikroJumpMetinIpucuEslestir(metin, ipuclar, programKodu = "") {
+  const bl = String(metin || "").toLocaleLowerCase("tr-TR");
+  if (!bl) return null;
+  for (const ip of ipuclar) {
+    const aranan = String(ip).toLocaleLowerCase("tr-TR");
+    if (aranan && bl.includes(aranan)) return ip;
+  }
+  const kod = String(programKodu).toLocaleLowerCase("tr-TR");
+  if (
+    kod &&
+    bl.includes(kod) &&
+    (bl.includes("evrak no") ||
+      bl.includes("alış faturası") ||
+      bl.includes("alis faturasi"))
+  ) {
+    return programKodu;
+  }
+  return null;
+}
+
+/**
+ * Başlık boş kalsa bile ana ekran içeriği (menü/toolbar yazıları) var mı?
+ * @param {string} processName
+ * @returns {boolean}
+ */
+export function mikroJumpAnaEkranIcerikIpuclariVarMi(processName) {
+  const metin = mikroJumpUiMetinAl(processName);
+  const bl = metin.toLocaleLowerCase("tr-TR");
+  return (
+    bl.includes("güncel durum") ||
+    bl.includes("guncel durum") ||
+    bl.includes("hızlı erişim") ||
+    bl.includes("hizli erisim")
+  );
+}
+
+/**
+ * Hedef ekran UI içeriği (sekme/form metinleri) görünür mü?
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {string|null} eşleşen ipucu
+ */
+export function mikroJumpHedefEkranIcerikEslesmesi(cfg) {
+  const metin = mikroJumpUiMetinAl(cfg.processName);
+  return mikroJumpMetinIpucuEslestir(
+    metin,
+    cfg.hedefEkranIpuclari,
+    cfg.hedefProgramKodu,
+  );
+}
+
+/**
+ * Hedef ekran geldikten sonra doğrudan Alt+E ile yeni evrak aç.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+export async function mikroJumpEvrakNoYeniEvrakGerekirse(cfg) {
+  await bekle(cfg.evrakSonrasiBeklemeMs);
+  console.log("[mikro-jump-ac] hedef ekran aktifken doğrudan Alt+E gönderiliyor…");
+  const tusSonuc = mikroJumpOdaklaVeAltEGonder(cfg);
+  console.log("  Alt+E sonucu:", tusSonuc);
+  if (tusSonuc !== "OK") {
+    return {
+      evrakIslem: "hata",
+      mesaj: `Yeni evrak (Alt+E) gönderilemedi (${tusSonuc}).`,
+    };
+  }
+
+  const altESonrasiBeklemeMs = 500 + Math.floor(Math.random() * 501);
+  console.log(
+    `[mikro-jump-ac] Alt+E sonrası ${altESonrasiBeklemeMs} ms bekleniyor…`,
+  );
+  await bekle(altESonrasiBeklemeMs);
+  const sagOkSonuc = mikroJumpSagOkGonder();
+  console.log("  Sağ ok sonucu:", sagOkSonuc);
+  if (sagOkSonuc !== "OK") {
+    return {
+      evrakIslem: "hata",
+      mesaj: `Sağ ok gönderilemedi (${sagOkSonuc}).`,
+    };
+  }
+
+  await bekle(180);
+  const enterSonuc = mikroJumpEnterGonder();
+  console.log("  Enter sonucu:", enterSonuc);
+  if (enterSonuc !== "OK") {
+    return {
+      evrakIslem: "hata",
+      mesaj: `Enter gönderilemedi (${enterSonuc}).`,
+    };
+  }
+
+  console.log(
+    `[mikro-jump-ac] yeni evrak ekranı bekleniyor (en fazla ${cfg.hedefEkranSifirlamaTimeoutSn} sn)…`,
+  );
+  const beklemeDeadline = Date.now() + cfg.hedefEkranSifirlamaTimeoutSn * 1000;
+  while (Date.now() < beklemeDeadline) {
+    await bekle(350);
+    if (mikroJumpHedefEkrandaMi(cfg)) {
+      const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
+      const ozet = eslesme || cfg.hedefProgramKodu;
+      console.log(`[mikro-jump-ac] yeni evrak ekranı hazır (UI: ${ozet})`);
+      await bekle(cfg.adimArasiMs);
+      return {
+        evrakIslem: "yeni_evrak",
+        evrakMesaj: `Yeni evrak ekranı hazır (UI: ${ozet})`,
+      };
+    }
+  }
+
+  return {
+    evrakIslem: "hata",
+    mesaj:
+      `Alt+E + Sağ ok + Enter sonrası Alış Faturası ekranı ` +
+      `${cfg.hedefEkranSifirlamaTimeoutSn} sn içinde doğrulanamadı.`,
+  };
+}
+
+/**
+ * Hedef ekran başarılıysa yeni evrak adımını uygula.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {Record<string, unknown>} sonuc
+ */
+async function mikroJumpHedefSonrasiTamamla(cfg, sonuc) {
+  if (sonuc.durum !== "giris_tamam") return sonuc;
+  const evrak = await mikroJumpEvrakNoYeniEvrakGerekirse(cfg);
+  if (evrak.evrakIslem === "yeni_evrak") {
+    return {
+      ...sonuc,
+      ...evrak,
+      mesaj: evrak.evrakMesaj || "Yeni evrak ekranı hazır.",
+    };
+  }
+  if (evrak.evrakIslem === "hata") {
+    return {
+      ...sonuc,
+      ...evrak,
+      durum: "hata",
+      mesaj: evrak.mesaj || "Yeni evrak adımı başarısız.",
+    };
+  }
+  return { ...sonuc, ...evrak };
+}
+
+/**
+ * Hedef ekran (örn. Alış Faturası 062205) görünür mü?
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {boolean}
+ */
+export function mikroJumpHedefEkrandaMi(cfg) {
+  const tumBasliklar = mikroJumpTumPencereBasliklari(cfg.processName);
+  if (cfg.hedefEkranIpuclari.length && tumBasliklar.length) {
+    const ipuclar = cfg.hedefEkranIpuclari.map((ip) =>
+      String(ip).toLocaleLowerCase("tr-TR"),
+    );
+    const baslikEslesmeVar = tumBasliklar.some((baslik) => {
+      const bl = baslik.toLocaleLowerCase("tr-TR");
+      return ipuclar.some((ip) => bl.includes(ip));
+    });
+    if (baslikEslesmeVar) return true;
+  }
+  return mikroJumpHedefEkranIcerikEslesmesi(cfg) !== null;
+}
+
+/**
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
 export function mikroJumpAnaEkrandaMi(cfg) {
-  const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
-  if (!baslik || !cfg.anaEkranIpuclari.length) return false;
-  const bl = baslik.toLocaleLowerCase("tr-TR");
-  return cfg.anaEkranIpuclari.some((ip) =>
-    bl.includes(String(ip).toLocaleLowerCase("tr-TR")),
-  );
+  const tumBasliklar = mikroJumpTumPencereBasliklari(cfg.processName);
+  if (cfg.anaEkranIpuclari.length && tumBasliklar.length) {
+    const ipuclar = cfg.anaEkranIpuclari.map((ip) =>
+      String(ip).toLocaleLowerCase("tr-TR"),
+    );
+    const baslikEslesmeVar = tumBasliklar.some((baslik) => {
+      const bl = baslik.toLocaleLowerCase("tr-TR");
+      return ipuclar.some((ip) => bl.includes(ip));
+    });
+    if (baslikEslesmeVar) return true;
+  }
+  return mikroJumpAnaEkranIcerikIpuclariVarMi(cfg.processName);
 }
 
 /**
@@ -242,10 +529,10 @@ export function mikroJumpPencereyiOneGetir(processName) {
   const ad = String(processName || "MikroJump").replace(/\.exe$/i, "");
   const adEsc = ad.replace(/'/g, "''");
   const ps = [
-    PS_WIN_FOCUS_TYPE,
+    PS_WIN_FOCUS_ENSURE,
     `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
     "if (-not $procs) { Write-Output 'NO_PROCESS'; exit }",
-    "$hedef = $procs | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1",
+    PS_EN_IYI_PENCERE,
     "if (-not $hedef) { Write-Output 'NO_WINDOW'; exit }",
     "[IvmeWinFocus]::Odakla($hedef.MainWindowHandle)",
     "Write-Output 'OK'",
@@ -260,29 +547,88 @@ export function mikroJumpPencereyiOneGetir(processName) {
 }
 
 /**
+ * Pencere odaklanana kadar birkaç kez dene (geçici NO_WINDOW / Add-Type için).
+ * @param {string} processName
+ * @param {number} [deneme]
+ * @param {number} [aralikMs]
+ * @returns {Promise<"OK"|"NO_PROCESS"|"NO_WINDOW">}
+ */
+async function mikroJumpPencereyiOneGetirRetry(
+  processName,
+  deneme = 15,
+  aralikMs = 500,
+) {
+  for (let i = 0; i < deneme; i++) {
+    const sonuc = mikroJumpPencereyiOneGetir(processName);
+    if (sonuc === "OK" || sonuc === "NO_PROCESS") return sonuc;
+    if (i < deneme - 1) {
+      process.stdout.write(
+        `\r[mikro-jump-ac] pencere odaklanıyor… (${i + 1}/${deneme})`,
+      );
+      await bekle(aralikMs);
+    }
+  }
+  console.log("");
+  return "NO_WINDOW";
+}
+
+/**
  * Jump penceresine odaklanıp tuş gönder (Windows.Forms SendWait).
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {string} keys SendKeys dizisi (ör. "SRV{ENTER}")
  * @returns {"OK"|"NO_WINDOW"|"FOCUS_FAIL"}
  */
-function mikroJumpOdaklaVeTusGonder(cfg, keys) {
+function mikroJumpOdaklaVeTusGonder(cfg, keys, secenekler = {}) {
   const adEsc = cfg.processName.replace(/'/g, "''");
   const keysEsc = keys.replace(/'/g, "''");
+  const altMenuAc = secenekler.altMenuAc !== false;
   try {
+    const adimlar = [
+      "$ErrorActionPreference = 'Stop'",
+      PS_WIN_FOCUS_ENSURE,
+      "Add-Type -AssemblyName System.Windows.Forms",
+      `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+      "if (-not $procs) { Write-Output 'NO_WINDOW'; exit }",
+      PS_EN_IYI_PENCERE,
+      "if (-not $hedef) { Write-Output 'NO_WINDOW'; exit }",
+      "$p = $hedef",
+      "[IvmeWinFocus]::Odakla($p.MainWindowHandle)",
+    ];
+    if (altMenuAc) {
+      adimlar.push(
+        "$ws = New-Object -ComObject WScript.Shell",
+        "[void]$ws.SendKeys('%')",
+        "Start-Sleep -Milliseconds 120",
+        "if ($p.MainWindowTitle) { [void]$ws.AppActivate($p.MainWindowTitle) }",
+      );
+    }
+    adimlar.push(
+      "Start-Sleep -Milliseconds 800",
+      `[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`,
+      "Write-Output 'OK'",
+    );
     return /** @type {"OK"|"NO_WINDOW"|"FOCUS_FAIL"} */ (
+      powershellCalistir(adimlar.join("; "))
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
+ * Alt+E — keybd_event ile doğrudan gönderilir (odak değiştirmez).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+function mikroJumpOdaklaVeAltEGonder(cfg) {
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
       powershellCalistir(
         [
-          PS_WIN_FOCUS_TYPE,
-          "Add-Type -AssemblyName System.Windows.Forms",
-          `$p = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1`,
-          "if (-not $p) { Write-Output 'NO_WINDOW'; exit }",
-          "[IvmeWinFocus]::Odakla($p.MainWindowHandle)",
-          "$ws = New-Object -ComObject WScript.Shell",
-          "[void]$ws.SendKeys('%')",
+          "$ErrorActionPreference = 'Stop'",
+          PS_KEYS_ALT_E_ENSURE,
           "Start-Sleep -Milliseconds 120",
-          "if ($p.MainWindowTitle) { [void]$ws.AppActivate($p.MainWindowTitle) }",
-          "Start-Sleep -Milliseconds 800",
-          `[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`,
+          "[IvmeKeys]::AltE()",
           "Write-Output 'OK'",
         ].join("; "),
       )
@@ -293,19 +639,134 @@ function mikroJumpOdaklaVeTusGonder(cfg, keys) {
 }
 
 /**
- * Supervisor çakışma uyarısı çıkmışsa dialogu odaklayıp Enter ile onayla.
- * @param {ReturnType<typeof yapilandirmaOku>} cfg
- * @returns {"ONAYLANDI"|"YOK"|"HATA"}
+ * Sağ ok — keybd_event ile doğrudan gönderilir.
+ * @returns {"OK"|"FOCUS_FAIL"}
  */
-function mikroJumpCakismaUyarisiniOnayla(cfg) {
+function mikroJumpSagOkGonder() {
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          PS_KEYS_ALT_E_ENSURE,
+          "Start-Sleep -Milliseconds 90",
+          "[IvmeKeys]::SagOk()",
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
+ * Enter — keybd_event ile doğrudan gönderilir.
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+function mikroJumpEnterGonder() {
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          PS_KEYS_ALT_E_ENSURE,
+          "Start-Sleep -Milliseconds 90",
+          "[IvmeKeys]::EnterTus()",
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/** @typedef {'kapali'|'pencere_yok'|'yukleniyor'|'giris_formu'|'supervisor_uyari'|'ana_ekran'|'hedef_ekran'|'bilinmiyor'} MikroJumpAsama */
+
+/** @type {Record<MikroJumpAsama, string>} */
+const ASAMA_ETIKET = {
+  kapali: "Mikro kapalı",
+  pencere_yok: "Süreç var, görünür pencere yok",
+  yukleniyor: "Yükleniyor ekranı",
+  giris_formu: "Giriş formu",
+  supervisor_uyari: "Supervisor çakışma uyarısı",
+  ana_ekran: "Ana ekran (KRP)",
+  hedef_ekran: "Hedef ekran (Alış Faturası)",
+  bilinmiyor: "Bilinmeyen pencere",
+};
+
+/**
+ * Supervisor çakışma uyarısı var mı? (Enter basmaz)
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {boolean}
+ */
+function mikroJumpSupervisorUyarisiVarMi(cfg) {
   const adEsc = cfg.processName.replace(/'/g, "''");
   try {
     const cikti = powershellCalistir(
       [
-        PS_WIN_FOCUS_TYPE,
         "Add-Type -AssemblyName UIAutomationClient",
         "Add-Type -AssemblyName UIAutomationTypes",
-        "Add-Type -AssemblyName System.Windows.Forms",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output '0'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin = ''",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) { $n = $nodes.Item($j).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "  $bl = $metin.ToLowerInvariant()",
+        "  if ($bl.Contains('supervisor sistemde gözüküyor') -or ($bl.Contains('devam için') -and $bl.Contains('tamam') -and $bl.Contains('iptal'))) { Write-Output '1'; exit }",
+        "}",
+        "Write-Output '0'",
+      ].join("; "),
+    );
+    return cikti === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Mikro Jump şu an hangi aşamada?
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {MikroJumpAsama}
+ */
+export function mikroJumpAsamaTespit(cfg) {
+  if (!mikroJumpCalisiyorMu(cfg.processName)) return "kapali";
+  if (mikroJumpHedefEkrandaMi(cfg)) return "hedef_ekran";
+  if (mikroJumpAnaEkrandaMi(cfg)) return "ana_ekran";
+  if (mikroJumpSupervisorUyarisiVarMi(cfg)) return "supervisor_uyari";
+  if (mikroJumpYukleniyorMu(cfg)) return "yukleniyor";
+  if (mikroJumpGirisEkraniHazirMi(cfg)) return "giris_formu";
+  const { pencereVar } = mikroJumpPencereBilgisi(cfg.processName);
+  if (!pencereVar && mikroJumpTumPencereBasliklari(cfg.processName).length === 0) {
+    return "pencere_yok";
+  }
+  return "bilinmiyor";
+}
+
+/**
+ * Supervisor çakışma uyarısı çıkmışsa «Tamam» butonuna tıkla.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {"ONAYLANDI"|"YOK"|"HATA"}
+ */
+function mikroJumpCakismaUyarisiniOnayla(cfg) {
+  if (!mikroJumpSupervisorUyarisiVarMi(cfg)) return "YOK";
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        PS_WIN_FOCUS_ENSURE,
+        PS_MOUSE_SOL_TIK_ENSURE,
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
         `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
         "if (-not $procs) { Write-Output 'YOK'; exit }",
         "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
@@ -326,8 +787,28 @@ function mikroJumpCakismaUyarisiniOnayla(cfg) {
         "$h = [IntPtr]::Zero",
         "try { $h = [IntPtr]([int64]$hedef.Current.NativeWindowHandle) } catch { $h = [IntPtr]::Zero }",
         "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h) }",
-        "Start-Sleep -Milliseconds 180",
-        "[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')",
+        "Start-Sleep -Milliseconds 250",
+        "$dlgNodes = $hedef.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$btn = $null",
+        "for ($k = 0; $k -lt $dlgNodes.Count; $k++) {",
+        "  $b = $dlgNodes.Item($k)",
+        "  if ($b.Current.ControlType.ProgrammaticName -ne 'ControlType.Button') { continue }",
+        "  $bn = [string]$b.Current.Name",
+        "  if ($bn -and ($bn -eq 'Tamam' -or $bn -like 'Tamam*')) { $btn = $b; break }",
+        "}",
+        "if (-not $btn) { Write-Output 'HATA'; exit }",
+        "$tiklandi = $false",
+        "try {",
+        "  $inv = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)",
+        "  if ($inv) { $inv.Invoke(); $tiklandi = $true }",
+        "} catch {}",
+        "if (-not $tiklandi) {",
+        "  $br = $btn.Current.BoundingRectangle",
+        "  $cx = [int]($br.X + ($br.Width / 2))",
+        "  $cy = [int]($br.Y + ($br.Height / 2))",
+        "  [IvmeMouse]::EkrandaSolTik($cx, $cy)",
+        "}",
+        "Start-Sleep -Milliseconds 400",
         "Write-Output 'ONAYLANDI'",
       ].join("; "),
     );
@@ -391,73 +872,18 @@ async function mikroJumpBaslatVeDogrula(cfg, beklemeSn = 8) {
 }
 
 /**
- * SRV → Enter → şifre → Enter → IG25 → Enter×3 → ana ekran bekle.
+ * Giriş formuna kullanıcı / şifre / veritabanı gönder.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
-export async function mikroJumpGirisVeAnaEkranBekle(cfg) {
-  if (!cfg.kullanici || !cfg.veritabani) {
-    return {
-      durum: "hata",
-      mesaj:
-        "MIKRO_JUMP_KULLANICI ve MIKRO_JUMP_VERITABANI .env içinde tanımlı olmalı.",
-    };
+async function mikroJumpGirisBilgileriniGonder(cfg) {
+  const odak = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 15, 500);
+  if (odak === "NO_PROCESS") {
+    return { durum: "hata", mesaj: "Mikro Jump süreci bulunamadı." };
   }
-  if (!cfg.sifre) {
-    return {
-      durum: "hata",
-      mesaj: "MIKRO_JUMP_SIFRE .env içinde tanımlı olmalı.",
-    };
-  }
-  if (!cfg.anaEkranIpuclari.length) {
-    return {
-      durum: "hata",
-      mesaj: "MIKRO_JUMP_ANA_EKRAN_IPUCU .env içinde tanımlı olmalı.",
-    };
-  }
-
-  const pencere = mikroJumpPencereyiOneGetir(cfg.processName);
-  if (pencere === "NO_PROCESS") {
-    return { durum: "hata", mesaj: "Mikro Jump çalışmıyor; önce uygulamayı açın." };
-  }
-  if (pencere === "NO_WINDOW") {
-    return {
-      durum: "hata",
-      mesaj: "Jump süreci var ama pencere bulunamadı; giriş tuşları gönderilemedi.",
-    };
-  }
-
-  if (mikroJumpAnaEkrandaMi(cfg)) {
-    return {
-      durum: "zaten_giris",
-      mesaj: `Ana ekran zaten açık: «${mikroJumpAnaPencereBasligi(cfg.processName).slice(0, 80)}»`,
-      baslik: mikroJumpAnaPencereBasligi(cfg.processName),
-    };
-  }
-
-  const girisBek = await mikroJumpGirisEkraniBekle(cfg);
-  if (girisBek.zatenAnaEkran) {
-    return {
-      durum: "zaten_giris",
-      mesaj: `Ana ekran zaten açık: «${(girisBek.baslik || "").slice(0, 80)}»`,
-      baslik: girisBek.baslik,
-    };
-  }
-  if (!girisBek.ok) {
-    return {
-      durum: "hata",
-      mesaj:
-        `Giriş ekranı ${cfg.girisEkranTimeoutSn} sn içinde gelmedi ` +
-        `(yükleme ekranı takılı olabilir). Son başlık: «${girisBek.baslik || "—"}»`,
-      baslik: girisBek.baslik,
-    };
-  }
-
-  const odak = mikroJumpPencereyiOneGetir(cfg.processName);
   if (odak !== "OK") {
-    return {
-      durum: "hata",
-      mesaj: "Giriş öncesi Jump penceresine odaklanılamadı.",
-    };
+    console.warn(
+      "[mikro-jump-ac] odak alınamadı; tuş gönderimi yine de deneniyor…",
+    );
   }
   console.log(
     `[mikro-jump-ac] giriş formu hazır; ${cfg.girisHazirBeklemeMs} ms bekleniyor…`,
@@ -485,10 +911,7 @@ export async function mikroJumpGirisVeAnaEkranBekle(cfg) {
   );
   console.log("  tuş sonucu:", sifreSonuc);
   if (sifreSonuc !== "OK") {
-    return {
-      durum: "hata",
-      mesaj: `Şifre gönderilemedi (${sifreSonuc}).`,
-    };
+    return { durum: "hata", mesaj: `Şifre gönderilemedi (${sifreSonuc}).` };
   }
   await bekle(cfg.adimArasiMs);
 
@@ -504,6 +927,21 @@ export async function mikroJumpGirisVeAnaEkranBekle(cfg) {
       mesaj: `Veritabanı adı gönderilemedi (${vtSonuc}).`,
     };
   }
+  return { durum: "ok" };
+}
+
+/**
+ * Ana ekran gelene kadar bekle; Supervisor uyarısını otomatik onayla.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+async function mikroJumpAnaEkranaKadarBekle(cfg) {
+  if (mikroJumpAnaEkrandaMi(cfg)) {
+    const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
+    console.log(
+      `[mikro-jump-ac] ana ekran zaten açık: «${(baslik || "—").slice(0, 100)}»`,
+    );
+    return { durum: "ok", baslik };
+  }
 
   console.log(
     `[mikro-jump-ac] ana ekran bekleniyor (en fazla ${cfg.anaEkranTimeoutSn} sn)…`,
@@ -517,18 +955,23 @@ export async function mikroJumpGirisVeAnaEkranBekle(cfg) {
       const uyariSonuc = mikroJumpCakismaUyarisiniOnayla(cfg);
       if (uyariSonuc === "ONAYLANDI") {
         sonUyariEnterMs = simdi;
-        console.log("[mikro-jump-ac] Supervisor uyarısı onaylandı (Enter).");
+        if (mikroJumpSupervisorUyarisiVarMi(cfg)) {
+          console.warn(
+            "[mikro-jump-ac] Supervisor uyarısı hâlâ açık; Tamam tıklaması etkisiz olabilir.",
+          );
+        } else {
+          console.log("[mikro-jump-ac] Supervisor uyarısı onaylandı (Tamam).");
+        }
       } else if (uyariSonuc === "HATA") {
-        console.warn("[mikro-jump-ac] Supervisor uyarı kontrolü hata verdi.");
+        console.warn("[mikro-jump-ac] Supervisor «Tamam» butonu bulunamadı veya tıklanamadı.");
       }
     }
     if (mikroJumpAnaEkrandaMi(cfg)) {
       const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
-      return {
-        durum: "giris_tamam",
-        mesaj: `Ana ekran geldi: «${baslik.slice(0, 100)}»`,
-        baslik,
-      };
+      console.log(
+        `[mikro-jump-ac] ana ekran geldi: «${(baslik || "—").slice(0, 100)}»`,
+      );
+      return { durum: "ok", baslik };
     }
   }
 
@@ -537,9 +980,219 @@ export async function mikroJumpGirisVeAnaEkranBekle(cfg) {
     durum: "zaman_asimi",
     mesaj:
       `Ana ekran ${cfg.anaEkranTimeoutSn} sn içinde doğrulanamadı. ` +
-      `Son pencere başlığı: «${sonBaslik || "—"}». Giriş alanları farklı olabilir.`,
+      `Son pencere başlığı: «${sonBaslik || "—"}».`,
     baslik: sonBaslik,
   };
+}
+
+/**
+ * Space + program kodu ile hedef ekranı aç ve doğrula.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+async function mikroJumpHedefEkraniAcVeBekle(cfg) {
+  if (mikroJumpHedefEkrandaMi(cfg)) {
+    const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
+    const ozet = eslesme || cfg.hedefProgramKodu;
+    console.log(`[mikro-jump-ac] hedef ekran zaten açık (UI: ${ozet})`);
+    return await mikroJumpHedefSonrasiTamamla(cfg, {
+      durum: "giris_tamam",
+      mesaj: `Hedef ekran zaten açık (UI: ${ozet})`,
+      baslik: mikroJumpAnaPencereBasligi(cfg.processName),
+      hedefEslesme: ozet,
+    });
+  }
+
+  if (!mikroJumpAnaEkrandaMi(cfg)) {
+    return {
+      durum: "hata",
+      mesaj: "Hedef ekran açılamadı: ana ekran henüz hazır değil.",
+    };
+  }
+
+  console.log(
+    `[mikro-jump-ac] ana ekran hazır; space öncesi ${cfg.hedefEkranOnceBeklemeMs} ms bekleniyor…`,
+  );
+  await bekle(cfg.hedefEkranOnceBeklemeMs);
+  console.log("[mikro-jump-ac] bekleme bitti; pencere odaklanıyor…");
+  const odak = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+  if (odak !== "OK") {
+    console.warn("[mikro-jump-ac] odak zayıf; tuş gönderimi yine de deneniyor…");
+  }
+
+  console.log("[mikro-jump-ac] space gönderiliyor…");
+  const spaceSonuc = mikroJumpOdaklaVeTusGonder(cfg, " ");
+  console.log("  space sonucu:", spaceSonuc);
+  if (spaceSonuc !== "OK") {
+    return {
+      durum: "hata",
+      mesaj: `Space tuşu gönderilemedi (${spaceSonuc}).`,
+    };
+  }
+  await bekle(500);
+
+  console.log(`[mikro-jump-ac] program kodu gönderiliyor: ${cfg.hedefProgramKodu}`);
+  const acSonuc = mikroJumpOdaklaVeTusGonder(
+    cfg,
+    `${sendKeysMetinGuvenli(cfg.hedefProgramKodu)}{ENTER}`,
+  );
+  console.log("  kod sonucu:", acSonuc);
+  if (acSonuc !== "OK") {
+    return {
+      durum: "hata",
+      mesaj: `Hedef ekran komutu gönderilemedi (${acSonuc}).`,
+    };
+  }
+
+  console.log(
+    `[mikro-jump-ac] hedef ekran bekleniyor (en fazla ${cfg.hedefEkranTimeoutSn} sn)…`,
+  );
+  const hedefDeadline = Date.now() + cfg.hedefEkranTimeoutSn * 1000;
+  while (Date.now() < hedefDeadline) {
+    await bekle(450);
+    if (mikroJumpHedefEkrandaMi(cfg)) {
+      const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
+      const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
+      const ozet = eslesme || cfg.hedefProgramKodu;
+      return await mikroJumpHedefSonrasiTamamla(cfg, {
+        durum: "giris_tamam",
+        mesaj: `Hedef ekran geldi (UI: ${ozet})`,
+        baslik,
+        hedefEslesme: ozet,
+      });
+    }
+  }
+
+  return {
+    durum: "zaman_asimi",
+    mesaj:
+      `Hedef ekran ${cfg.hedefEkranTimeoutSn} sn içinde doğrulanamadı ` +
+      `(${cfg.hedefProgramKodu}).`,
+    baslik: mikroJumpAnaPencereBasligi(cfg.processName),
+  };
+}
+
+/**
+ * Mevcut aşamayı tespit edip kaldığı yerden devam et.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+export async function mikroJumpTamAkis(cfg) {
+  if (!cfg.kullanici || !cfg.veritabani) {
+    return {
+      durum: "hata",
+      mesaj:
+        "MIKRO_JUMP_KULLANICI ve MIKRO_JUMP_VERITABANI .env içinde tanımlı olmalı.",
+    };
+  }
+  if (!cfg.sifre) {
+    return {
+      durum: "hata",
+      mesaj: "MIKRO_JUMP_SIFRE .env içinde tanımlı olmalı.",
+    };
+  }
+  if (!cfg.anaEkranIpuclari.length) {
+    return {
+      durum: "hata",
+      mesaj: "MIKRO_JUMP_ANA_EKRAN_IPUCU .env içinde tanımlı olmalı.",
+    };
+  }
+
+  if (!mikroJumpCalisiyorMu(cfg.processName)) {
+    return { durum: "hata", mesaj: "Mikro Jump çalışmıyor; önce uygulamayı açın." };
+  }
+
+  await mikroJumpPencereyiOneGetirRetry(cfg.processName, 8, 400);
+
+  let asama = mikroJumpAsamaTespit(cfg);
+  console.log(
+    `[mikro-jump-ac] mevcut aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
+  );
+  const basliklar = mikroJumpTumPencereBasliklari(cfg.processName);
+  if (basliklar.length) {
+    console.log("  pencere başlıkları:", basliklar.join(" | "));
+  }
+
+  if (asama === "hedef_ekran") {
+    const baslik = basliklar[0] || mikroJumpAnaPencereBasligi(cfg.processName);
+    return await mikroJumpHedefSonrasiTamamla(cfg, {
+      durum: "giris_tamam",
+      mesaj: `Hedef ekran zaten açık: «${(baslik || "—").slice(0, 100)}»`,
+      baslik,
+      asama,
+    });
+  }
+
+  if (asama === "ana_ekran") {
+    console.log("[mikro-jump-ac] giriş atlandı — ana ekranda devam ediliyor.");
+    return { ...(await mikroJumpHedefEkraniAcVeBekle(cfg)), asama: "ana_ekran" };
+  }
+
+  if (asama === "supervisor_uyari") {
+    const uyari = mikroJumpCakismaUyarisiniOnayla(cfg);
+    console.log(`[mikro-jump-ac] Supervisor uyarısı: ${uyari}`);
+    await bekle(800);
+    asama = mikroJumpAsamaTespit(cfg);
+    console.log(
+      `[mikro-jump-ac] uyarı sonrası aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
+    );
+    if (asama === "hedef_ekran") {
+      return await mikroJumpHedefSonrasiTamamla(cfg, {
+        durum: "giris_tamam",
+        mesaj: "Hedef ekran zaten açık (Supervisor sonrası).",
+        asama,
+      });
+    }
+    if (asama === "ana_ekran") {
+      return { ...(await mikroJumpHedefEkraniAcVeBekle(cfg)), asama };
+    }
+  }
+
+  const girisGerekli =
+    asama === "giris_formu" ||
+    asama === "yukleniyor" ||
+    asama === "pencere_yok" ||
+    asama === "bilinmiyor";
+
+  if (girisGerekli) {
+    if (asama === "yukleniyor" || asama === "pencere_yok" || asama === "bilinmiyor") {
+      const girisBek = await mikroJumpGirisEkraniBekle(cfg);
+      if (girisBek.zatenAnaEkran) {
+        console.log("[mikro-jump-ac] yükleme sırasında ana ekrana geçildi.");
+        return { ...(await mikroJumpHedefEkraniAcVeBekle(cfg)), asama: "ana_ekran" };
+      }
+      if (!girisBek.ok) {
+        return {
+          durum: "hata",
+          mesaj:
+            `Giriş ekranı ${cfg.girisEkranTimeoutSn} sn içinde gelmedi. ` +
+            `Son başlık: «${girisBek.baslik || "—"}»`,
+          baslik: girisBek.baslik,
+          asama,
+        };
+      }
+    }
+
+    if (mikroJumpAnaEkrandaMi(cfg)) {
+      console.log("[mikro-jump-ac] giriş atlandı — ana ekrana ulaşıldı.");
+    } else {
+      const girisSonuc = await mikroJumpGirisBilgileriniGonder(cfg);
+      if (girisSonuc.durum !== "ok") return { ...girisSonuc, asama };
+    }
+  }
+
+  const anaSonuc = await mikroJumpAnaEkranaKadarBekle(cfg);
+  if (anaSonuc.durum !== "ok") {
+    return { ...anaSonuc, asama: mikroJumpAsamaTespit(cfg) };
+  }
+
+  return {
+    ...(await mikroJumpHedefEkraniAcVeBekle(cfg)),
+    asama: mikroJumpAsamaTespit(cfg),
+  };
+}
+
+/** @deprecated mikroJumpTamAkis kullanın */
+export async function mikroJumpGirisVeAnaEkranBekle(cfg) {
+  return mikroJumpTamAkis(cfg);
 }
 
 /**
@@ -550,7 +1203,7 @@ export async function mikroJumpAcDeneme(secenekler = {}) {
   const calisiyor = mikroJumpCalisiyorMu(cfg.processName);
 
   if (calisiyor && !secenekler.zorla) {
-    const pencere = mikroJumpPencereyiOneGetir(cfg.processName);
+    const pencere = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
     if (pencere === "OK") {
       return {
         durum: "one_getirildi",
@@ -578,7 +1231,20 @@ export async function mikroJumpAcDeneme(secenekler = {}) {
   }
 
   if (calisiyor && secenekler.zorla) {
-    mikroJumpPencereyiOneGetir(cfg.processName);
+    await mikroJumpPencereyiOneGetirRetry(cfg.processName, 4, 300);
+  }
+
+  if (mikroJumpCalisiyorMu(cfg.processName) && !secenekler.zorla) {
+    const pencere = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+    return {
+      durum: pencere === "OK" ? "one_getirildi" : "zaten_acik",
+      mesaj:
+        pencere === "OK"
+          ? `${cfg.processName} zaten çalışıyordu; pencere öne getirildi.`
+          : `${cfg.processName} süreci çalışıyor; yeni örnek başlatılmadı.`,
+      calisiyor: true,
+      pencere,
+    };
   }
 
   const dogrulandi = await mikroJumpBaslatVeDogrula(cfg);
@@ -632,6 +1298,10 @@ async function cli() {
     "  ana ekran:",
     mikroJumpAnaEkrandaMi(cfg) ? "evet" : "hayır",
   );
+  if (mikroJumpCalisiyorMu(cfg.processName)) {
+    const asama = mikroJumpAsamaTespit(cfg);
+    console.log("  mevcut aşama:", asama, `(${ASAMA_ETIKET[asama]})`);
+  }
   if (!girisYok) {
     console.log("  giriş kullanıcı:", cfg.kullanici || "—");
     console.log("  giriş veritabanı:", cfg.veritabani || "—");
@@ -648,10 +1318,15 @@ async function cli() {
     }
 
     if (!girisYok) {
-      const giris = await mikroJumpGirisVeAnaEkranBekle(cfg);
+      const giris = await mikroJumpTamAkis(cfg);
       console.log(`[mikro-jump-ac] giris: ${giris.durum} — ${giris.mesaj}`);
+      if (giris.asama) console.log("  son aşama:", giris.asama);
       if (giris.baslik) console.log("  başlık:", giris.baslik);
-      if (giris.durum === "hata" || giris.durum === "zaman_asimi") {
+      if (giris.evrakIslem) console.log("  yeni evrak:", giris.evrakIslem);
+      if (giris.evrakIslem === "yeni_evrak") {
+        console.log("[mikro-jump-ac] akış tamamlandı: yeni evrak ekranı hazır.");
+      }
+      if (giris.durum === "hata" || giris.durum === "zaman_asimi" || giris.evrakIslem === "hata") {
         process.exit(1);
       }
     }
