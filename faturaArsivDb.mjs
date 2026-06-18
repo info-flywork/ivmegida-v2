@@ -42,6 +42,22 @@ CREATE TABLE IF NOT EXISTS fatura_arsiv (
 CREATE INDEX IF NOT EXISTS idx_arsiv_k_guncelleme ON fatura_arsiv(kullanici_kodu, guncelleme_zaman DESC);
 CREATE INDEX IF NOT EXISTS idx_arsiv_efatura ON fatura_arsiv(kullanici_kodu, e_fatura_id);
 CREATE INDEX IF NOT EXISTS idx_arsiv_k_kabul ON fatura_arsiv(kullanici_kodu, mikro_kabul_zaman DESC);
+
+CREATE TABLE IF NOT EXISTS kabul_evraklari (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kullanici_kodu TEXT NOT NULL,
+  kaynak_endpoint TEXT NOT NULL,
+  evrak_guid TEXT NOT NULL,
+  evrakno_seri TEXT,
+  evrakno_sira TEXT,
+  fatura_belge_no TEXT,
+  irsaliye_json TEXT,
+  olusturma_zaman TEXT NOT NULL,
+  guncelleme_zaman TEXT NOT NULL,
+  UNIQUE(kullanici_kodu, kaynak_endpoint, evrak_guid)
+);
+CREATE INDEX IF NOT EXISTS idx_kabul_evrak_k_kaynak
+ON kabul_evraklari(kullanici_kodu, kaynak_endpoint, guncelleme_zaman DESC);
 `);
 
 /** Eski kurulumlara tam XML ve genişletilmiş meta kolonları */
@@ -148,6 +164,22 @@ SELECT * FROM fatura_arsiv WHERE kullanici_kodu = ? AND guid = ?
 const patchMetaStmt = db.prepare(`
 UPDATE fatura_arsiv SET irsaliye_guncelleme_sayisi = ?, irsaliye_guncelleme_zaman = ?, mikro_kabul_zaman = ?, guncelleme_zaman = ?
 WHERE kullanici_kodu = ? AND guid = ?
+`);
+
+const kabulEvrakUpsertStmt = db.prepare(`
+INSERT INTO kabul_evraklari (
+  kullanici_kodu, kaynak_endpoint, evrak_guid, evrakno_seri, evrakno_sira,
+  fatura_belge_no, irsaliye_json, olusturma_zaman, guncelleme_zaman
+) VALUES (
+  @kullanici_kodu, @kaynak_endpoint, @evrak_guid, @evrakno_seri, @evrakno_sira,
+  @fatura_belge_no, @irsaliye_json, @olusturma_zaman, @guncelleme_zaman
+)
+ON CONFLICT(kullanici_kodu, kaynak_endpoint, evrak_guid) DO UPDATE SET
+  evrakno_seri = excluded.evrakno_seri,
+  evrakno_sira = excluded.evrakno_sira,
+  fatura_belge_no = excluded.fatura_belge_no,
+  irsaliye_json = excluded.irsaliye_json,
+  guncelleme_zaman = excluded.guncelleme_zaman
 `);
 
 /**
@@ -482,4 +514,40 @@ export function arsivPatchMeta(kullaniciKodu, guid, patch) {
     g,
   );
   return true;
+}
+
+/**
+ * İrsaliyeden/AlımSatım sonrası oluşan evrak özetini kalıcı sakla.
+ * @param {{
+ *   kullanici_kodu: string,
+ *   kaynak_endpoint: string,
+ *   evrak_guid: string,
+ *   evrakno_seri?: string,
+ *   evrakno_sira?: string | number,
+ *   fatura_belge_no?: string,
+ *   irsaliyeNos?: string[],
+ * }} row
+ */
+export function kabulEvrakKaydet(row) {
+  const now = new Date().toISOString();
+  const kullaniciKodu = String(row?.kullanici_kodu ?? "").trim();
+  const kaynak = String(row?.kaynak_endpoint ?? "").trim();
+  const guid = String(row?.evrak_guid ?? "").trim();
+  if (!kullaniciKodu || !kaynak || !guid) {
+    throw new Error("kabulEvrakKaydet: kullanici_kodu, kaynak_endpoint, evrak_guid zorunlu");
+  }
+  const irsaliyeNos = Array.isArray(row?.irsaliyeNos)
+    ? row.irsaliyeNos.map((x) => String(x ?? "").trim()).filter(Boolean)
+    : [];
+  kabulEvrakUpsertStmt.run({
+    kullanici_kodu: kullaniciKodu,
+    kaynak_endpoint: kaynak,
+    evrak_guid: guid,
+    evrakno_seri: String(row?.evrakno_seri ?? "").trim(),
+    evrakno_sira: String(row?.evrakno_sira ?? "").trim(),
+    fatura_belge_no: String(row?.fatura_belge_no ?? "").trim(),
+    irsaliye_json: JSON.stringify(irsaliyeNos),
+    olusturma_zaman: now,
+    guncelleme_zaman: now,
+  });
 }

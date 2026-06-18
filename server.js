@@ -5,6 +5,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "url";
 import {
   arsivGet,
@@ -13,6 +14,7 @@ import {
   arsivListeKabulEdilen,
   arsivSayimMikroKabul,
   arsivUpsert,
+  kabulEvrakKaydet,
 } from "./faturaArsivDb.mjs";
 import {
   stokKartDbAktifMi,
@@ -317,6 +319,32 @@ function mikroIrsaliyedenFaturaOlusturUrlCoz() {
 }
 
 const API_IRSALIYEDEN_FATURA_OLUSTUR_URL = mikroIrsaliyedenFaturaOlusturUrlCoz();
+
+/**
+ * Mikro Jump otomasyonunu arka planda başlat (fire-and-forget).
+ * @returns {{ baslatildi: boolean, pid?: number, hata?: string }}
+ */
+function mikroJumpAkisiniBaslat() {
+  try {
+    const scriptPath = path.join(__dirname, "scripts", "mikro-jump-ac.mjs");
+    if (!fs.existsSync(scriptPath)) {
+      return { baslatildi: false, hata: `Script bulunamadı: ${scriptPath}` };
+    }
+    const child = spawn(process.execPath, [scriptPath], {
+      cwd: __dirname,
+      detached: true,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    return { baslatildi: true, pid: child.pid };
+  } catch (err) {
+    return {
+      baslatildi: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
+    };
+  }
+}
 
 /**
  * SqlVeri için tam URL; kullanıcı yazmazsa İrsaliyeDuzelt ile aynı host/port + aynı path klasörü kullanılır.
@@ -1097,6 +1125,32 @@ function mikroAlimSatimYanitiListIlk(apiJson) {
     evrakno_seri: String(o.evrakno_seri ?? o.evraknoSeri ?? "").trim(),
     evrakno_sira: String(o.evrakno_sira ?? o.evraknoSira ?? "").trim(),
   };
+}
+
+/**
+ * `result[0].Data.list` içinden evrak özetlerini topluca döndür.
+ * @param {unknown} apiJson
+ * @returns {{ guid: string, evrakno_seri: string, evrakno_sira: string }[]}
+ */
+function mikroYanitEvrakListesi(apiJson) {
+  const list =
+    /** @type {{ result?: { Data?: { list?: unknown[] } }[] }} */ (
+      apiJson
+    )?.result?.[0]?.Data?.list;
+  if (!Array.isArray(list) || list.length === 0) return [];
+  return list
+    .map((x) => {
+      if (!x || typeof x !== "object") return null;
+      const o = /** @type {Record<string, unknown>} */ (x);
+      const guid = String(o.guid ?? "").trim();
+      if (!guid) return null;
+      return {
+        guid,
+        evrakno_seri: String(o.evrakno_seri ?? o.evraknoSeri ?? "").trim(),
+        evrakno_sira: String(o.evrakno_sira ?? o.evraknoSira ?? "").trim(),
+      };
+    })
+    .filter(Boolean);
 }
 
 /**
@@ -6328,6 +6382,70 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         : undefined;
     /** İrsaliyeden fatura bazen AlimSatim ile benzer liste döner — aynı ayrıştırıcıyı dene */
     const ilkOz = mikroAlimSatimYanitiListIlk(data);
+    const evrakOzetleri = mikroYanitEvrakListesi(data);
+    const topluKabulAkisi = body.topluKabulAkisi === true;
+
+    /** @type {{ kaydedildi: boolean, hata?: string, guid?: string } | null} */
+    let evrakDbKayit = null;
+    if (ok && !topluKabulAkisi) {
+      if (evrakOzetleri.length === 0) {
+        evrakDbKayit = {
+          kaydedildi: false,
+          hata:
+            "API yanıtında result[0].Data.list içinde guid bulunamadı; DB kaydı atlandı.",
+        };
+      } else {
+        /** @type {string[]} */
+        const kaydedilenGuidler = [];
+        try {
+          for (const oz of evrakOzetleri) {
+            kabulEvrakKaydet({
+              kullanici_kodu: kullaniciKodu,
+              kaynak_endpoint: "IrsaliyedenFaturaOlusturmaV2",
+              evrak_guid: oz.guid,
+              evrakno_seri: oz.evrakno_seri,
+              evrakno_sira: oz.evrakno_sira,
+              fatura_belge_no: belNo,
+              irsaliyeNos,
+            });
+            kaydedilenGuidler.push(oz.guid);
+          }
+          evrakDbKayit = {
+            kaydedildi: true,
+            adet: kaydedilenGuidler.length,
+            guidler: kaydedilenGuidler,
+          };
+        } catch (dbErr) {
+          evrakDbKayit = {
+            kaydedildi: false,
+            hata: dbErr instanceof Error ? dbErr.message : String(dbErr ?? ""),
+          };
+        }
+      }
+    } else if (ok && topluKabulAkisi) {
+      evrakDbKayit = {
+        kaydedildi: false,
+        atlandi: true,
+        neden: "toplu_kabul_akisi",
+      };
+    }
+
+    /** @type {{ baslatildi: boolean, pid?: number, hata?: string } | null} */
+    let mikroJumpBaslatma = null;
+    if (ok && !topluKabulAkisi) {
+      mikroJumpBaslatma = mikroJumpAkisiniBaslat();
+      if (mikroJumpBaslatma.baslatildi) {
+        console.log(
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump akışı başlatıldı (pid=${String(mikroJumpBaslatma.pid ?? "?")}).`,
+        );
+      } else {
+        console.warn(
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump başlatılamadı: ${String(mikroJumpBaslatma.hata ?? "bilinmeyen hata")}`,
+        );
+      }
+    } else if (ok && topluKabulAkisi) {
+      mikroJumpBaslatma = { baslatildi: false, atlandi: true, neden: "toplu_kabul_akisi" };
+    }
 
     /** GİB referansı (gösterim); Mikro iç sıra baglantili veya istemci gövdesinden gelir */
     const gibEvrakOzeti = gibEvrakCoz
@@ -6365,6 +6483,9 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
     return res.json({
       basarili: ok,
       yanit: data,
+      evrakOzet: ilkOz || null,
+      evrakDbKayit,
+      mikroJump: mikroJumpBaslatma,
       irsaliyedenTeshis: {
         evrakOlustu: irOz.evrakOlustu,
         evrakKayit: irOz.evrakKayit,

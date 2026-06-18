@@ -2435,6 +2435,7 @@ async function gelenFaturalarMikroKabulEt(guidListe, secenekler = {}) {
           mikroIrsaliyeEvrakMap: mikroMap,
           kabulAdimlari,
           irsaliyeSatirOzeti: irOzSatir,
+          topluKabulAkisi: !tek,
         });
         const evOz = iz.evrakOzeti;
         const irTesh =
@@ -6794,6 +6795,7 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
     mikroIrsaliyeEvrakMap,
     kabulAdimlari,
     irsaliyeSatirOzeti,
+    topluKabulAkisi = false,
   } = ctx;
 
   await kabulOncesiStokMuhSablonuUygula(irsaliyeSatirOzeti, kabulAdimlari);
@@ -6814,6 +6816,7 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
     kapayanHesapKodu: MIKRO_KAPAYAN_CARI_KOD,
     issueDateIso,
     faturaBelgeNo: belgeNo,
+    topluKabulAkisi: !!topluKabulAkisi,
     ...(cokluIrsaliye ? { cariIrsaliyeleriBirlestir: true } : {}),
     ...(gibEvrakIr?.seri ? { faturaEvraknoSeri: gibEvrakIr.seri } : {}),
     ...(mikroIrsaliyeEvrakMap && Object.keys(mikroIrsaliyeEvrakMap).length
