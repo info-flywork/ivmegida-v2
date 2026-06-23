@@ -206,6 +206,61 @@ export async function stokKartMetaGet(firmaKodu, calismaYili) {
 }
 
 /**
+ * @param {Date | string | null | undefined} dt
+ */
+export function tarihBugunMu(dt) {
+  if (dt == null) return false;
+  const d = dt instanceof Date ? dt : new Date(dt);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
+
+/**
+ * Bugün (sunucu takvimi) artımlı veya tam stok senkronu yapıldı mı?
+ * @param {string} firmaKodu
+ * @param {number} calismaYili
+ */
+export async function stokKartBugunSenkronMu(firmaKodu, calismaYili) {
+  const meta = await stokKartMetaGet(firmaKodu, calismaYili);
+  if (!meta) return false;
+  return (
+    tarihBugunMu(meta.son_artim_senkron) || tarihBugunMu(meta.son_tam_senkron)
+  );
+}
+
+/**
+ * @param {string} firmaKodu
+ * @param {number} calismaYili
+ */
+export async function stokKartlariDbKodSeti(firmaKodu, calismaYili) {
+  const liste = await stokKartlariListeOzet(firmaKodu, calismaYili);
+  const set = new Set();
+  for (const r of liste) {
+    const k = String(r.sto_kod ?? "")
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    if (k) set.add(k);
+  }
+  return set;
+}
+
+/**
+ * Günlük senkron tamamlandı işareti (eksik eklenmese bile).
+ * @param {string} firmaKodu
+ * @param {number} calismaYili
+ */
+export async function stokKartGunlukSenkronIsaretle(firmaKodu, calismaYili) {
+  await stokKartMetaGuncelle(firmaKodu, calismaYili, {
+    sonArtimSenkron: new Date(),
+  });
+}
+
+/**
  * @param {string} firmaKodu
  * @param {number} calismaYili
  * @param {{ kayitSayisi?: number, sonTamSenkron?: Date | string | null, sonArtimSenkron?: Date | string | null }} patch

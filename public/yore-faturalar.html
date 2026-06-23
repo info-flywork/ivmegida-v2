@@ -2060,12 +2060,16 @@
         white-space: nowrap;
       }
 
-      .cari-tablosu .col-stok-guid {
+      .cari-tablosu .col-stok-kod {
         font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
         font-size: 0.78rem;
-        word-break: break-all;
+        white-space: nowrap;
         color: #334155;
-        max-width: min(28rem, 42vw);
+      }
+
+      .cari-tablosu .col-stok-birim {
+        white-space: nowrap;
+        color: #475569;
       }
 
       .gecmis-modal-genis {
@@ -3388,20 +3392,19 @@
         </div>
         <div class="cari-modal-body">
           <p class="cari-modal-aciklama">
-            Sunucunun çektiği stok tamponu (sayfa sayfa). Tablo:
-            <strong>stok adı</strong> ve stok kartı kimliği
-            <strong>sto_Guid</strong>. <code>IrsaliyeDuzeltV2</code> gövdesindeki
+            Sunucunun çektiği stok tamponu (MariaDB). Tablo:
+            <strong>stok adı</strong>, <strong>stok kodu</strong> ve
+            <strong>birim</strong>. <code>IrsaliyeDuzeltV2</code> gövdesindeki
             <code>sth_Guid</code> irsaliye <em>hareket satırıdır</em>;
-            <strong>sto_Guid ile aynı değildir</strong> — sto_Guid’i sth_Guid
-            yazmak Mikro’da «İrsaliye satırı bulunamadı» üretir. İrsaliye için
-            <code>sth_Guid</code>, Xml veya SqlVeri’den gelmelidir; tampon yalnızca
-            stok kodu eşlemesi içindir.
+            stok kartı <code>sto_Guid</code> ile karıştırılmamalıdır.
+            İrsaliye için <code>sth_Guid</code>, Xml veya SqlVeri’den gelmelidir;
+            bu liste yalnızca stok kodu eşlemesi içindir.
           </p>
           <div class="cari-modal-arac">
             <input
               type="search"
               id="stok-modal-arama"
-              placeholder="Ada veya GUID ile süz…"
+              placeholder="Ada, kod veya birim ile süz…"
               autocomplete="off"
               enterkeyhint="search"
             />
@@ -3414,11 +3417,12 @@
             Stoklar yükleniyor…
           </p>
           <div class="cari-table-wrap">
-            <table class="cari-tablosu" aria-label="Mikro stok adı ve GUID">
+            <table class="cari-tablosu" aria-label="Stok adı, kodu ve birimi">
               <thead>
                 <tr>
                   <th scope="col">Stok adı</th>
-                  <th scope="col">sto_Guid (ID)</th>
+                  <th scope="col">Stok kodu</th>
+                  <th scope="col">Birim</th>
                 </tr>
               </thead>
               <tbody id="stok-modal-tbody"></tbody>

@@ -22,6 +22,9 @@ import {
   stokKartlariListeOzet,
   stokKartlariSay,
   stokKartlariTopluUpsert,
+  stokKartlariDbKodSeti,
+  stokKartBugunSenkronMu,
+  stokKartGunlukSenkronIsaretle,
   stokKartMetaGet,
   stokKartOzetUpsert,
 } from "./stokKartDb.mjs";
@@ -29,6 +32,10 @@ import {
   faturaMariaDbAktifMi,
   faturaMariaUpsert,
 } from "./faturaMariaDb.mjs";
+import {
+  stokKartAcmaEngelMesaji,
+  stokKartAcmaEngelliMi,
+} from "./stokKartEngel.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envPrimary = path.join(__dirname, ".env");
@@ -2820,6 +2827,98 @@ async function mikroStokTamponunuTamCekVeDbKaydet(auth, firmaKodu) {
   return tum;
 }
 
+/** @type {Map<string, Promise<Record<string, unknown>>>} */
+const stokGunlukSenkronKilit = new Map();
+
+/**
+ * Mikro’dan tüm stokları çekip yalnızca DB’de eksik olanları ekler (günlük artımlı senkron).
+ * @param {Record<string, unknown>} auth
+ * @param {string} firmaKodu
+ */
+async function mikroStokEksikleriDbSenkron(auth, firmaKodu) {
+  const kullaniciKodu = String(auth.kullaniciKodu ?? "").trim();
+  const sifre = auth.sifre ?? "";
+  const cy =
+    Number.parseInt(String(auth.calismaYili ?? new Date().getFullYear()), 10) ||
+    new Date().getFullYear();
+  const fk = String(firmaKodu ?? "").trim() || FIRMA_KODU;
+
+  const dbKodSet = await stokKartlariDbKodSeti(fk, cy);
+  const sayfaBoyutu = Math.max(
+    1,
+    Number.parseInt(String(process.env.STOK_TAMPON_SAYFA_BOYUTU ?? "500"), 10) ||
+      500,
+  );
+  const maxTur = Math.max(
+    1,
+    Number.parseInt(String(process.env.STOK_TAMPON_MAX_TUR ?? "500"), 10) || 500,
+  );
+
+  /** @type {Record<string, unknown>[]} */
+  const eksik = [];
+  /** @type {Map<string, Record<string, unknown>>} */
+  const mikroBenzersiz = new Map();
+
+  for (let tur = 0, index = 0; tur < maxTur; tur++) {
+    const sayfa = await mikroStokListesiOzetSayfaCek({
+      kullaniciKodu,
+      sifre,
+      calismaYili: cy,
+      firmaKodu: fk,
+      index,
+      size: String(sayfaBoyutu),
+      sort: "-sto_kod",
+      tarihTipi: 2,
+      ilkTarih: `${cy}-01-01`,
+      sonTarih: `${cy}-12-31`,
+    });
+    if (!sayfa.basarili || !sayfa.ozet?.length) break;
+    for (const o of sayfa.ozet) {
+      const kod = String(o.sto_kod ?? "").trim();
+      if (!kod || mikroBenzersiz.has(kod)) continue;
+      mikroBenzersiz.set(kod, o);
+      const nk = kod.toLocaleUpperCase("tr-TR");
+      if (
+        !dbKodSet.has(nk) &&
+        !stokKartAcmaEngelliMi(kod)
+      ) {
+        eksik.push(o);
+      }
+    }
+    if (sayfa.ozet.length < sayfaBoyutu) break;
+    index += 1;
+  }
+
+  let eklenen = 0;
+  if (eksik.length > 0 && (await stokKartDbAktifMi())) {
+    eklenen = await stokKartlariTopluUpsert(fk, cy, eksik, {
+      artimSenkron: true,
+    });
+    console.log(
+      `[ivmegida][stok-db] Günlük artımlı senkron: ${eklenen} yeni kart → MariaDB (${fk}/${cy}, Mikro toplam ${mikroBenzersiz.size}).`,
+    );
+  } else {
+    await stokKartGunlukSenkronIsaretle(fk, cy);
+    console.log(
+      `[ivmegida][stok-db] Günlük senkron: eksik yok (${mikroBenzersiz.size} Mikro kart tarandı, DB ${dbKodSet.size}).`,
+    );
+  }
+
+  const meta = await stokKartMetaGet(fk, cy);
+  return {
+    eklenen,
+    mikroToplam: mikroBenzersiz.size,
+    dbOnceki: dbKodSet.size,
+    dbSonraki: await stokKartlariSay(fk, cy),
+    meta: meta
+      ? {
+          sonTamSenkron: meta.son_tam_senkron ?? null,
+          sonArtimSenkron: meta.son_artim_senkron ?? null,
+        }
+      : null,
+  };
+}
+
 /**
  * Yeni/güncel tek stok kartını Mikro’dan çekip MariaDB’ye yazar (arka plan).
  * @param {Record<string, unknown>} auth
@@ -2955,6 +3054,90 @@ app.post("/api/stok-tampon", async (req, res) => {
       senkron: true,
       dbAktif,
       dbYapilandirildi: stokKartDbYapilandirildiMi(),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/**
+ * Günlük artımlı stok senkronu — bugün zaten yapıldıysa Mikro’ya gitmez; eksik sto_kod’ları DB’ye ekler.
+ * Gövde: kullaniciKodu, sifre, calismaYili, firmaKodu?, zorla?
+ */
+app.post("/api/stok-gunluk-senkron", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const sifre = body.sifre ?? "";
+    const cy =
+      Number.parseInt(String(body.calismaYili), 10) || new Date().getFullYear();
+    const firmaKodu =
+      String(body.firmaKodu ?? body.FirmaKodu ?? FIRMA_KODU).trim() ||
+      FIRMA_KODU;
+    const zorla = body.zorla === true || body.zorla === "true";
+
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    if (!(await stokKartDbAktifMi())) {
+      return res.status(503).json({
+        basarili: false,
+        hata: "MariaDB stok önbelleği yapılandırılmamış veya bağlantı yok.",
+      });
+    }
+
+    if (!zorla && (await stokKartBugunSenkronMu(firmaKodu, cy))) {
+      const meta = await stokKartMetaGet(firmaKodu, cy);
+      const kayitSayisi = await stokKartlariSay(firmaKodu, cy);
+      return res.json({
+        basarili: true,
+        atlandi: true,
+        mesaj: "Bugün stok senkronu zaten yapıldı.",
+        kayitSayisi,
+        meta: meta
+          ? {
+              sonTamSenkron: meta.son_tam_senkron ?? null,
+              sonArtimSenkron: meta.son_artim_senkron ?? null,
+            }
+          : null,
+      });
+    }
+
+    const kilitAnahtar = `${firmaKodu}|${cy}`;
+    let is = stokGunlukSenkronKilit.get(kilitAnahtar);
+    if (!is) {
+      is = mikroStokEksikleriDbSenkron(
+        { kullaniciKodu, sifre, calismaYili: cy },
+        firmaKodu,
+      ).finally(() => {
+        stokGunlukSenkronKilit.delete(kilitAnahtar);
+      });
+      stokGunlukSenkronKilit.set(kilitAnahtar, is);
+    }
+
+    const sonuc = await is;
+    return res.json({
+      basarili: true,
+      atlandi: false,
+      eklenen: sonuc.eklenen,
+      mikroToplam: sonuc.mikroToplam,
+      dbOnceki: sonuc.dbOnceki,
+      kayitSayisi: sonuc.dbSonraki,
+      meta: sonuc.meta,
     });
   } catch (err) {
     console.error(err);
@@ -4867,6 +5050,14 @@ app.post("/api/stok-kaydet", async (req, res) => {
     const stoKod = String(
       body.sto_kod ?? body.sto_Kod ?? stokGirdi.sto_kod ?? "",
     ).trim();
+
+    if (stokKartAcmaEngelliMi(stoKod)) {
+      return res.status(400).json({
+        basarili: false,
+        atlandi: true,
+        hata: stokKartAcmaEngelMesaji(stoKod),
+      });
+    }
 
     function mikroSayiya(v) {
       if (v === undefined || v === null || v === "") return NaN;
