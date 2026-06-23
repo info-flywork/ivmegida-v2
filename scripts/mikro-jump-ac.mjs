@@ -1,5 +1,5 @@
 /**
- * Deneme: Mikro Jump — aç / öne getir / aşama tespiti / giriş / ana ekran / hedef ekran.
+ * Deneme: Mikro Jump — aç / öne getir / giriş / ana ekran / 360025 Gelen faturalar e-Fatura.
  *
  * Kullanım:
  *   node scripts/mikro-jump-ac.mjs
@@ -31,12 +31,13 @@ const VARSAYILAN = {
     "MikroJump Kurumsal kaynak planlaması",
     "İVME GIDA",
   ],
-  hedefProgramKodu: "062205",
+  hedefProgramKodu: "360025",
   hedefEkranIpuclari: [
-    "Alış Faturası (062205)",
-    "Alis Faturasi (062205)",
-    "Alış Faturası",
-    "062205",
+    "Gelen faturalar e-Fatura",
+    "Gelen faturalar e-fatura",
+    "Gelen faturalar",
+    "360025",
+    "e-Fatura",
   ],
   adimArasiMs: 700,
   girisHazirBeklemeMs: 1500,
@@ -261,7 +262,9 @@ function mikroJumpMetinIpucuEslestir(metin, ipuclar, programKodu = "") {
     bl.includes(kod) &&
     (bl.includes("evrak no") ||
       bl.includes("alış faturası") ||
-      bl.includes("alis faturasi"))
+      bl.includes("alis faturasi") ||
+      bl.includes("gelen faturalar") ||
+      bl.includes("e-fatura"))
   ) {
     return programKodu;
   }
@@ -300,6 +303,7 @@ export function mikroJumpHedefEkranIcerikEslesmesi(cfg) {
 
 /**
  * Hedef ekran geldikten sonra doğrudan Alt+E ile yeni evrak aç.
+ * (062205 Alış Faturası akışı — şimdilik kullanılmıyor.)
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
 export async function mikroJumpEvrakNoYeniEvrakGerekirse(cfg) {
@@ -365,12 +369,18 @@ export async function mikroJumpEvrakNoYeniEvrakGerekirse(cfg) {
 }
 
 /**
- * Hedef ekran başarılıysa yeni evrak adımını uygula.
+ * Hedef ekran başarılıysa akışı sonlandır (eski Alt+E yeni evrak adımı kapalı).
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {Record<string, unknown>} sonuc
  */
 async function mikroJumpHedefSonrasiTamamla(cfg, sonuc) {
   if (sonuc.durum !== "giris_tamam") return sonuc;
+  console.log(
+    "[mikro-jump-ac] Gelen faturalar e-Fatura ekranı hazır; akış sonlandırıldı.",
+  );
+  return sonuc;
+
+  /* === Eski akış: Alt+E → Sağ ok → Enter ile yeni evrak (062205) ===
   const evrak = await mikroJumpEvrakNoYeniEvrakGerekirse(cfg);
   if (evrak.evrakIslem === "yeni_evrak") {
     return {
@@ -388,10 +398,11 @@ async function mikroJumpHedefSonrasiTamamla(cfg, sonuc) {
     };
   }
   return { ...sonuc, ...evrak };
+  */
 }
 
 /**
- * Hedef ekran (örn. Alış Faturası 062205) görünür mü?
+ * Hedef ekran (örn. Gelen faturalar e-Fatura 360025) görünür mü?
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @returns {boolean}
  */
@@ -692,7 +703,7 @@ const ASAMA_ETIKET = {
   giris_formu: "Giriş formu",
   supervisor_uyari: "Supervisor çakışma uyarısı",
   ana_ekran: "Ana ekran (KRP)",
-  hedef_ekran: "Hedef ekran (Alış Faturası)",
+  hedef_ekran: "Hedef ekran (Gelen faturalar e-Fatura)",
   bilinmiyor: "Bilinmeyen pencere",
 };
 
@@ -1033,7 +1044,7 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg) {
   console.log(`[mikro-jump-ac] program kodu gönderiliyor: ${cfg.hedefProgramKodu}`);
   const acSonuc = mikroJumpOdaklaVeTusGonder(
     cfg,
-    `${sendKeysMetinGuvenli(cfg.hedefProgramKodu)}{ENTER}`,
+    sendKeysMetinGuvenli(cfg.hedefProgramKodu),
   );
   console.log("  kod sonucu:", acSonuc);
   if (acSonuc !== "OK") {
@@ -1323,10 +1334,12 @@ async function cli() {
       if (giris.asama) console.log("  son aşama:", giris.asama);
       if (giris.baslik) console.log("  başlık:", giris.baslik);
       if (giris.evrakIslem) console.log("  yeni evrak:", giris.evrakIslem);
-      if (giris.evrakIslem === "yeni_evrak") {
-        console.log("[mikro-jump-ac] akış tamamlandı: yeni evrak ekranı hazır.");
+      if (giris.durum === "giris_tamam") {
+        console.log(
+          "[mikro-jump-ac] akış tamamlandı: Gelen faturalar e-Fatura ekranı hazır.",
+        );
       }
-      if (giris.durum === "hata" || giris.durum === "zaman_asimi" || giris.evrakIslem === "hata") {
+      if (giris.durum === "hata" || giris.durum === "zaman_asimi") {
         process.exit(1);
       }
     }
