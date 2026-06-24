@@ -329,15 +329,25 @@ const API_IRSALIYEDEN_FATURA_OLUSTUR_URL = mikroIrsaliyedenFaturaOlusturUrlCoz()
 
 /**
  * Mikro Jump otomasyonunu arka planda başlat (fire-and-forget).
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }} [gorev]
  * @returns {{ baslatildi: boolean, pid?: number, hata?: string }}
  */
-function mikroJumpAkisiniBaslat() {
+function mikroJumpAkisiniBaslat(gorev = {}) {
   try {
     const scriptPath = path.join(__dirname, "scripts", "mikro-jump-ac.mjs");
     if (!fs.existsSync(scriptPath)) {
       return { baslatildi: false, hata: `Script bulunamadı: ${scriptPath}` };
     }
-    const child = spawn(process.execPath, [scriptPath], {
+    /** @type {string[]} */
+    const args = [scriptPath];
+    const gibIlk = String(gorev.gibIlkTarih ?? "").trim();
+    const gibSon = String(gorev.gibSonTarih ?? "").trim();
+    const faturaNo = String(gorev.faturaBelgeNo ?? "").trim();
+    if (gibIlk) args.push("--gib-ilk", gibIlk);
+    if (gibSon) args.push("--gib-son", gibSon);
+    if (faturaNo) args.push("--fatura-no", faturaNo);
+
+    const child = spawn(process.execPath, args, {
       cwd: __dirname,
       detached: true,
       windowsHide: true,
@@ -6624,10 +6634,22 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
     /** @type {{ baslatildi: boolean, pid?: number, hata?: string } | null} */
     let mikroJumpBaslatma = null;
     if (ok && !topluKabulAkisi) {
-      mikroJumpBaslatma = mikroJumpAkisiniBaslat();
+      const gibIlkTarih = String(
+        body.gibIlkTarih ?? body.gibTarihIlk ?? "",
+      ).trim();
+      const gibSonTarih = String(
+        body.gibSonTarih ?? body.gibTarihSon ?? "",
+      ).trim();
+      mikroJumpBaslatma = mikroJumpAkisiniBaslat({
+        gibIlkTarih,
+        gibSonTarih,
+        faturaBelgeNo: belNo,
+      });
       if (mikroJumpBaslatma.baslatildi) {
         console.log(
-          `[ivmegida][irsaliyeden-fatura] Mikro Jump akışı başlatıldı (pid=${String(mikroJumpBaslatma.pid ?? "?")}).`,
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump akışı başlatıldı (pid=${String(mikroJumpBaslatma.pid ?? "?")}` +
+            `${belNo ? `, belge=${belNo}` : ""}` +
+            `${gibIlkTarih && gibSonTarih ? `, tarih=${gibIlkTarih}–${gibSonTarih}` : ""}).`,
         );
       } else {
         console.warn(

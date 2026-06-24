@@ -2975,6 +2975,17 @@ function stokGunlukSenkronApiUrl() {
   return `${apiBaseUrl()}/api/stok-gunluk-senkron`;
 }
 
+/** GİB listesi dönem aralığı — Jump Gelen faturalar filtresi için */
+function gibTarihAraligiGovdeden() {
+  const ar = oturum?.tarihAraligi || {};
+  const ilk = String(tarihIlk?.value || ar.ilk || "").trim();
+  const son = String(tarihSon?.value || ar.son || "").trim();
+  return {
+    ...(ilk ? { gibIlkTarih: ilk } : {}),
+    ...(son ? { gibSonTarih: son } : {}),
+  };
+}
+
 /** @type {{ sonTamSenkron?: string | null, sonArtimSenkron?: string | null } | null} */
 let stokTamponSonMeta = null;
 
@@ -7108,6 +7119,7 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
     issueDateIso,
     faturaBelgeNo: belgeNo,
     topluKabulAkisi: !!topluKabulAkisi,
+    ...gibTarihAraligiGovdeden(),
     ...(cokluIrsaliye ? { cariIrsaliyeleriBirlestir: true } : {}),
     ...(gibEvrakIr?.seri ? { faturaEvraknoSeri: gibEvrakIr.seri } : {}),
     ...(mikroIrsaliyeEvrakMap && Object.keys(mikroIrsaliyeEvrakMap).length

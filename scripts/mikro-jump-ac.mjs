@@ -47,18 +47,19 @@ const VARSAYILAN = {
   hedefEkranOnceBeklemeMs: 3000,
   evrakSonrasiBeklemeMs: 1200,
   hedefEkranSifirlamaTimeoutSn: 25,
+  faturaListedeBeklemeSn: 10,
 };
 
 /** PowerShell: pencere odaklama (SetForegroundWindow + AttachThreadInput). */
 const PS_WIN_FOCUS_TYPE =
-  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeWinFocus { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr ProcessId); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach); public const int SW_RESTORE = 9; public const int SW_SHOW = 5; public static void Odakla(IntPtr h) { var fg = GetForegroundWindow(); var fgT = GetWindowThreadProcessId(fg, IntPtr.Zero); var cur = GetCurrentThreadId(); var tgt = GetWindowThreadProcessId(h, IntPtr.Zero); AttachThreadInput(cur, fgT, true); AttachThreadInput(cur, tgt, true); if (IsIconic(h)) { ShowWindow(h, SW_RESTORE); } else { ShowWindow(h, SW_SHOW); } SetForegroundWindow(h); AttachThreadInput(cur, tgt, false); AttachThreadInput(cur, fgT, false); } }'";
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeWinFocus { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr ProcessId); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach); public const int SW_RESTORE = 9; public const int SW_SHOW = 5; public const int SW_MAXIMIZE = 3; public static void Odakla(IntPtr h) { var fg = GetForegroundWindow(); var fgT = GetWindowThreadProcessId(fg, IntPtr.Zero); var cur = GetCurrentThreadId(); var tgt = GetWindowThreadProcessId(h, IntPtr.Zero); AttachThreadInput(cur, fgT, true); AttachThreadInput(cur, tgt, true); if (IsIconic(h)) { ShowWindow(h, SW_RESTORE); } else { ShowWindow(h, SW_SHOW); } SetForegroundWindow(h); AttachThreadInput(cur, tgt, false); AttachThreadInput(cur, fgT, false); } public static void TamEkranYap(IntPtr h) { Odakla(h); ShowWindow(h, SW_MAXIMIZE); SetForegroundWindow(h); } }'";
 
 /** Aynı PS oturumunda IvmeWinFocus yalnızca bir kez yüklenir (Add-Type çakışması önlenir). */
 const PS_WIN_FOCUS_ENSURE = `if (-not ('IvmeWinFocus' -as [type])) { ${PS_WIN_FOCUS_TYPE} }`;
 
-/** Win32 keybd_event ile Alt+E / Sağ Ok / Enter (SendKeys çakışmalarını azaltır). */
+/** Win32 keybd_event ile Alt+E / Alt+B / Sağ Ok / Enter (SendKeys çakışmalarını azaltır). */
 const PS_KEYS_ALT_E_TYPE =
-  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; public static void AltE() { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(0x45, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(0x45, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } }'";
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; private static void AltTus(byte vk) { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void AltE() { AltTus(0x45); } public static void AltB() { AltTus(0x42); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } public static void RakamTus(char ch) { byte vk = (byte)ch; keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); } }'";
 
 const PS_KEYS_ALT_E_ENSURE = `if (-not ('IvmeKeys' -as [type])) { ${PS_KEYS_ALT_E_TYPE} }`;
 
@@ -86,6 +87,17 @@ function powershellCalistir(ps) {
     `powershell -NoProfile -ExecutionPolicy Bypass -Command "${ps.replace(/"/g, '\\"')}"`,
     { encoding: "utf8", windowsHide: true },
   ).trim();
+}
+
+/**
+ * @param {string[]} arr
+ */
+function psStringArrayLiteral(arr) {
+  const vals = (Array.isArray(arr) ? arr : [])
+    .map((s) => String(s ?? "").trim().toLocaleLowerCase("tr-TR"))
+    .filter(Boolean)
+    .map((s) => `'${s.replace(/'/g, "''")}'`);
+  return vals.length ? `@(${vals.join(",")})` : "@()";
 }
 
 /** @returns {ReturnType<typeof yapilandirmaOku>} */
@@ -145,6 +157,9 @@ function yapilandirmaOku() {
     hedefEkranSifirlamaTimeoutSn:
       Number(process.env.MIKRO_JUMP_HEDEF_SIFIRLAMA_TIMEOUT_SN) ||
       VARSAYILAN.hedefEkranSifirlamaTimeoutSn,
+    faturaListedeBeklemeSn:
+      Number(process.env.MIKRO_JUMP_FATURA_LISTE_BEKLEME_SN) ||
+      VARSAYILAN.faturaListedeBeklemeSn,
   };
 }
 
@@ -155,6 +170,59 @@ function yapilandirmaOku() {
 function sendKeysMetinGuvenli(metin) {
   return String(metin)
     .replace(/[+^%~()[\]{}]/g, (c) => `{${c}}`);
+}
+
+/**
+ * @param {string} name
+ * @param {string} [fallback]
+ */
+function argVal(name, fallback = "") {
+  const i = process.argv.indexOf(`--${name}`);
+  if (i >= 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--")) {
+    return String(process.argv[i + 1]).trim();
+  }
+  return fallback;
+}
+
+/**
+ * Fatura kabulünden gelen Jump görevi (CLI: --gib-ilk --gib-son --fatura-no).
+ * @returns {{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string } | null}
+ */
+export function mikroJumpGorevArgvOku() {
+  const gibIlkTarih = argVal("gib-ilk");
+  const gibSonTarih = argVal("gib-son");
+  const faturaBelgeNo = argVal("fatura-no");
+  if (!gibIlkTarih && !gibSonTarih && !faturaBelgeNo) return null;
+  return { gibIlkTarih, gibSonTarih, faturaBelgeNo };
+}
+
+/**
+ * Mikro Gelen faturalar tarih tuş dizisi: DDMM + (yıl − 1800).
+ * Örn. 02.01.2026 → 0201226, 23.06.2026 → 2306226
+ * @param {string} tarihHam dd.MM.yyyy veya yyyy-MM-dd
+ */
+export function mikroJumpTarihTusDizisi(tarihHam) {
+  const s = String(tarihHam ?? "").trim();
+  if (!s) return "";
+  let gun = 0;
+  let ay = 0;
+  let yil = 0;
+  const tr = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
+  if (tr) {
+    gun = Number(tr[1]);
+    ay = Number(tr[2]);
+    yil = Number(tr[3]);
+  } else {
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    if (iso) {
+      yil = Number(iso[1]);
+      ay = Number(iso[2]);
+      gun = Number(iso[3]);
+    }
+  }
+  if (!gun || !ay || !yil || yil < 1800) return "";
+  const yyy = String(yil - 1800);
+  return `${String(gun).padStart(2, "0")}${String(ay).padStart(2, "0")}${yyy}`;
 }
 
 /**
@@ -369,36 +437,257 @@ export async function mikroJumpEvrakNoYeniEvrakGerekirse(cfg) {
 }
 
 /**
- * Hedef ekran başarılıysa akışı sonlandır (eski Alt+E yeni evrak adımı kapalı).
+ * Gelen faturalar hedef penceresini UI ipuçlarıyla seç (PowerShell adımları).
+ * @param {string} adEsc
+ * @param {string} ipuclarPs
+ * @returns {string[]}
+ */
+function psHedefPencereSecimAdimlari(adEsc, ipuclarPs) {
+  return [
+    `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+    "if (-not $procs) { Write-Output 'NO_WINDOW'; exit }",
+    `$ipuclar = ${ipuclarPs}`,
+    "$hedef = $null",
+    "if ($ipuclar.Count -gt 0) {",
+    "  Add-Type -AssemblyName UIAutomationClient",
+    "  foreach ($cand in ($procs | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })) {",
+    "    $ae = [System.Windows.Automation.AutomationElement]::FromHandle($cand.MainWindowHandle)",
+    "    if (-not $ae) { continue }",
+    "    $nodes = $ae.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+    "    $metin = ''",
+    "    for ($i = 0; $i -lt $nodes.Count; $i++) { $n = $nodes.Item($i).Current.Name; if ($n) { $metin += ' ' + $n } }",
+    "    $bl = $metin.ToLowerInvariant()",
+    "    $es = $false; foreach ($ip in $ipuclar) { if ($bl.Contains($ip)) { $es = $true; break } }",
+    "    if ($es) { $hedef = $cand; break }",
+    "  }",
+    "}",
+    `if (-not $hedef) { ${PS_EN_IYI_PENCERE} }`,
+    "if (-not $hedef) { Write-Output 'NO_WINDOW'; exit }",
+    "$p = $hedef",
+  ];
+}
+
+/**
+ * Hedef ekran penceresinin UI metnini döndür.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {string}
+ */
+function mikroJumpHedefUiMetinAl(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  const ipuclarPs = psStringArrayLiteral(cfg.hedefEkranIpuclari);
+  try {
+    const cikti = powershellCalistir(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        ...psHedefPencereSecimAdimlari(adEsc, ipuclarPs),
+        "$root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)",
+        "if (-not $root) { Write-Output ''; exit }",
+        "$nodes = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$metin = ''",
+        "for ($i = 0; $i -lt $nodes.Count; $i++) { $n = $nodes.Item($i).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($metin))",
+      ].join("; "),
+    );
+    if (!cikti || cikti === "NO_WINDOW") return "";
+    return Buffer.from(cikti, "base64").toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} faturaNo
+ */
+function mikroJumpFaturaListedeGorunurMu(cfg, faturaNo) {
+  const no = String(faturaNo ?? "").trim();
+  if (!no) return false;
+  const metin = mikroJumpHedefUiMetinAl(cfg);
+  return metin.includes(no);
+}
+
+/**
+ * Fatura numarası listede görünene kadar bekle.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} faturaNo
+ * @param {number} [maxSn]
+ */
+async function mikroJumpFaturaListedeBekle(cfg, faturaNo, maxSn = 10) {
+  const deadline = Date.now() + maxSn * 1000;
+  while (Date.now() < deadline) {
+    if (mikroJumpFaturaListedeGorunurMu(cfg, faturaNo)) {
+      return { ok: true };
+    }
+    await bekle(350);
+  }
+  return { ok: false };
+}
+
+/**
+ * Hedef ekran penceresinin tam ortasına sol tık.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {"OK"|"NO_WINDOW"|"FOCUS_FAIL"}
+ */
+function mikroJumpHedefPencereOrtasinaTikla(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  const ipuclarPs = psStringArrayLiteral(cfg.hedefEkranIpuclari);
+  try {
+    return /** @type {"OK"|"NO_WINDOW"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          PS_WIN_FOCUS_ENSURE,
+          PS_MOUSE_SOL_TIK_ENSURE,
+          ...psHedefPencereSecimAdimlari(adEsc, ipuclarPs),
+          "[IvmeWinFocus]::Odakla($p.MainWindowHandle)",
+          "Start-Sleep -Milliseconds 120",
+          "[IvmeMouse]::ClientOrtasinaTikla($p.MainWindowHandle)",
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
+ * Gelen faturalar e-Fatura ekranında tarih aralığı + belge no filtresi.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }} gorev
+ */
+async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev) {
+  const ilkTus = mikroJumpTarihTusDizisi(gorev?.gibIlkTarih ?? "");
+  const sonTus = mikroJumpTarihTusDizisi(gorev?.gibSonTarih ?? "");
+  const faturaNo = String(gorev?.faturaBelgeNo ?? "").trim();
+  if (!ilkTus || !sonTus || !faturaNo) {
+    return {
+      durum: "hata",
+      mesaj:
+        "Jump görevi eksik (gibIlkTarih, gibSonTarih veya faturaBelgeNo boş).",
+    };
+  }
+
+  console.log(
+    `[mikro-jump-ac] Gelen fatura filtresi: ilk=${gorev.gibIlkTarih} (${ilkTus}), son=${gorev.gibSonTarih} (${sonTus}), belge=${faturaNo}`,
+  );
+
+  await bekle(cfg.adimArasiMs);
+
+  console.log(`[mikro-jump-ac] ilk tarih (yalnızca rakam): ${ilkTus}`);
+  let tus = mikroJumpSadeceSayilarGonder(ilkTus);
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `İlk tarih gönderilemedi (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log("[mikro-jump-ac] ilk tarih sonrası Enter…");
+  tus = mikroJumpEnterGonder();
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `İlk tarih sonrası Enter gönderilemedi (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log(`[mikro-jump-ac] son tarih (yalnızca rakam): ${sonTus}`);
+  tus = mikroJumpSadeceSayilarGonder(sonTus);
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Son tarih gönderilemedi (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log("[mikro-jump-ac] son tarih sonrası 4× Enter…");
+  tus = await mikroJumpEnterTekrarla(4, 220);
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Son tarih sonrası Enter gönderilemedi (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log(`[mikro-jump-ac] fatura belge no (odak/tıklama yok): ${faturaNo}`);
+  tus = mikroJumpSadeceTusGonder(sendKeysMetinGuvenli(faturaNo));
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Fatura no gönderilemedi (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log("[mikro-jump-ac] sayfa ortasına tıklanıyor…");
+  tus = mikroJumpHedefPencereOrtasinaTikla(cfg);
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Sayfa ortasına tıklanamadı (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  const faturaBekleSn = cfg.faturaListedeBeklemeSn;
+  console.log(
+    `[mikro-jump-ac] fatura listede bekleniyor (max ${faturaBekleSn} sn): ${faturaNo}`,
+  );
+  const faturaBekle = await mikroJumpFaturaListedeBekle(cfg, faturaNo, faturaBekleSn);
+  if (!faturaBekle.ok) {
+    console.warn(
+      `[mikro-jump-ac] fatura ${faturaNo} ${faturaBekleSn} sn içinde listede görünmedi; Alt+B yine deneniyor…`,
+    );
+  } else {
+    console.log(`[mikro-jump-ac] fatura listede göründü: ${faturaNo}`);
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log("[mikro-jump-ac] Alt+B (listele)…");
+  tus = mikroJumpAltBGonder();
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Alt+B gönderilemedi (${tus}).` };
+  }
+  await bekle(1000);
+
+  console.log("[mikro-jump-ac] Alt+B sonrası Enter…");
+  tus = mikroJumpEnterGonder();
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Alt+B sonrası Enter gönderilemedi (${tus}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log("[mikro-jump-ac] Alt+B sonrası 2. Enter…");
+  tus = mikroJumpEnterGonder();
+  if (tus !== "OK") {
+    return { durum: "hata", mesaj: `Alt+B sonrası 2. Enter gönderilemedi (${tus}).` };
+  }
+
+  return {
+    durum: "giris_tamam",
+    mesaj: `Gelen fatura filtresi uygulandı (${faturaNo}).`,
+    jumpFiltre: { ilkTus, sonTus, faturaNo },
+  };
+}
+
+/**
+ * Hedef ekran başarılıysa Gelen fatura filtresini uygula (varsa görev).
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {Record<string, unknown>} sonuc
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
  */
-async function mikroJumpHedefSonrasiTamamla(cfg, sonuc) {
+async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null) {
   if (sonuc.durum !== "giris_tamam") return sonuc;
-  console.log(
-    "[mikro-jump-ac] Gelen faturalar e-Fatura ekranı hazır; akış sonlandırıldı.",
-  );
-  return sonuc;
 
-  /* === Eski akış: Alt+E → Sağ ok → Enter ile yeni evrak (062205) ===
-  const evrak = await mikroJumpEvrakNoYeniEvrakGerekirse(cfg);
-  if (evrak.evrakIslem === "yeni_evrak") {
+  const jumpGorev = gorev ?? mikroJumpGorevArgvOku();
+  if (!jumpGorev?.gibIlkTarih || !jumpGorev?.gibSonTarih || !jumpGorev?.faturaBelgeNo) {
+    console.log(
+      "[mikro-jump-ac] Gelen faturalar e-Fatura ekranı hazır; filtre görevi yok — akış sonlandırıldı.",
+    );
+    return sonuc;
+  }
+
+  const filtre = await mikroJumpGelenFaturaFiltreAkisi(cfg, jumpGorev);
+  if (filtre.durum !== "giris_tamam") {
     return {
       ...sonuc,
-      ...evrak,
-      mesaj: evrak.evrakMesaj || "Yeni evrak ekranı hazır.",
+      ...filtre,
+      durum: filtre.durum === "hata" ? "hata" : sonuc.durum,
+      mesaj: filtre.mesaj || sonuc.mesaj,
     };
   }
-  if (evrak.evrakIslem === "hata") {
-    return {
-      ...sonuc,
-      ...evrak,
-      durum: "hata",
-      mesaj: evrak.mesaj || "Yeni evrak adımı başarısız.",
-    };
-  }
-  return { ...sonuc, ...evrak };
-  */
+
+  console.log("[mikro-jump-ac] Gelen fatura Jump akışı tamamlandı.");
+  return { ...sonuc, ...filtre };
 }
 
 /**
@@ -584,6 +873,60 @@ async function mikroJumpPencereyiOneGetirRetry(
 }
 
 /**
+ * Yalnızca rakam tuşları (0-9) — odak değiştirme, Enter, Alt, Tab yok.
+ * @param {string} rakamDizisi
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+function mikroJumpSadeceSayilarGonder(rakamDizisi) {
+  const s = String(rakamDizisi ?? "").replace(/\D/g, "");
+  if (!s) return "OK";
+  const escaped = s.replace(/'/g, "''");
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          PS_KEYS_ALT_E_ENSURE,
+          `$rakamlar = '${escaped}'`,
+          "foreach ($ch in $rakamlar.ToCharArray()) {",
+          "  [IvmeKeys]::RakamTus($ch)",
+          "  Start-Sleep -Milliseconds 45",
+          "}",
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
+ * Odak/tıklama olmadan SendKeys ile metin gönder (aktif pencereye).
+ * @param {string} keys
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+function mikroJumpSadeceTusGonder(keys) {
+  const keysEsc = String(keys ?? "").replace(/'/g, "''");
+  if (!keysEsc) return "OK";
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          "Add-Type -AssemblyName System.Windows.Forms",
+          "Start-Sleep -Milliseconds 90",
+          `[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`,
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
  * Jump penceresine odaklanıp tuş gönder (Windows.Forms SendWait).
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {string} keys SendKeys dizisi (ör. "SRV{ENTER}")
@@ -593,6 +936,10 @@ function mikroJumpOdaklaVeTusGonder(cfg, keys, secenekler = {}) {
   const adEsc = cfg.processName.replace(/'/g, "''");
   const keysEsc = keys.replace(/'/g, "''");
   const altMenuAc = secenekler.altMenuAc !== false;
+  const hedefIpuclari = Array.isArray(secenekler.hedefEkranIpuclari)
+    ? secenekler.hedefEkranIpuclari
+    : [];
+  const ipuclarPs = psStringArrayLiteral(hedefIpuclari);
   try {
     const adimlar = [
       "$ErrorActionPreference = 'Stop'",
@@ -600,7 +947,22 @@ function mikroJumpOdaklaVeTusGonder(cfg, keys, secenekler = {}) {
       "Add-Type -AssemblyName System.Windows.Forms",
       `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
       "if (-not $procs) { Write-Output 'NO_WINDOW'; exit }",
-      PS_EN_IYI_PENCERE,
+      `$ipuclar = ${ipuclarPs}`,
+      "$hedef = $null",
+      "if ($ipuclar.Count -gt 0) {",
+      "  Add-Type -AssemblyName UIAutomationClient",
+      "  foreach ($cand in ($procs | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })) {",
+      "    $ae = [System.Windows.Automation.AutomationElement]::FromHandle($cand.MainWindowHandle)",
+      "    if (-not $ae) { continue }",
+      "    $nodes = $ae.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+      "    $metin = ''",
+      "    for ($i = 0; $i -lt $nodes.Count; $i++) { $n = $nodes.Item($i).Current.Name; if ($n) { $metin += ' ' + $n } }",
+      "    $bl = $metin.ToLowerInvariant()",
+      "    $es = $false; foreach ($ip in $ipuclar) { if ($bl.Contains($ip)) { $es = $true; break } }",
+      "    if ($es) { $hedef = $cand; break }",
+      "  }",
+      "}",
+      `if (-not $hedef) { ${PS_EN_IYI_PENCERE} }`,
       "if (-not $hedef) { Write-Output 'NO_WINDOW'; exit }",
       "$p = $hedef",
       "[IvmeWinFocus]::Odakla($p.MainWindowHandle)",
@@ -693,6 +1055,41 @@ function mikroJumpEnterGonder() {
   }
 }
 
+/**
+ * Alt+B — Gelen faturalar listele.
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+function mikroJumpAltBGonder() {
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          PS_KEYS_ALT_E_ENSURE,
+          "Start-Sleep -Milliseconds 120",
+          "[IvmeKeys]::AltB()",
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
+ * @param {number} adet
+ * @param {number} [arasiMs]
+ */
+async function mikroJumpEnterTekrarla(adet, arasiMs = 200) {
+  for (let i = 0; i < adet; i++) {
+    const sonuc = mikroJumpEnterGonder();
+    if (sonuc !== "OK") return sonuc;
+    if (i < adet - 1) await bekle(arasiMs);
+  }
+  return "OK";
+}
+
 /** @typedef {'kapali'|'pencere_yok'|'yukleniyor'|'giris_formu'|'supervisor_uyari'|'ana_ekran'|'hedef_ekran'|'bilinmiyor'} MikroJumpAsama */
 
 /** @type {Record<MikroJumpAsama, string>} */
@@ -775,6 +1172,7 @@ function mikroJumpCakismaUyarisiniOnayla(cfg) {
       [
         "$ErrorActionPreference = 'Stop'",
         PS_WIN_FOCUS_ENSURE,
+        PS_KEYS_ALT_E_ENSURE,
         PS_MOUSE_SOL_TIK_ENSURE,
         "Add-Type -AssemblyName UIAutomationClient",
         "Add-Type -AssemblyName UIAutomationTypes",
@@ -799,6 +1197,25 @@ function mikroJumpCakismaUyarisiniOnayla(cfg) {
         "try { $h = [IntPtr]([int64]$hedef.Current.NativeWindowHandle) } catch { $h = [IntPtr]::Zero }",
         "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h) }",
         "Start-Sleep -Milliseconds 250",
+        "[IvmeKeys]::EnterTus()",
+        "Start-Sleep -Milliseconds 250",
+        "$hedef2 = $null",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w2 = $wins.Item($i)",
+        "  $winPid2 = [string]$w2.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid2)) { continue }",
+        "  $nodes2 = $w2.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin2 = ''",
+        "  for ($j = 0; $j -lt $nodes2.Count; $j++) { $n2 = $nodes2.Item($j).Current.Name; if ($n2) { $metin2 += ' ' + $n2 } }",
+        "  $bl2 = $metin2.ToLowerInvariant()",
+        "  if ($bl2.Contains('supervisor sistemde gözüküyor') -or ($bl2.Contains('devam için') -and $bl2.Contains('tamam') -and $bl2.Contains('iptal'))) { $hedef2 = $w2; break }",
+        "}",
+        "if (-not $hedef2) { Write-Output 'ONAYLANDI'; exit }",
+        "$hedef = $hedef2",
+        "$h = [IntPtr]::Zero",
+        "try { $h = [IntPtr]([int64]$hedef.Current.NativeWindowHandle) } catch { $h = [IntPtr]::Zero }",
+        "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h) }",
+        "Start-Sleep -Milliseconds 150",
         "$dlgNodes = $hedef.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
         "$btn = $null",
         "for ($k = 0; $k -lt $dlgNodes.Count; $k++) {",
@@ -813,12 +1230,7 @@ function mikroJumpCakismaUyarisiniOnayla(cfg) {
         "  $inv = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)",
         "  if ($inv) { $inv.Invoke(); $tiklandi = $true }",
         "} catch {}",
-        "if (-not $tiklandi) {",
-        "  $br = $btn.Current.BoundingRectangle",
-        "  $cx = [int]($br.X + ($br.Width / 2))",
-        "  $cy = [int]($br.Y + ($br.Height / 2))",
-        "  [IvmeMouse]::EkrandaSolTik($cx, $cy)",
-        "}",
+        "if (-not $tiklandi) { Write-Output 'HATA'; exit }",
         "Start-Sleep -Milliseconds 400",
         "Write-Output 'ONAYLANDI'",
       ].join("; "),
@@ -999,18 +1411,23 @@ async function mikroJumpAnaEkranaKadarBekle(cfg) {
 /**
  * Space + program kodu ile hedef ekranı aç ve doğrula.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
  */
-async function mikroJumpHedefEkraniAcVeBekle(cfg) {
+async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null) {
   if (mikroJumpHedefEkrandaMi(cfg)) {
     const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
     const ozet = eslesme || cfg.hedefProgramKodu;
     console.log(`[mikro-jump-ac] hedef ekran zaten açık (UI: ${ozet})`);
-    return await mikroJumpHedefSonrasiTamamla(cfg, {
-      durum: "giris_tamam",
-      mesaj: `Hedef ekran zaten açık (UI: ${ozet})`,
-      baslik: mikroJumpAnaPencereBasligi(cfg.processName),
-      hedefEslesme: ozet,
-    });
+    return await mikroJumpHedefSonrasiTamamla(
+      cfg,
+      {
+        durum: "giris_tamam",
+        mesaj: `Hedef ekran zaten açık (UI: ${ozet})`,
+        baslik: mikroJumpAnaPencereBasligi(cfg.processName),
+        hedefEslesme: ozet,
+      },
+      gorev,
+    );
   }
 
   if (!mikroJumpAnaEkrandaMi(cfg)) {
@@ -1064,12 +1481,16 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg) {
       const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
       const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
       const ozet = eslesme || cfg.hedefProgramKodu;
-      return await mikroJumpHedefSonrasiTamamla(cfg, {
-        durum: "giris_tamam",
-        mesaj: `Hedef ekran geldi (UI: ${ozet})`,
-        baslik,
-        hedefEslesme: ozet,
-      });
+      return await mikroJumpHedefSonrasiTamamla(
+        cfg,
+        {
+          durum: "giris_tamam",
+          mesaj: `Hedef ekran geldi (UI: ${ozet})`,
+          baslik,
+          hedefEslesme: ozet,
+        },
+        gorev,
+      );
     }
   }
 
@@ -1085,8 +1506,10 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg) {
 /**
  * Mevcut aşamayı tespit edip kaldığı yerden devam et.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
  */
-export async function mikroJumpTamAkis(cfg) {
+export async function mikroJumpTamAkis(cfg, gorev = null) {
+  const jumpGorev = gorev ?? mikroJumpGorevArgvOku();
   if (!cfg.kullanici || !cfg.veritabani) {
     return {
       durum: "hata",
@@ -1124,17 +1547,24 @@ export async function mikroJumpTamAkis(cfg) {
 
   if (asama === "hedef_ekran") {
     const baslik = basliklar[0] || mikroJumpAnaPencereBasligi(cfg.processName);
-    return await mikroJumpHedefSonrasiTamamla(cfg, {
-      durum: "giris_tamam",
-      mesaj: `Hedef ekran zaten açık: «${(baslik || "—").slice(0, 100)}»`,
-      baslik,
-      asama,
-    });
+    return await mikroJumpHedefSonrasiTamamla(
+      cfg,
+      {
+        durum: "giris_tamam",
+        mesaj: `Hedef ekran zaten açık: «${(baslik || "—").slice(0, 100)}»`,
+        baslik,
+        asama,
+      },
+      jumpGorev,
+    );
   }
 
   if (asama === "ana_ekran") {
     console.log("[mikro-jump-ac] giriş atlandı — ana ekranda devam ediliyor.");
-    return { ...(await mikroJumpHedefEkraniAcVeBekle(cfg)), asama: "ana_ekran" };
+    return {
+      ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+      asama: "ana_ekran",
+    };
   }
 
   if (asama === "supervisor_uyari") {
@@ -1146,14 +1576,21 @@ export async function mikroJumpTamAkis(cfg) {
       `[mikro-jump-ac] uyarı sonrası aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
     );
     if (asama === "hedef_ekran") {
-      return await mikroJumpHedefSonrasiTamamla(cfg, {
-        durum: "giris_tamam",
-        mesaj: "Hedef ekran zaten açık (Supervisor sonrası).",
-        asama,
-      });
+      return await mikroJumpHedefSonrasiTamamla(
+        cfg,
+        {
+          durum: "giris_tamam",
+          mesaj: "Hedef ekran zaten açık (Supervisor sonrası).",
+          asama,
+        },
+        jumpGorev,
+      );
     }
     if (asama === "ana_ekran") {
-      return { ...(await mikroJumpHedefEkraniAcVeBekle(cfg)), asama };
+      return {
+        ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+        asama,
+      };
     }
   }
 
@@ -1168,7 +1605,10 @@ export async function mikroJumpTamAkis(cfg) {
       const girisBek = await mikroJumpGirisEkraniBekle(cfg);
       if (girisBek.zatenAnaEkran) {
         console.log("[mikro-jump-ac] yükleme sırasında ana ekrana geçildi.");
-        return { ...(await mikroJumpHedefEkraniAcVeBekle(cfg)), asama: "ana_ekran" };
+        return {
+          ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+          asama: "ana_ekran",
+        };
       }
       if (!girisBek.ok) {
         return {
@@ -1196,7 +1636,7 @@ export async function mikroJumpTamAkis(cfg) {
   }
 
   return {
-    ...(await mikroJumpHedefEkraniAcVeBekle(cfg)),
+    ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
     asama: mikroJumpAsamaTespit(cfg),
   };
 }
@@ -1329,7 +1769,11 @@ async function cli() {
     }
 
     if (!girisYok) {
-      const giris = await mikroJumpTamAkis(cfg);
+      const gorev = mikroJumpGorevArgvOku();
+      if (gorev) {
+        console.log("  Jump görevi:", gorev);
+      }
+      const giris = await mikroJumpTamAkis(cfg, gorev);
       console.log(`[mikro-jump-ac] giris: ${giris.durum} — ${giris.mesaj}`);
       if (giris.asama) console.log("  son aşama:", giris.asama);
       if (giris.baslik) console.log("  başlık:", giris.baslik);
