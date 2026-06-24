@@ -913,6 +913,10 @@ function irsaliyedenFaturaOlusturApiUrl() {
   return `${apiBaseUrl()}/api/irsaliyeden-fatura-olustur`;
 }
 
+function mikroJumpTopluBaglamaApiUrl() {
+  return `${apiBaseUrl()}/api/mikro-jump-toplu-baglama`;
+}
+
 /**
  * UBL bağlamından (İvme XML önbelleği) irsaliye numarası listesi.
  * @param {string} guid
@@ -1521,10 +1525,11 @@ function faturaKartiKabulTamamlandiIsaretle(uid, zamanIso) {
  * Tek belge: Mikro evrak + GİB kabul (irsaliye aşaması önceden bitmiş olmalı).
  * @param {string} uid
  * @param {Record<string, unknown>} [kabulOzeti]
- * @param {{ sessizAlert?: boolean }} [opts]
+ * @param {{ sessizAlert?: boolean, topluKabulAkisi?: boolean }} [opts]
  */
 async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
   const sessiz = opts.sessizAlert === true;
+  const topluKabulAkisi = opts.topluKabulAkisi === true;
   /** @type {string[]} */
   const kabulAdimlari = Array.isArray(kabulOzeti.islemAdimlari)
     ? [.../** @type {string[]} */ (kabulOzeti.islemAdimlari)]
@@ -1575,6 +1580,7 @@ async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
         mikroIrsaliyeEvrakMap: mikroMap,
         kabulAdimlari,
         irsaliyeSatirOzeti: irOzSatir,
+        topluKabulAkisi,
       });
       const irTesh =
         iz.irsaliyedenTeshis != null &&
@@ -1858,7 +1864,11 @@ async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
  * Tek fatura: irsaliye → evrak → GİB (tam pipeline).
  * @param {string} uid
  */
-async function tekFaturaTamKabulIsle(uid) {
+ * @param {string} uid
+ * @param {{ topluKabulModu?: boolean }} [opts]
+ */
+async function tekFaturaTamKabulIsle(uid, opts = {}) {
+  const topluKabulModu = opts.topluKabulModu === true;
   const g = String(uid || "").trim();
   const card = kartGuidIleBul(g);
   /** @type {{
@@ -1943,6 +1953,7 @@ async function tekFaturaTamKabulIsle(uid) {
 
   const evrakGib = await gelenFaturaTekBelgeKabulEt(g, kabulOzeti, {
     sessizAlert: true,
+    topluKabulAkisi: topluKabulModu,
   });
   sonuc.asamalar.evrak = evrakGib.asamalar.evrak;
   sonuc.asamalar.gibKabul = evrakGib.asamalar.gibKabul;
@@ -2129,6 +2140,10 @@ async function topluFaturaKabulAkisi(guidListe) {
   );
   for (const b of topluBtns) b.disabled = true;
 
+  const tarihAralik = gibTarihAraligiGovdeden();
+  /** @type {{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }[]} */
+  const jumpBaglamaListesi = [];
+
   /** @type {Awaited<ReturnType<typeof tekFaturaTamKabulIsle>>[]} */
   const sonuclar = [];
   for (let i = 0; i < liste.length; i++) {
@@ -2139,10 +2154,52 @@ async function topluFaturaKabulAkisi(guidListe) {
       btn.disabled = true;
       btn.textContent = `İşleniyor (${i + 1}/${liste.length})…`;
     }
-    sonuclar.push(await tekFaturaTamKabulIsle(uid));
-    if (btn && !sonuclar[sonuclar.length - 1]?.basarili) {
+    sonuclar.push(await tekFaturaTamKabulIsle(uid, { topluKabulModu: true }));
+    const son = sonuclar[sonuclar.length - 1];
+    if (son?.basarili) {
+      const belgeNo = String(son.eFaturaID ?? "").trim();
+      if (
+        belgeNo &&
+        belgeNo !== "—" &&
+        tarihAralik.gibIlkTarih &&
+        tarihAralik.gibSonTarih
+      ) {
+        jumpBaglamaListesi.push({
+          gibIlkTarih: tarihAralik.gibIlkTarih,
+          gibSonTarih: tarihAralik.gibSonTarih,
+          faturaBelgeNo: belgeNo,
+        });
+      }
+    }
+    if (btn && !son?.basarili) {
       btn.disabled = false;
       btn.textContent = "Fatura kabul";
+    }
+  }
+
+  if (jumpBaglamaListesi.length > 0) {
+    try {
+      const rJump = await fetch(mikroJumpTopluBaglamaApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ faturalar: jumpBaglamaListesi }),
+      });
+      const jJump = await rJump.json().catch(() => ({}));
+      if (jJump?.basarili) {
+        console.log(
+          `[ivmegida][toplu-kabul] Mikro Jump toplu bağlama başlatıldı (${jumpBaglamaListesi.length} fatura).`,
+        );
+      } else {
+        console.warn(
+          "[ivmegida][toplu-kabul] Mikro Jump toplu bağlama başlatılamadı:",
+          jJump?.hata || jJump?.mikroJump?.hata || "bilinmeyen hata",
+        );
+      }
+    } catch (eJump) {
+      console.warn(
+        "[ivmegida][toplu-kabul] Mikro Jump toplu bağlama isteği başarısız:",
+        eJump instanceof Error ? eJump.message : eJump,
+      );
     }
   }
 

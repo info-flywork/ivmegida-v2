@@ -5,6 +5,22 @@
  *   node scripts/mikro-jump-ac.mjs
  *   node scripts/mikro-jump-ac.mjs --giris-yok   (yalnızca aç/öne getir)
  *
+ * Tek fatura (tam akış — aç, giriş, filtre):
+ *   node scripts/mikro-jump-ac.mjs --gib-ilk "02.01.2026" --gib-son "23.06.2026" --fatura-no "M012026000018130"
+ *
+ * Mikro zaten açıksa aç adımını atla:
+ *   node scripts/mikro-jump-ac.mjs --atla-ac --gib-ilk "02.01.2026" --gib-son "23.06.2026" --fatura-no "M012026000018130"
+ *
+ * Yalnızca filtre (hedef ekranda olmalı veya ana ekrandan space+360025 ile açılır):
+ *   node scripts/mikro-jump-ac.mjs --sadece-filtre --gib-ilk "02.01.2026" --gib-son "23.06.2026" --fatura-no "M012026000018130"
+ *
+ * Çoklu fatura toplu bağlama denemesi (ESC + yeniden aç döngüsü dahil):
+ *   node scripts/mikro-jump-ac.mjs --toplu-deneme --gib-ilk "02.01.2026" --gib-son "23.06.2026" --faturalar "M01...,M02..."
+ *
+ * Mock (Mikro olmadan adım logları — akış sırasını doğrulamak için):
+ *   node scripts/mikro-jump-ac.mjs --mock --sadece-filtre --gib-ilk "02.01.2026" --gib-son "23.06.2026" --fatura-no "M012026000018130"
+ *   node scripts/mikro-jump-ac.mjs --mock --toplu-deneme --gib-ilk "02.01.2026" --gib-son "23.06.2026" --faturalar "M01...,M02..."
+ *
  * .env (zorunlu — giriş bilgileri):
  *   MIKRO_JUMP_KULLANICI=SRV
  *   MIKRO_JUMP_SIFRE=...
@@ -64,7 +80,7 @@ const PS_WIN_FOCUS_ENSURE = `if (-not ('IvmeWinFocus' -as [type])) { ${PS_WIN_FO
 
 /** Win32 keybd_event ile Alt+E / Alt+B / Sağ Ok / Enter (SendKeys çakışmalarını azaltır). */
 const PS_KEYS_ALT_E_TYPE =
-  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; private static void AltTus(byte vk) { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void AltE() { AltTus(0x45); } public static void AltB() { AltTus(0x42); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } public static void RakamTus(char ch) { byte vk = (byte)ch; keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); } }'";
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; private static void AltTus(byte vk) { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void AltE() { AltTus(0x45); } public static void AltB() { AltTus(0x42); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } public static void EscTus() { keybd_event(0x1B, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x1B, 0, KEYUP, UIntPtr.Zero); } public static void RakamTus(char ch) { byte vk = (byte)ch; keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); } }'";
 
 const PS_KEYS_ALT_E_ENSURE = `if (-not ('IvmeKeys' -as [type])) { ${PS_KEYS_ALT_E_TYPE} }`;
 
@@ -78,9 +94,34 @@ const PS_MOUSE_SOL_TIK_ENSURE = `if (-not ('IvmeMouse' -as [type])) { ${PS_MOUSE
 const PS_EN_IYI_PENCERE =
   "$hedef = $procs | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Sort-Object { ([string]$_.MainWindowTitle).Length } -Descending | Select-Object -First 1";
 
+let _mockAktif = false;
+
+/** @param {boolean} aktif */
+function mikroJumpMockModunuAyarla(aktif) {
+  _mockAktif = !!aktif;
+}
+
+/** @returns {boolean} */
+function mikroJumpMockAktifMi() {
+  return _mockAktif;
+}
+
+/**
+ * @param {string} etiket
+ * @param {string} [detay]
+ * @returns {boolean} mock aktifse true (gerçek tuş atlanır)
+ */
+function mikroJumpMockLogVeAtla(etiket, detay = "") {
+  if (!_mockAktif) return false;
+  const ek = detay ? `: ${detay}` : "";
+  console.log(`[mikro-jump-ac][MOCK] ${etiket}${ek}`);
+  return true;
+}
+
 /** @param {number} ms */
 function bekle(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  const gercek = _mockAktif ? Math.min(ms, 80) : ms;
+  return new Promise((resolve) => setTimeout(resolve, gercek));
 }
 
 /**
@@ -197,6 +238,22 @@ function argVal(name, fallback = "") {
   return fallback;
 }
 
+/** @param {string} name */
+function argAllValues(name) {
+  /** @type {string[]} */
+  const vals = [];
+  for (let i = 0; i < process.argv.length; i++) {
+    if (
+      process.argv[i] === `--${name}` &&
+      process.argv[i + 1] &&
+      !process.argv[i + 1].startsWith("--")
+    ) {
+      vals.push(String(process.argv[i + 1]).trim());
+    }
+  }
+  return vals;
+}
+
 /**
  * Fatura kabulünden gelen Jump görevi (CLI: --gib-ilk --gib-son --fatura-no).
  * @returns {{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string } | null}
@@ -214,9 +271,85 @@ export function mikroJumpParalelModMu() {
   return process.argv.includes("--paralel");
 }
 
+/** @returns {boolean} */
+export function mikroJumpTopluBaglamaModMu() {
+  return (
+    process.argv.includes("--toplu-baglama") ||
+    process.argv.includes("--toplu-deneme")
+  );
+}
+
+/** @returns {boolean} */
+export function mikroJumpTopluDenemeModMu() {
+  return process.argv.includes("--toplu-deneme");
+}
+
+/** @returns {boolean} */
+export function mikroJumpSadeceFiltreModMu() {
+  return process.argv.includes("--sadece-filtre");
+}
+
+/**
+ * CLI toplu deneme listesi (--faturalar "A,B" veya birden fazla --fatura-no).
+ * @returns {Array<{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }> | null}
+ */
+export function mikroJumpTopluDenemeListeOku() {
+  const gibIlkTarih = argVal("gib-ilk");
+  const gibSonTarih = argVal("gib-son");
+  const listHam = argVal("faturalar");
+  const nos = argAllValues("fatura-no");
+  const belgeler = listHam
+    ? listHam
+        .split(/[,;]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : nos.filter(Boolean);
+  if (!gibIlkTarih || !gibSonTarih || !belgeler.length) return null;
+  return belgeler.map((faturaBelgeNo) => ({
+    gibIlkTarih,
+    gibSonTarih,
+    faturaBelgeNo,
+  }));
+}
+
 /** @returns {string} */
 export function mikroJumpGorevIdArgvOku() {
   return argVal("gorev-id");
+}
+
+/** @param {string} gorevId */
+function mikroJumpTopluBaglamaDosyasi(gorevId) {
+  return join(__dirname, "..", "tmp", "mikro-jump", `toplu-${gorevId}.json`);
+}
+
+/**
+ * @param {string} gorevId
+ * @returns {Array<{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }>}
+ */
+function mikroJumpTopluBaglamaListeOku(gorevId) {
+  const id = String(gorevId ?? "").trim();
+  if (!id) return [];
+  const dosya = mikroJumpTopluBaglamaDosyasi(id);
+  if (!existsSync(dosya)) return [];
+  try {
+    const ham = readFileSync(dosya, "utf8");
+    const veri = JSON.parse(ham);
+    try {
+      unlinkSync(dosya);
+    } catch {
+      /* */
+    }
+    const liste = Array.isArray(veri?.faturalar) ? veri.faturalar : [];
+    return liste
+      .map((f) => ({
+        gibIlkTarih: String(f?.gibIlkTarih ?? "").trim(),
+        gibSonTarih: String(f?.gibSonTarih ?? "").trim(),
+        faturaBelgeNo: String(f?.faturaBelgeNo ?? "").trim(),
+      }))
+      .filter((f) => f.gibIlkTarih && f.gibSonTarih && f.faturaBelgeNo);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -582,6 +715,9 @@ function mikroJumpFaturaListedeGorunurMu(cfg, faturaNo) {
  * @param {number} [maxSn]
  */
 async function mikroJumpFaturaListedeBekle(cfg, faturaNo, maxSn = 10) {
+  if (mikroJumpMockLogVeAtla("fatura listede bekle", faturaNo)) {
+    return { ok: true };
+  }
   const deadline = Date.now() + maxSn * 1000;
   while (Date.now() < deadline) {
     if (mikroJumpFaturaListedeGorunurMu(cfg, faturaNo)) {
@@ -598,6 +734,7 @@ async function mikroJumpFaturaListedeBekle(cfg, faturaNo, maxSn = 10) {
  * @returns {"OK"|"NO_WINDOW"|"FOCUS_FAIL"}
  */
 function mikroJumpHedefPencereOrtasinaTikla(cfg) {
+  if (mikroJumpMockLogVeAtla("hedef pencere ortasına tık")) return "OK";
   const adEsc = cfg.processName.replace(/'/g, "''");
   const ipuclarPs = psStringArrayLiteral(cfg.hedefEkranIpuclari);
   try {
@@ -731,10 +868,94 @@ async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev) {
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {Record<string, unknown>} sonuc
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
- * @param {{ paralel?: boolean, gorevId?: string }} [secenekler]
+ * @param {{ paralel?: boolean, topluBaglama?: boolean, gorevId?: string }} [secenekler]
  */
 async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler = {}) {
   if (sonuc.durum !== "giris_tamam") return sonuc;
+
+  if (secenekler.topluBaglama) {
+    const inlineListe = Array.isArray(secenekler.topluBaglamaListe)
+      ? secenekler.topluBaglamaListe.filter(
+          (f) => f?.gibIlkTarih && f?.gibSonTarih && f?.faturaBelgeNo,
+        )
+      : [];
+    /** @type {Array<{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }>} */
+    let faturalar = inlineListe;
+    if (!faturalar.length) {
+      const gorevId = String(
+        secenekler.gorevId ?? mikroJumpGorevIdArgvOku() ?? "",
+      ).trim();
+      if (!gorevId) {
+        return {
+          ...sonuc,
+          durum: "hata",
+          mesaj:
+            "Toplu bağlama modunda --gorev-id veya --toplu-deneme --faturalar gerekli.",
+        };
+      }
+      faturalar = mikroJumpTopluBaglamaListeOku(gorevId);
+    }
+    if (!faturalar.length) {
+      return {
+        ...sonuc,
+        durum: "hata",
+        mesaj: `Toplu bağlama listesi okunamadı (görev ${gorevId}).`,
+      };
+    }
+    console.log(
+      `[mikro-jump-ac] Toplu bağlama: ${faturalar.length} fatura sırayla işlenecek.`,
+    );
+    /** @type {Record<string, unknown>} */
+    let sonFiltre = { ...sonuc };
+    let basariliAdet = 0;
+    for (let i = 0; i < faturalar.length; i++) {
+      const f = faturalar[i];
+      console.log(
+        `[mikro-jump-ac] Toplu bağlama ${i + 1}/${faturalar.length}: ${f.faturaBelgeNo}`,
+      );
+      const filtre = await mikroJumpGelenFaturaFiltreAkisi(cfg, f);
+      if (filtre.durum !== "giris_tamam") {
+        console.warn(
+          `[mikro-jump-ac] Toplu bağlama hata (${f.faturaBelgeNo}): ${filtre.mesaj || filtre.durum}`,
+        );
+        sonFiltre = {
+          ...sonFiltre,
+          ...filtre,
+          durum: "hata",
+          mesaj: filtre.mesaj || sonFiltre.mesaj,
+        };
+      } else {
+        basariliAdet += 1;
+        sonFiltre = { ...sonFiltre, ...filtre };
+      }
+      if (i < faturalar.length - 1) {
+        const hazir = await mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg);
+        if (hazir.durum !== "giris_tamam") {
+          console.warn(
+            `[mikro-jump-ac] Sonraki faturaya geçiş başarısız: ${hazir.mesaj || hazir.durum}`,
+          );
+          sonFiltre = {
+            ...sonFiltre,
+            durum: "hata",
+            mesaj: hazir.mesaj || sonFiltre.mesaj,
+          };
+          break;
+        }
+      }
+    }
+    console.log(
+      `[mikro-jump-ac] Toplu bağlama bitti: ${basariliAdet}/${faturalar.length} fatura.`,
+    );
+    return {
+      ...sonFiltre,
+      durum: basariliAdet > 0 ? "giris_tamam" : "hata",
+      mesaj:
+        basariliAdet === faturalar.length
+          ? `Toplu bağlama tamamlandı (${faturalar.length} fatura).`
+          : `Toplu bağlama kısmi: ${basariliAdet}/${faturalar.length} fatura.`,
+      topluBaglama: { toplam: faturalar.length, basarili: basariliAdet },
+    };
+  }
 
   let jumpGorev = gorev ?? mikroJumpGorevArgvOku();
 
@@ -980,6 +1201,7 @@ async function mikroJumpPencereyiOneGetirRetry(
 function mikroJumpSadeceSayilarGonder(rakamDizisi) {
   const s = String(rakamDizisi ?? "").replace(/\D/g, "");
   if (!s) return "OK";
+  if (mikroJumpMockLogVeAtla("rakamlar", s)) return "OK";
   const escaped = s.replace(/'/g, "''");
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
@@ -1009,6 +1231,7 @@ function mikroJumpSadeceSayilarGonder(rakamDizisi) {
 function mikroJumpSadeceTusGonder(keys) {
   const keysEsc = String(keys ?? "").replace(/'/g, "''");
   if (!keysEsc) return "OK";
+  if (mikroJumpMockLogVeAtla("SendKeys", keysEsc)) return "OK";
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
       powershellCalistir(
@@ -1033,6 +1256,7 @@ function mikroJumpSadeceTusGonder(keys) {
  * @returns {"OK"|"NO_WINDOW"|"FOCUS_FAIL"}
  */
 function mikroJumpOdaklaVeTusGonder(cfg, keys, secenekler = {}) {
+  if (mikroJumpMockLogVeAtla("odak + tuş", keys)) return "OK";
   const adEsc = cfg.processName.replace(/'/g, "''");
   const keysEsc = keys.replace(/'/g, "''");
   const altMenuAc = secenekler.altMenuAc !== false;
@@ -1138,6 +1362,7 @@ function mikroJumpSagOkGonder() {
  * @returns {"OK"|"FOCUS_FAIL"}
  */
 function mikroJumpEnterGonder() {
+  if (mikroJumpMockLogVeAtla("Enter")) return "OK";
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
       powershellCalistir(
@@ -1156,10 +1381,166 @@ function mikroJumpEnterGonder() {
 }
 
 /**
+ * Esc — gelen faturalar ekranını kapatır (toplu bağlama sonrası geçiş).
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+function mikroJumpEscGonder() {
+  if (mikroJumpMockLogVeAtla("Esc")) return "OK";
+  try {
+    return /** @type {"OK"|"FOCUS_FAIL"} */ (
+      powershellCalistir(
+        [
+          "$ErrorActionPreference = 'Stop'",
+          PS_KEYS_ALT_E_ENSURE,
+          "Start-Sleep -Milliseconds 90",
+          "[IvmeKeys]::EscTus()",
+          "Write-Output 'OK'",
+        ].join("; "),
+      )
+    );
+  } catch {
+    return "FOCUS_FAIL";
+  }
+}
+
+/**
+ * Ana ekrandan space + 360025 ile Gelen faturalar ekranını aç.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ ilkAcilis?: boolean, zorlaAc?: boolean }} [secenekler]
+ */
+async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
+  const ilkAcilis = secenekler.ilkAcilis !== false;
+  const zorlaAc = secenekler.zorlaAc === true;
+
+  if (
+    mikroJumpMockLogVeAtla(
+      zorlaAc ? "space + hedef kodu (yeniden aç)" : "space + hedef kodu",
+      cfg.hedefProgramKodu,
+    )
+  ) {
+    return {
+      durum: "giris_tamam",
+      mesaj: `MOCK: Gelen faturalar ekranı (${cfg.hedefProgramKodu})`,
+      hedefEslesme: cfg.hedefProgramKodu,
+    };
+  }
+
+  if (!zorlaAc && mikroJumpHedefEkrandaMi(cfg)) {
+    const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
+    const ozet = eslesme || cfg.hedefProgramKodu;
+    console.log(`[mikro-jump-ac] hedef ekran zaten açık (UI: ${ozet})`);
+    return {
+      durum: "giris_tamam",
+      mesaj: `Hedef ekran zaten açık (UI: ${ozet})`,
+      hedefEslesme: ozet,
+    };
+  }
+
+  if (!mikroJumpAnaEkrandaMi(cfg)) {
+    return {
+      durum: "hata",
+      mesaj: "Gelen faturalar açılamadı: ana ekran henüz hazır değil.",
+    };
+  }
+
+  if (ilkAcilis) {
+    console.log(
+      `[mikro-jump-ac] ana ekran hazır; space öncesi ${cfg.hedefEkranOnceBeklemeMs} ms bekleniyor…`,
+    );
+    await bekle(cfg.hedefEkranOnceBeklemeMs);
+  } else {
+    await bekle(cfg.adimArasiMs);
+  }
+
+  console.log("[mikro-jump-ac] pencere odaklanıyor…");
+  const odak = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+  if (odak !== "OK") {
+    console.warn("[mikro-jump-ac] odak zayıf; tuş gönderimi yine de deneniyor…");
+  }
+
+  console.log("[mikro-jump-ac] space gönderiliyor…");
+  const spaceSonuc = mikroJumpOdaklaVeTusGonder(cfg, " ");
+  console.log("  space sonucu:", spaceSonuc);
+  if (spaceSonuc !== "OK") {
+    return {
+      durum: "hata",
+      mesaj: `Space tuşu gönderilemedi (${spaceSonuc}).`,
+    };
+  }
+  await bekle(500);
+
+  console.log(`[mikro-jump-ac] program kodu gönderiliyor: ${cfg.hedefProgramKodu}`);
+  const acSonuc = mikroJumpOdaklaVeTusGonder(
+    cfg,
+    sendKeysMetinGuvenli(cfg.hedefProgramKodu),
+  );
+  console.log("  kod sonucu:", acSonuc);
+  if (acSonuc !== "OK") {
+    return {
+      durum: "hata",
+      mesaj: `Hedef ekran komutu gönderilemedi (${acSonuc}).`,
+    };
+  }
+
+  console.log(
+    `[mikro-jump-ac] hedef ekran bekleniyor (en fazla ${cfg.hedefEkranTimeoutSn} sn)…`,
+  );
+  const hedefDeadline = Date.now() + cfg.hedefEkranTimeoutSn * 1000;
+  while (Date.now() < hedefDeadline) {
+    await bekle(450);
+    if (mikroJumpHedefEkrandaMi(cfg)) {
+      const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
+      const ozet = eslesme || cfg.hedefProgramKodu;
+      console.log(`[mikro-jump-ac] hedef ekran hazır (UI: ${ozet})`);
+      return {
+        durum: "giris_tamam",
+        mesaj: `Hedef ekran geldi (UI: ${ozet})`,
+        hedefEslesme: ozet,
+      };
+    }
+  }
+
+  return {
+    durum: "zaman_asimi",
+    mesaj:
+      `Hedef ekran ${cfg.hedefEkranTimeoutSn} sn içinde doğrulanamadı ` +
+      `(${cfg.hedefProgramKodu}).`,
+  };
+}
+
+/**
+ * Toplu bağlama: sonraki fatura öncesi ESC ile kapat, space+360025 ile yeniden aç.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+async function mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg) {
+  console.log("[mikro-jump-ac] sonraki fatura için ESC (gelen faturalar kapanır)…");
+  const esc = mikroJumpEscGonder();
+  if (esc !== "OK") {
+    return { durum: "hata", mesaj: `ESC gönderilemedi (${esc}).` };
+  }
+  await bekle(cfg.adimArasiMs);
+
+  console.log("[mikro-jump-ac] gelen faturalar yeniden açılıyor (space + 360025)…");
+  const ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+    ilkAcilis: false,
+    zorlaAc: true,
+  });
+  if (ac.durum !== "giris_tamam") {
+    return {
+      durum: ac.durum === "zaman_asimi" ? "zaman_asimi" : "hata",
+      mesaj: ac.mesaj || "Gelen faturalar yeniden açılamadı.",
+    };
+  }
+  await bekle(cfg.adimArasiMs);
+  return { durum: "giris_tamam", mesaj: "Sonraki fatura için ekran hazır." };
+}
+
+/**
  * Alt+B — Gelen faturalar listele.
  * @returns {"OK"|"FOCUS_FAIL"}
  */
 function mikroJumpAltBGonder() {
+  if (mikroJumpMockLogVeAtla("Alt+B")) return "OK";
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
       powershellCalistir(
@@ -1532,88 +1913,41 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null, secenekler = {})
     );
   }
 
-  if (!mikroJumpAnaEkrandaMi(cfg)) {
+  const acSonuc = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+    ilkAcilis: true,
+  });
+  if (acSonuc.durum !== "giris_tamam") {
     return {
-      durum: "hata",
-      mesaj: "Hedef ekran açılamadı: ana ekran henüz hazır değil.",
+      durum: acSonuc.durum === "zaman_asimi" ? "zaman_asimi" : "hata",
+      mesaj: acSonuc.mesaj || "Hedef ekran açılamadı.",
+      baslik: mikroJumpAnaPencereBasligi(cfg.processName),
     };
   }
 
-  console.log(
-    `[mikro-jump-ac] ana ekran hazır; space öncesi ${cfg.hedefEkranOnceBeklemeMs} ms bekleniyor…`,
-  );
-  await bekle(cfg.hedefEkranOnceBeklemeMs);
-  console.log("[mikro-jump-ac] bekleme bitti; pencere odaklanıyor…");
-  const odak = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
-  if (odak !== "OK") {
-    console.warn("[mikro-jump-ac] odak zayıf; tuş gönderimi yine de deneniyor…");
-  }
-
-  console.log("[mikro-jump-ac] space gönderiliyor…");
-  const spaceSonuc = mikroJumpOdaklaVeTusGonder(cfg, " ");
-  console.log("  space sonucu:", spaceSonuc);
-  if (spaceSonuc !== "OK") {
-    return {
-      durum: "hata",
-      mesaj: `Space tuşu gönderilemedi (${spaceSonuc}).`,
-    };
-  }
-  await bekle(500);
-
-  console.log(`[mikro-jump-ac] program kodu gönderiliyor: ${cfg.hedefProgramKodu}`);
-  const acSonuc = mikroJumpOdaklaVeTusGonder(
+  return await mikroJumpHedefSonrasiTamamla(
     cfg,
-    sendKeysMetinGuvenli(cfg.hedefProgramKodu),
+    {
+      durum: "giris_tamam",
+      mesaj: acSonuc.mesaj || "Hedef ekran geldi",
+      baslik: mikroJumpAnaPencereBasligi(cfg.processName),
+      hedefEslesme: acSonuc.hedefEslesme,
+    },
+    gorev,
+    secenekler,
   );
-  console.log("  kod sonucu:", acSonuc);
-  if (acSonuc !== "OK") {
-    return {
-      durum: "hata",
-      mesaj: `Hedef ekran komutu gönderilemedi (${acSonuc}).`,
-    };
-  }
-
-  console.log(
-    `[mikro-jump-ac] hedef ekran bekleniyor (en fazla ${cfg.hedefEkranTimeoutSn} sn)…`,
-  );
-  const hedefDeadline = Date.now() + cfg.hedefEkranTimeoutSn * 1000;
-  while (Date.now() < hedefDeadline) {
-    await bekle(450);
-    if (mikroJumpHedefEkrandaMi(cfg)) {
-      const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
-      const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
-      const ozet = eslesme || cfg.hedefProgramKodu;
-      return await mikroJumpHedefSonrasiTamamla(
-        cfg,
-        {
-          durum: "giris_tamam",
-          mesaj: `Hedef ekran geldi (UI: ${ozet})`,
-          baslik,
-          hedefEslesme: ozet,
-        },
-        gorev,
-        secenekler,
-      );
-    }
-  }
-
-  return {
-    durum: "zaman_asimi",
-    mesaj:
-      `Hedef ekran ${cfg.hedefEkranTimeoutSn} sn içinde doğrulanamadı ` +
-      `(${cfg.hedefProgramKodu}).`,
-    baslik: mikroJumpAnaPencereBasligi(cfg.processName),
-  };
 }
 
 /**
  * Mevcut aşamayı tespit edip kaldığı yerden devam et.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
- * @param {{ paralel?: boolean, gorevId?: string }} [secenekler]
+ * @param {{ paralel?: boolean, topluBaglama?: boolean, gorevId?: string }} [secenekler]
  */
 export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
-  const jumpGorev = secenekler.paralel ? null : (gorev ?? mikroJumpGorevArgvOku());
+  const jumpGorev =
+    secenekler.paralel || secenekler.topluBaglama
+      ? null
+      : (gorev ?? mikroJumpGorevArgvOku());
   if (!cfg.kullanici || !cfg.veritabani) {
     return {
       durum: "hata",
@@ -1634,8 +1968,26 @@ export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
     };
   }
 
-  if (!mikroJumpCalisiyorMu(cfg.processName)) {
+  if (!mikroJumpMockAktifMi() && !mikroJumpCalisiyorMu(cfg.processName)) {
     return { durum: "hata", mesaj: "Mikro Jump çalışmıyor; önce uygulamayı açın." };
+  }
+
+  if (mikroJumpMockAktifMi()) {
+    console.log("[mikro-jump-ac][MOCK] giriş ve ana ekran atlandı");
+    const ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+      ilkAcilis: true,
+    });
+    if (ac.durum !== "giris_tamam") return ac;
+    return await mikroJumpHedefSonrasiTamamla(
+      cfg,
+      {
+        durum: "giris_tamam",
+        mesaj: ac.mesaj || "MOCK tam akış",
+        hedefEslesme: ac.hedefEslesme,
+      },
+      jumpGorev,
+      secenekler,
+    );
   }
 
   await mikroJumpPencereyiOneGetirRetry(cfg.processName, 8, 400);
@@ -1838,12 +2190,62 @@ export async function mikroJumpAcDeneme(secenekler = {}) {
   };
 }
 
+/**
+ * Sadece-filtre modu: hedef ekrana geçip filtre/toplu bağlama döngüsünü çalıştır.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ topluBaglama?: boolean, topluBaglamaListe?: Array<{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }> }} [secenekler]
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
+ */
+async function mikroJumpSadeceFiltreAkisi(cfg, secenekler = {}, gorev = null) {
+  if (!mikroJumpMockAktifMi()) {
+    if (!mikroJumpCalisiyorMu(cfg.processName)) {
+      return { durum: "hata", mesaj: "Mikro Jump çalışmıyor." };
+    }
+    await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+    const asama = mikroJumpAsamaTespit(cfg);
+    console.log(
+      `[mikro-jump-ac] sadece-filtre aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
+    );
+    if (asama === "hedef_ekran") {
+      /* hazır */
+    } else if (asama === "ana_ekran") {
+      const ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+        ilkAcilis: true,
+      });
+      if (ac.durum !== "giris_tamam") return ac;
+    } else {
+      return {
+        durum: "hata",
+        mesaj:
+          `Sadece-filtre: hedef ekranda değilsiniz (${ASAMA_ETIKET[asama]}). ` +
+          "Önce tam akışla giriş yapın veya Gelen faturalar ekranını açın.",
+      };
+    }
+  } else {
+    console.log("[mikro-jump-ac][MOCK] hedef ekran varsayıldı (sadece-filtre)");
+  }
+
+  return await mikroJumpHedefSonrasiTamamla(
+    cfg,
+    { durum: "giris_tamam", mesaj: "Sadece filtre modu" },
+    gorev,
+    secenekler,
+  );
+}
+
 async function cli() {
+  const mock = process.argv.includes("--mock");
+  mikroJumpMockModunuAyarla(mock);
   const zorla = process.argv.includes("--force");
   const girisYok = process.argv.includes("--giris-yok");
+  const atlaAc = process.argv.includes("--atla-ac");
+  const sadeceFiltre = mikroJumpSadeceFiltreModMu();
   const cfg = yapilandirmaOku();
 
   console.log("[mikro-jump-ac] deneme modu");
+  if (mock) console.log("  mock: evet (tuşlar simüle edilir)");
+  if (sadeceFiltre) console.log("  sadece-filtre: evet");
+  if (atlaAc) console.log("  atla-ac: evet");
   console.log("  süreç adı:", cfg.processName);
   console.log("  lnk:", cfg.lnk, existsSync(cfg.lnk) ? "✓" : "✗");
   console.log("  exe:", cfg.exe, existsSync(cfg.exe) ? "✓" : "✗");
@@ -1866,23 +2268,93 @@ async function cli() {
   }
 
   try {
-    const sonuc = await mikroJumpAcDeneme({ zorla });
-    console.log(`[mikro-jump-ac] ${sonuc.durum}: ${sonuc.mesaj}`);
-    if (sonuc.pencere) console.log("  pencere:", sonuc.pencere);
-
-    if (sonuc.durum === "hata") {
+    if (sadeceFiltre) {
+      const topluDeneme = mikroJumpTopluDenemeModMu();
+      const topluListe = topluDeneme ? mikroJumpTopluDenemeListeOku() : null;
+      const tekGorev = mikroJumpGorevArgvOku();
+      if (topluDeneme && !topluListe?.length) {
+        console.error(
+          "[mikro-jump-ac] --toplu-deneme için --gib-ilk --gib-son ve " +
+            '--faturalar "NO1,NO2" (veya birden fazla --fatura-no) gerekli.',
+        );
+        process.exit(1);
+      }
+      if (topluListe?.length) {
+        console.log(`  toplu deneme: ${topluListe.length} fatura`, topluListe);
+        const sonuc = await mikroJumpSadeceFiltreAkisi(cfg, {
+          topluBaglama: true,
+          topluBaglamaListe: topluListe,
+        });
+        console.log(`[mikro-jump-ac] ${sonuc.durum}: ${sonuc.mesaj}`);
+        process.exit(sonuc.durum === "giris_tamam" ? 0 : 1);
+      }
+      if (
+        tekGorev?.gibIlkTarih &&
+        tekGorev?.gibSonTarih &&
+        tekGorev?.faturaBelgeNo
+      ) {
+        console.log("  Jump görevi:", tekGorev);
+        const sonuc = await mikroJumpSadeceFiltreAkisi(cfg, {}, tekGorev);
+        console.log(`[mikro-jump-ac] ${sonuc.durum}: ${sonuc.mesaj}`);
+        process.exit(sonuc.durum === "giris_tamam" ? 0 : 1);
+      }
+      console.error(
+        "[mikro-jump-ac] --sadece-filtre için --gib-ilk --gib-son --fatura-no " +
+          "veya --faturalar \"NO1,NO2\" gerekli.",
+      );
       process.exit(1);
+    }
+
+    if (!atlaAc && !mock) {
+      const sonuc = await mikroJumpAcDeneme({ zorla });
+      console.log(`[mikro-jump-ac] ${sonuc.durum}: ${sonuc.mesaj}`);
+      if (sonuc.pencere) console.log("  pencere:", sonuc.pencere);
+
+      if (sonuc.durum === "hata") {
+        process.exit(1);
+      }
+    } else if (mock) {
+      console.log("[mikro-jump-ac][MOCK] aç/öne getir atlandı");
+    } else {
+      console.log("[mikro-jump-ac] --atla-ac: aç adımı atlandı");
     }
 
     if (!girisYok) {
       const paralel = mikroJumpParalelModMu();
+      const topluBaglama = mikroJumpTopluBaglamaModMu();
+      const topluDeneme = mikroJumpTopluDenemeModMu();
+      const topluListe = topluDeneme ? mikroJumpTopluDenemeListeOku() : null;
+      if (topluDeneme && !topluListe?.length) {
+        console.error(
+          "[mikro-jump-ac] --toplu-deneme için --gib-ilk --gib-son ve " +
+            '--faturalar "NO1,NO2" (veya birden fazla --fatura-no) gerekli.',
+        );
+        process.exit(1);
+      }
       const gorevId = mikroJumpGorevIdArgvOku();
-      const akisSecenekleri = paralel ? { paralel: true, gorevId } : {};
-      const gorev = paralel ? null : mikroJumpGorevArgvOku();
+      const akisSecenekleri = topluBaglama
+        ? {
+            topluBaglama: true,
+            gorevId,
+            ...(topluListe ? { topluBaglamaListe: topluListe } : {}),
+          }
+        : paralel
+          ? { paralel: true, gorevId }
+          : {};
+      const gorev = paralel || topluBaglama ? null : mikroJumpGorevArgvOku();
       if (gorev) {
         console.log("  Jump görevi:", gorev);
       }
-      if (paralel) {
+      if (topluBaglama) {
+        console.log(
+          "  toplu bağlama modu: evet",
+          topluListe
+            ? `(CLI deneme, ${topluListe.length} fatura)`
+            : gorevId
+              ? `(görev ${gorevId})`
+              : "",
+        );
+      } else if (paralel) {
         console.log("  paralel mod: evet", gorevId ? `(görev ${gorevId})` : "");
       }
       const giris = await mikroJumpTamAkis(cfg, gorev, akisSecenekleri);
