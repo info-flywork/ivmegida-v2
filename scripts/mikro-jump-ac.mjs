@@ -14,7 +14,11 @@
  */
 
 import { execSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  unlinkSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import dotenv from "dotenv";
@@ -48,6 +52,7 @@ const VARSAYILAN = {
   evrakSonrasiBeklemeMs: 1200,
   hedefEkranSifirlamaTimeoutSn: 25,
   faturaListedeBeklemeSn: 10,
+  filtreSinyalBeklemeSn: 600,
 };
 
 /** PowerShell: pencere odaklama (SetForegroundWindow + AttachThreadInput). */
@@ -160,7 +165,15 @@ function yapilandirmaOku() {
     faturaListedeBeklemeSn:
       Number(process.env.MIKRO_JUMP_FATURA_LISTE_BEKLEME_SN) ||
       VARSAYILAN.faturaListedeBeklemeSn,
+    filtreSinyalBeklemeSn:
+      Number(process.env.MIKRO_JUMP_FILTRE_SINYAL_BEKLEME_SN) ||
+      VARSAYILAN.filtreSinyalBeklemeSn,
   };
+}
+
+/** @param {string} gorevId */
+function mikroJumpFiltreSinyalDosyasi(gorevId) {
+  return join(__dirname, "..", "tmp", "mikro-jump", `${gorevId}.json`);
 }
 
 /**
@@ -194,6 +207,60 @@ export function mikroJumpGorevArgvOku() {
   const faturaBelgeNo = argVal("fatura-no");
   if (!gibIlkTarih && !gibSonTarih && !faturaBelgeNo) return null;
   return { gibIlkTarih, gibSonTarih, faturaBelgeNo };
+}
+
+/** @returns {boolean} */
+export function mikroJumpParalelModMu() {
+  return process.argv.includes("--paralel");
+}
+
+/** @returns {string} */
+export function mikroJumpGorevIdArgvOku() {
+  return argVal("gorev-id");
+}
+
+/**
+ * Fatura kabulü tamamlanınca sunucunun yazdığı sinyali bekle.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} gorevId
+ */
+async function mikroJumpFiltreSinyaliBekle(cfg, gorevId) {
+  const id = String(gorevId ?? "").trim();
+  if (!id) {
+    return { ok: false, hata: "gorev_id_bos" };
+  }
+  const dosya = mikroJumpFiltreSinyalDosyasi(id);
+  const maxSn = cfg.filtreSinyalBeklemeSn;
+  const deadline = Date.now() + maxSn * 1000;
+  while (Date.now() < deadline) {
+    if (existsSync(dosya)) {
+      try {
+        const ham = readFileSync(dosya, "utf8");
+        const veri = JSON.parse(ham);
+        try {
+          unlinkSync(dosya);
+        } catch {
+          /* */
+        }
+        if (veri?.iptal) {
+          return { ok: false, iptal: true };
+        }
+        const gorev = {
+          gibIlkTarih: String(veri?.gibIlkTarih ?? "").trim(),
+          gibSonTarih: String(veri?.gibSonTarih ?? "").trim(),
+          faturaBelgeNo: String(veri?.faturaBelgeNo ?? "").trim(),
+        };
+        if (!gorev.gibIlkTarih || !gorev.gibSonTarih || !gorev.faturaBelgeNo) {
+          return { ok: false, hata: "sinyal_eksik" };
+        }
+        return { ok: true, gorev };
+      } catch {
+        return { ok: false, hata: "sinyal_okunamadi" };
+      }
+    }
+    await bekle(450);
+  }
+  return { ok: false, zamanAsimi: true };
 }
 
 /**
@@ -664,11 +731,44 @@ async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev) {
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {Record<string, unknown>} sonuc
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
+ * @param {{ paralel?: boolean, gorevId?: string }} [secenekler]
  */
-async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null) {
+async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler = {}) {
   if (sonuc.durum !== "giris_tamam") return sonuc;
 
-  const jumpGorev = gorev ?? mikroJumpGorevArgvOku();
+  let jumpGorev = gorev ?? mikroJumpGorevArgvOku();
+
+  if (secenekler.paralel) {
+    const gorevId = String(secenekler.gorevId ?? mikroJumpGorevIdArgvOku() ?? "").trim();
+    if (!gorevId) {
+      return {
+        ...sonuc,
+        durum: "hata",
+        mesaj: "Paralel modda --gorev-id gerekli.",
+      };
+    }
+    console.log(
+      `[mikro-jump-ac] Gelen faturalar e-Fatura hazır; fatura kabulü bekleniyor (görev ${gorevId})…`,
+    );
+    const bek = await mikroJumpFiltreSinyaliBekle(cfg, gorevId);
+    if (!bek.ok) {
+      const mesaj = bek.iptal
+        ? "Fatura kabulü başarısız; bağlama filtresi atlandı."
+        : bek.zamanAsimi
+          ? `Fatura kabul sinyali ${cfg.filtreSinyalBeklemeSn} sn içinde gelmedi.`
+          : `Fatura kabul sinyali okunamadı (${String(bek.hata ?? "bilinmeyen")}).`;
+      return {
+        ...sonuc,
+        durum: bek.iptal ? "iptal" : "zaman_asimi",
+        mesaj,
+      };
+    }
+    jumpGorev = bek.gorev;
+    console.log(
+      `[mikro-jump-ac] Fatura kabulü tamam; bağlama filtresi başlıyor (${jumpGorev.faturaBelgeNo}).`,
+    );
+  }
+
   if (!jumpGorev?.gibIlkTarih || !jumpGorev?.gibSonTarih || !jumpGorev?.faturaBelgeNo) {
     console.log(
       "[mikro-jump-ac] Gelen faturalar e-Fatura ekranı hazır; filtre görevi yok — akış sonlandırıldı.",
@@ -1412,8 +1512,9 @@ async function mikroJumpAnaEkranaKadarBekle(cfg) {
  * Space + program kodu ile hedef ekranı aç ve doğrula.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
+ * @param {{ paralel?: boolean, gorevId?: string }} [secenekler]
  */
-async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null) {
+async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null, secenekler = {}) {
   if (mikroJumpHedefEkrandaMi(cfg)) {
     const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
     const ozet = eslesme || cfg.hedefProgramKodu;
@@ -1427,6 +1528,7 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null) {
         hedefEslesme: ozet,
       },
       gorev,
+      secenekler,
     );
   }
 
@@ -1490,6 +1592,7 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null) {
           hedefEslesme: ozet,
         },
         gorev,
+        secenekler,
       );
     }
   }
@@ -1507,9 +1610,10 @@ async function mikroJumpHedefEkraniAcVeBekle(cfg, gorev = null) {
  * Mevcut aşamayı tespit edip kaldığı yerden devam et.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string } | null} [gorev]
+ * @param {{ paralel?: boolean, gorevId?: string }} [secenekler]
  */
-export async function mikroJumpTamAkis(cfg, gorev = null) {
-  const jumpGorev = gorev ?? mikroJumpGorevArgvOku();
+export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
+  const jumpGorev = secenekler.paralel ? null : (gorev ?? mikroJumpGorevArgvOku());
   if (!cfg.kullanici || !cfg.veritabani) {
     return {
       durum: "hata",
@@ -1556,13 +1660,14 @@ export async function mikroJumpTamAkis(cfg, gorev = null) {
         asama,
       },
       jumpGorev,
+      secenekler,
     );
   }
 
   if (asama === "ana_ekran") {
     console.log("[mikro-jump-ac] giriş atlandı — ana ekranda devam ediliyor.");
     return {
-      ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+      ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev, secenekler)),
       asama: "ana_ekran",
     };
   }
@@ -1584,11 +1689,12 @@ export async function mikroJumpTamAkis(cfg, gorev = null) {
           asama,
         },
         jumpGorev,
+        secenekler,
       );
     }
     if (asama === "ana_ekran") {
       return {
-        ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+        ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev, secenekler)),
         asama,
       };
     }
@@ -1606,7 +1712,7 @@ export async function mikroJumpTamAkis(cfg, gorev = null) {
       if (girisBek.zatenAnaEkran) {
         console.log("[mikro-jump-ac] yükleme sırasında ana ekrana geçildi.");
         return {
-          ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+          ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev, secenekler)),
           asama: "ana_ekran",
         };
       }
@@ -1636,7 +1742,7 @@ export async function mikroJumpTamAkis(cfg, gorev = null) {
   }
 
   return {
-    ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev)),
+    ...(await mikroJumpHedefEkraniAcVeBekle(cfg, jumpGorev, secenekler)),
     asama: mikroJumpAsamaTespit(cfg),
   };
 }
@@ -1769,11 +1875,17 @@ async function cli() {
     }
 
     if (!girisYok) {
-      const gorev = mikroJumpGorevArgvOku();
+      const paralel = mikroJumpParalelModMu();
+      const gorevId = mikroJumpGorevIdArgvOku();
+      const akisSecenekleri = paralel ? { paralel: true, gorevId } : {};
+      const gorev = paralel ? null : mikroJumpGorevArgvOku();
       if (gorev) {
         console.log("  Jump görevi:", gorev);
       }
-      const giris = await mikroJumpTamAkis(cfg, gorev);
+      if (paralel) {
+        console.log("  paralel mod: evet", gorevId ? `(görev ${gorevId})` : "");
+      }
+      const giris = await mikroJumpTamAkis(cfg, gorev, akisSecenekleri);
       console.log(`[mikro-jump-ac] giris: ${giris.durum} — ${giris.mesaj}`);
       if (giris.asama) console.log("  son aşama:", giris.asama);
       if (giris.baslik) console.log("  başlık:", giris.baslik);

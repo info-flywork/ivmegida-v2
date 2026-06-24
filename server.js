@@ -327,10 +327,52 @@ function mikroIrsaliyedenFaturaOlusturUrlCoz() {
 
 const API_IRSALIYEDEN_FATURA_OLUSTUR_URL = mikroIrsaliyedenFaturaOlusturUrlCoz();
 
+function mikroJumpFiltreSinyalDizini() {
+  return path.join(__dirname, "tmp", "mikro-jump");
+}
+
+/**
+ * @param {string} gorevId
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }} gorev
+ */
+function mikroJumpFiltreSinyaliYaz(gorevId, gorev) {
+  const id = String(gorevId ?? "").trim();
+  if (!id) return false;
+  const dir = mikroJumpFiltreSinyalDizini();
+  fs.mkdirSync(dir, { recursive: true });
+  const dosya = path.join(dir, `${id}.json`);
+  fs.writeFileSync(
+    dosya,
+    JSON.stringify({
+      gibIlkTarih: String(gorev.gibIlkTarih ?? "").trim(),
+      gibSonTarih: String(gorev.gibSonTarih ?? "").trim(),
+      faturaBelgeNo: String(gorev.faturaBelgeNo ?? "").trim(),
+      hazir: true,
+      zaman: new Date().toISOString(),
+    }),
+    "utf8",
+  );
+  return true;
+}
+
+/** @param {string} gorevId */
+function mikroJumpFiltreSinyaliIptal(gorevId) {
+  const id = String(gorevId ?? "").trim();
+  if (!id) return;
+  const dir = mikroJumpFiltreSinyalDizini();
+  fs.mkdirSync(dir, { recursive: true });
+  const dosya = path.join(dir, `${id}.json`);
+  fs.writeFileSync(
+    dosya,
+    JSON.stringify({ iptal: true, zaman: new Date().toISOString() }),
+    "utf8",
+  );
+}
+
 /**
  * Mikro Jump otomasyonunu arka planda başlat (fire-and-forget).
- * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }} [gorev]
- * @returns {{ baslatildi: boolean, pid?: number, hata?: string }}
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string, paralel?: boolean, gorevId?: string }} [gorev]
+ * @returns {{ baslatildi: boolean, pid?: number, hata?: string, gorevId?: string }}
  */
 function mikroJumpAkisiniBaslat(gorev = {}) {
   try {
@@ -340,12 +382,19 @@ function mikroJumpAkisiniBaslat(gorev = {}) {
     }
     /** @type {string[]} */
     const args = [scriptPath];
-    const gibIlk = String(gorev.gibIlkTarih ?? "").trim();
-    const gibSon = String(gorev.gibSonTarih ?? "").trim();
-    const faturaNo = String(gorev.faturaBelgeNo ?? "").trim();
-    if (gibIlk) args.push("--gib-ilk", gibIlk);
-    if (gibSon) args.push("--gib-son", gibSon);
-    if (faturaNo) args.push("--fatura-no", faturaNo);
+    const paralel = gorev.paralel === true;
+    const gorevId = String(gorev.gorevId ?? "").trim();
+    if (paralel) {
+      args.push("--paralel");
+      if (gorevId) args.push("--gorev-id", gorevId);
+    } else {
+      const gibIlk = String(gorev.gibIlkTarih ?? "").trim();
+      const gibSon = String(gorev.gibSonTarih ?? "").trim();
+      const faturaNo = String(gorev.faturaBelgeNo ?? "").trim();
+      if (gibIlk) args.push("--gib-ilk", gibIlk);
+      if (gibSon) args.push("--gib-son", gibSon);
+      if (faturaNo) args.push("--fatura-no", faturaNo);
+    }
 
     const child = spawn(process.execPath, args, {
       cwd: __dirname,
@@ -354,7 +403,7 @@ function mikroJumpAkisiniBaslat(gorev = {}) {
       stdio: "ignore",
     });
     child.unref();
-    return { baslatildi: true, pid: child.pid };
+    return { baslatildi: true, pid: child.pid, gorevId: gorevId || undefined };
   } catch (err) {
     return {
       baslatildi: false,
@@ -6100,6 +6149,29 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
       });
     }
 
+    const topluKabulAkisi = body.topluKabulAkisi === true;
+    /** @type {string | null} */
+    let mikroJumpGorevId = null;
+    /** @type {{ baslatildi: boolean, pid?: number, hata?: string, gorevId?: string } | null} */
+    let mikroJumpBaslatma = null;
+    if (!topluKabulAkisi) {
+      mikroJumpGorevId = crypto.randomUUID();
+      mikroJumpBaslatma = mikroJumpAkisiniBaslat({
+        paralel: true,
+        gorevId: mikroJumpGorevId,
+      });
+      if (mikroJumpBaslatma.baslatildi) {
+        console.log(
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump paralel hazırlık başlatıldı (pid=${String(mikroJumpBaslatma.pid ?? "?")}, gorev=${mikroJumpGorevId}).`,
+        );
+      } else {
+        console.warn(
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump paralel hazırlık başlatılamadı: ${String(mikroJumpBaslatma.hata ?? "bilinmeyen hata")}`,
+        );
+        mikroJumpGorevId = null;
+      }
+    }
+
     const firmaNoIf = Number(body.firmaNo ?? body.FirmaNo ?? envInt("MIKRO_FIRMA_NO", 0)) || 0;
     /** Kullanıcı talebi: IrsaliyedenFaturaOlusturmaV2 için sth_evraktip daima 13. */
     const sthEvraktipZorunlu = 13;
@@ -6531,6 +6603,7 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
     );
 
     if (!upstream.ok) {
+      if (mikroJumpGorevId) mikroJumpFiltreSinyaliIptal(mikroJumpGorevId);
       return res.status(502).json({
         basarili: false,
         hata:
@@ -6584,7 +6657,6 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
     /** İrsaliyeden fatura bazen AlimSatim ile benzer liste döner — aynı ayrıştırıcıyı dene */
     const ilkOz = mikroAlimSatimYanitiListIlk(data);
     const evrakOzetleri = mikroYanitEvrakListesi(data);
-    const topluKabulAkisi = body.topluKabulAkisi === true;
 
     /** @type {{ kaydedildi: boolean, hata?: string, guid?: string } | null} */
     let evrakDbKayit = null;
@@ -6631,33 +6703,41 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
       };
     }
 
-    /** @type {{ baslatildi: boolean, pid?: number, hata?: string } | null} */
-    let mikroJumpBaslatma = null;
-    if (ok && !topluKabulAkisi) {
+    /** @type {{ baslatildi: boolean, pid?: number, hata?: string, gorevId?: string, filtreSinyali?: boolean, atlandi?: boolean, neden?: string } | null} */
+    let mikroJumpSonuc = mikroJumpBaslatma;
+    if (ok && !topluKabulAkisi && mikroJumpGorevId) {
       const gibIlkTarih = String(
         body.gibIlkTarih ?? body.gibTarihIlk ?? "",
       ).trim();
       const gibSonTarih = String(
         body.gibSonTarih ?? body.gibTarihSon ?? "",
       ).trim();
-      mikroJumpBaslatma = mikroJumpAkisiniBaslat({
+      const filtreYazildi = mikroJumpFiltreSinyaliYaz(mikroJumpGorevId, {
         gibIlkTarih,
         gibSonTarih,
         faturaBelgeNo: belNo,
       });
-      if (mikroJumpBaslatma.baslatildi) {
+      mikroJumpSonuc = {
+        ...(mikroJumpBaslatma ?? { baslatildi: false }),
+        gorevId: mikroJumpGorevId,
+        filtreSinyali: filtreYazildi,
+      };
+      if (filtreYazildi) {
         console.log(
-          `[ivmegida][irsaliyeden-fatura] Mikro Jump akışı başlatıldı (pid=${String(mikroJumpBaslatma.pid ?? "?")}` +
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump filtre sinyali gönderildi (gorev=${mikroJumpGorevId}` +
             `${belNo ? `, belge=${belNo}` : ""}` +
             `${gibIlkTarih && gibSonTarih ? `, tarih=${gibIlkTarih}–${gibSonTarih}` : ""}).`,
         );
-      } else {
-        console.warn(
-          `[ivmegida][irsaliyeden-fatura] Mikro Jump başlatılamadı: ${String(mikroJumpBaslatma.hata ?? "bilinmeyen hata")}`,
-        );
       }
+    } else if (!ok && mikroJumpGorevId) {
+      mikroJumpFiltreSinyaliIptal(mikroJumpGorevId);
+      mikroJumpSonuc = {
+        ...(mikroJumpBaslatma ?? { baslatildi: false }),
+        gorevId: mikroJumpGorevId,
+        filtreSinyali: false,
+      };
     } else if (ok && topluKabulAkisi) {
-      mikroJumpBaslatma = { baslatildi: false, atlandi: true, neden: "toplu_kabul_akisi" };
+      mikroJumpSonuc = { baslatildi: false, atlandi: true, neden: "toplu_kabul_akisi" };
     }
 
     /** GİB referansı (gösterim); Mikro iç sıra baglantili veya istemci gövdesinden gelir */
@@ -6698,7 +6778,7 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
       yanit: data,
       evrakOzet: ilkOz || null,
       evrakDbKayit,
-      mikroJump: mikroJumpBaslatma,
+      mikroJump: mikroJumpSonuc,
       irsaliyedenTeshis: {
         evrakOlustu: irOz.evrakOlustu,
         evrakKayit: irOz.evrakKayit,
