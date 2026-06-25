@@ -1863,8 +1863,6 @@ async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
 /**
  * Tek fatura: irsaliye → evrak → GİB (tam pipeline).
  * @param {string} uid
- */
- * @param {string} uid
  * @param {{ topluKabulModu?: boolean }} [opts]
  */
 async function tekFaturaTamKabulIsle(uid, opts = {}) {
@@ -5086,20 +5084,18 @@ function urunIsmiNormalizeEslestir(s) {
  * Mikro SqlVeri ile gelen STOK_HAREKETLERI satırlarını XML InvoiceLine sırasına bağlar.
  * Önce stok kodu; stok kodu olmayan satırlar sırayla (sth_satirno) doldurulur.
  * Açık stok/barkod irsaliyede yoksa pozisyonel GUID atanmaz (yanlış kalem güncellenmesin).
+ * Aynı stok birden fazla irsaliyede / satırda ise önce miktar (sth_miktar ↔ fatura qty) ile eşlenir.
  * @param {Element[]} xmlSatirElListesi
  * @param {Record<string, unknown>[]} mikroListeHam
  * @param {string[] | null} [canonStoklar] — fatura satırı Mikro sto_kod (varsa XML yerine)
  * @returns {{ guid: string }[]}
  */
-function mikroXmlIrsaliyeSatirlariEslestir(
-  xmlSatirElListesi,
-  mikroListeHam,
-  canonStoklar,
-) {
-  /** @type {{ guid: string, satirno: number, stok: string }[]} */
+function mikroIrsaliyeSatirListesiOlustur(mikroListeHam) {
+  /** @type {{ guid: string, satirno: number, stok: string, miktar: number }[]} */
   const mikro = [];
-  for (let idx = 0; idx < mikroListeHam.length; idx++) {
-    const row = mikroListeHam[idx];
+  const ham = Array.isArray(mikroListeHam) ? mikroListeHam : [];
+  for (let idx = 0; idx < ham.length; idx++) {
+    const row = ham[idx];
     const guid = mikroSatirGuidNormalize(
       row.sth_Guid ?? row.STH_GUID ?? row.Stok_hareket_guid ?? "",
     );
@@ -5109,56 +5105,118 @@ function mikroXmlIrsaliyeSatirlariEslestir(
     const stok = stokKoduNormalizeEslestir(
       row.sth_stok_kod ?? row.STH_STOK_KOD ?? "",
     );
+    const miktarHam = Number(row.sth_miktar ?? row.STH_MIKTAR);
     mikro.push({
       guid,
       satirno: Number.isFinite(satirno) ? satirno : idx,
       stok,
+      miktar: Number.isFinite(miktarHam) ? miktarHam : 0,
     });
   }
   mikro.sort((a, b) => a.satirno - b.satirno);
-
   if (mikro.length === 0) {
     throw new Error(
       "Mikro satır listesinde geçerli sth_Guid yok (yanıt alan adları veya sorgu sonucu boş olabilir).",
     );
   }
+  return mikro;
+}
 
-  const xmlSatirlari = xmlSatirElListesi.map((el, xi) => {
+/**
+ * @param {Element[]} xmlSatirElListesi
+ * @param {string[] | null} [canonStoklar]
+ * @returns {{ stok: string, miktar: number, satirId: string }[]}
+ */
+function ublIrsaliyeSatirMetaOlustur(xmlSatirElListesi, canonStoklar) {
+  return xmlSatirElListesi.map((el, xi) => {
     const canonHam = Array.isArray(canonStoklar)
       ? String(canonStoklar[xi] ?? "").trim()
       : "";
     if (canonHam) {
-      return { stok: stokKoduNormalizeEslestir(canonHam) };
+      const k = ublSatirOku(el);
+      const miktarF = ebSatirSayiyaCevir(k.qty);
+      const miktar =
+        miktarF != null && Number.isFinite(miktarF) ? miktarF : 0;
+      return {
+        stok: stokKoduNormalizeEslestir(canonHam),
+        miktar,
+        satirId: String(k.id ?? "").trim(),
+      };
     }
     const k = ublSatirOku(el);
     const stok = stokKoduNormalizeEslestir(
       String(k.stokKodu || "").trim() || urundenStokKoduYedek(k.urun),
     );
-    return { stok };
+    const miktarF = ebSatirSayiyaCevir(k.qty);
+    const miktar =
+      miktarF != null && Number.isFinite(miktarF) ? miktarF : 0;
+    return { stok, miktar, satirId: String(k.id ?? "").trim() };
   });
+}
 
+/**
+ * @param {number} faturaMiktar
+ * @param {number} mikroMiktar
+ */
+function irsaliyeMiktarEslesir(faturaMiktar, mikroMiktar) {
+  if (!(faturaMiktar > 0)) return false;
+  if (!Number.isFinite(mikroMiktar) || mikroMiktar <= 0) return false;
+  return Math.abs(mikroMiktar - faturaMiktar) < IRSALIYE_MIKTAR_TOLERANS;
+}
+
+/**
+ * Fatura satırlarını Mikro hareket listesine bağlar (stok + miktar öncelikli).
+ * @param {{ stok: string, miktar: number }[]} xmlMeta
+ * @param {{ guid: string, satirno: number, stok: string, miktar: number }[]} mikro
+ * @param {Set<number>} kullanilanMikro
+ * @returns {number[]}
+ */
+function mikroXmlSatirGuidEslestirIndisleri(xmlMeta, mikro, kullanilanMikro) {
   /** @type {number[]} */
-  const xmldenMikroya = new Array(xmlSatirlari.length).fill(-1);
-  const kullanilanMikro = new Set();
+  const xmldenMikroya = new Array(xmlMeta.length).fill(-1);
 
-  for (let xi = 0; xi < xmlSatirlari.length; xi++) {
-    const want = xmlSatirlari[xi].stok;
-    if (!want) continue;
+  for (let xi = 0; xi < xmlMeta.length; xi++) {
+    const want = xmlMeta[xi].stok;
+    const miktar = xmlMeta[xi].miktar;
+    if (!want || !(miktar > 0)) continue;
     for (let mi = 0; mi < mikro.length; mi++) {
       if (kullanilanMikro.has(mi)) continue;
-      if (sqlStokKoduEslesir(want, mikro[mi].stok)) {
-        xmldenMikroya[xi] = mi;
-        kullanilanMikro.add(mi);
-        break;
-      }
+      if (!sqlStokKoduEslesir(want, mikro[mi].stok)) continue;
+      if (!irsaliyeMiktarEslesir(miktar, mikro[mi].miktar)) continue;
+      xmldenMikroya[xi] = mi;
+      kullanilanMikro.add(mi);
+      break;
     }
   }
 
-  let nextMi = 0;
-  for (let xi = 0; xi < xmlSatirlari.length; xi++) {
+  for (let xi = 0; xi < xmlMeta.length; xi++) {
     if (xmldenMikroya[xi] >= 0) continue;
-    const want = xmlSatirlari[xi].stok;
-    /** Açık stok/barkod irsaliyede yoksa sıradaki GUID atama — yanlış kalem güncellenmesin */
+    const want = xmlMeta[xi].stok;
+    if (!want) continue;
+    /** @type {number[]} */
+    const adaylar = [];
+    for (let mi = 0; mi < mikro.length; mi++) {
+      if (kullanilanMikro.has(mi)) continue;
+      if (sqlStokKoduEslesir(want, mikro[mi].stok)) adaylar.push(mi);
+    }
+    if (adaylar.length !== 1) continue;
+    const tek = adaylar[0];
+    const miktar = xmlMeta[xi].miktar;
+    if (
+      miktar > 0 &&
+      mikro[tek].miktar > 0 &&
+      !irsaliyeMiktarEslesir(miktar, mikro[tek].miktar)
+    ) {
+      continue;
+    }
+    xmldenMikroya[xi] = tek;
+    kullanilanMikro.add(tek);
+  }
+
+  let nextMi = 0;
+  for (let xi = 0; xi < xmlMeta.length; xi++) {
+    if (xmldenMikroya[xi] >= 0) continue;
+    const want = xmlMeta[xi].stok;
     if (want) continue;
     while (nextMi < mikro.length && kullanilanMikro.has(nextMi)) nextMi++;
     if (nextMi >= mikro.length) break;
@@ -5167,15 +5225,34 @@ function mikroXmlIrsaliyeSatirlariEslestir(
     nextMi++;
   }
 
-  return xmlSatirlari.map((_, xi) => ({
-    guid:
-      xmldenMikroya[xi] >= 0 ? mikro[xmldenMikroya[xi]].guid : "",
+  return xmldenMikroya;
+}
+
+function mikroXmlIrsaliyeSatirlariEslestir(
+  xmlSatirElListesi,
+  mikroListeHam,
+  canonStoklar,
+) {
+  const mikro = mikroIrsaliyeSatirListesiOlustur(mikroListeHam);
+  const xmlMeta = ublIrsaliyeSatirMetaOlustur(
+    xmlSatirElListesi,
+    canonStoklar ?? null,
+  );
+  const kullanilanMikro = new Set();
+  const xmldenMikroya = mikroXmlSatirGuidEslestirIndisleri(
+    xmlMeta,
+    mikro,
+    kullanilanMikro,
+  );
+
+  return xmlMeta.map((_, xi) => ({
+    guid: xmldenMikroya[xi] >= 0 ? mikro[xmldenMikroya[xi]].guid : "",
   }));
 }
 
 /**
- * Birden fazla irsaliyede Sql satırlarını evrak bazında gruplayıp XML’i sırayla eşler
- * (fatura kalemleri genelde önce 1. irsaliye, sonra 2. irsaliye sırasındadır).
+ * Birden fazla irsaliyede Sql satırlarını evrak bazında gruplayıp XML satırlarını eşler.
+ * Her evrak için yalnızca o belgedeki hareketlerle stok+miktar eşlemesi yapılır (swap önlenir).
  * @param {Element[]} xmlSatirElListesi
  * @param {Record<string, unknown>[]} mikroListeHam
  * @param {string[]} irsaliyeListe
@@ -5199,21 +5276,13 @@ function mikroXmlCokluIrsaliyeEslestir(
   }
 
   const evrakMap = mikroIrsaliyeEvrakMapOlustur(liste, rows);
-  /** @type {Map<string, Record<string, unknown>[]>} */
-  const byEvrak = new Map();
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
-    const ev = mikroSqlSatirEvrakAnahtari(
-      /** @type {Record<string, unknown>} */ (row),
-    );
-    if (!ev) continue;
-    if (!byEvrak.has(ev)) byEvrak.set(ev, []);
-    byEvrak.get(ev).push(row);
-  }
-
+  const xmlMeta = ublIrsaliyeSatirMetaOlustur(
+    xmlSatirElListesi,
+    canonStoklar ?? null,
+  );
   /** @type {{ guid: string }[]} */
   const out = xmlSatirElListesi.map(() => ({ guid: "" }));
-  let xi = 0;
+  const kullanilanGuid = new Set();
 
   for (const ticari of liste) {
     const tic = String(ticari ?? "").trim();
@@ -5224,51 +5293,100 @@ function mikroXmlCokluIrsaliyeEslestir(
     const sira = Number(rec.sth_evrakno_sira);
     if (!seri || !Number.isFinite(sira)) continue;
     const evKey = `${seri.toUpperCase()}|${Math.trunc(sira)}`;
-    const slice = byEvrak.get(evKey) || [];
+    const slice = rows.filter(
+      (row) =>
+        mikroSqlSatirEvrakAnahtari(
+          /** @type {Record<string, unknown>} */ (row),
+        ) === evKey,
+    );
     if (!slice.length) continue;
 
-    const xmlKismi = xmlSatirElListesi.slice(xi);
-    if (!xmlKismi.length) break;
-
-    const canonKismi = Array.isArray(canonStoklar)
-      ? canonStoklar.slice(xi)
-      : null;
-
-    let plan;
+    let mikro;
     try {
-      plan = mikroXmlIrsaliyeSatirlariEslestir(xmlKismi, slice, canonKismi);
+      mikro = mikroIrsaliyeSatirListesiOlustur(slice);
     } catch {
-      break;
+      continue;
     }
-    for (let j = 0; j < plan.length; j++) {
-      const hedef = xi + j;
-      if (hedef >= out.length) break;
-      if (plan[j].guid) out[hedef] = plan[j];
+
+    const kullanilanMi = new Set();
+
+    for (let xi = 0; xi < xmlMeta.length; xi++) {
+      if (out[xi].guid) continue;
+      const want = xmlMeta[xi].stok;
+      const miktar = xmlMeta[xi].miktar;
+      if (!want) continue;
+
+      /** @type {number[]} */
+      const adayMi = [];
+      for (let mi = 0; mi < mikro.length; mi++) {
+        if (kullanilanMi.has(mi) || kullanilanGuid.has(mikro[mi].guid)) continue;
+        if (!sqlStokKoduEslesir(want, mikro[mi].stok)) continue;
+        adayMi.push(mi);
+      }
+      if (!adayMi.length) continue;
+
+      let pickMi = -1;
+      if (miktar > 0) {
+        for (const mi of adayMi) {
+          if (irsaliyeMiktarEslesir(miktar, mikro[mi].miktar)) {
+            pickMi = mi;
+            break;
+          }
+        }
+      } else if (adayMi.length === 1) {
+        pickMi = adayMi[0];
+      }
+
+      if (pickMi < 0) continue;
+      const g = mikro[pickMi].guid;
+      out[xi] = { guid: g };
+      kullanilanMi.add(pickMi);
+      kullanilanGuid.add(g);
     }
-    xi += plan.length;
   }
 
-  if (xi === 0) {
+  /** @type {number[]} */
+  const kalanIndices = [];
+  for (let i = 0; i < out.length; i++) {
+    if (!out[i].guid) kalanIndices.push(i);
+  }
+
+  if (kalanIndices.length > 0) {
+    const kalanRows = rows.filter((row) => {
+      const g = mikroSatirGuidNormalize(
+        row.sth_Guid ?? row.STH_GUID ?? row.Stok_hareket_guid ?? "",
+      );
+      return g && !kullanilanGuid.has(g);
+    });
+    if (kalanRows.length > 0) {
+      try {
+        const kalanEl = kalanIndices.map((i) => xmlSatirElListesi[i]);
+        const kalanCanon = Array.isArray(canonStoklar)
+          ? kalanIndices.map((i) => String(canonStoklar[i] ?? ""))
+          : null;
+        const plan = mikroXmlIrsaliyeSatirlariEslestir(
+          kalanEl,
+          kalanRows,
+          kalanCanon,
+        );
+        for (let j = 0; j < plan.length; j++) {
+          const g = mikroSatirGuidNormalize(plan[j].guid ?? "");
+          if (!g || kullanilanGuid.has(g)) continue;
+          out[kalanIndices[j]] = { guid: g };
+          kullanilanGuid.add(g);
+        }
+      } catch {
+        /* kalan satırlar boşluk doldurma ile */
+      }
+    }
+  }
+
+  if (!out.some((o) => o.guid)) {
     return mikroXmlIrsaliyeSatirlariEslestir(
       xmlSatirElListesi,
       rows,
       canonStoklar ?? null,
     );
-  }
-
-  if (xi < xmlSatirElListesi.length) {
-    try {
-      const kalan = mikroXmlIrsaliyeSatirlariEslestir(
-        xmlSatirElListesi.slice(xi),
-        rows,
-        Array.isArray(canonStoklar) ? canonStoklar.slice(xi) : null,
-      );
-      for (let j = 0; j < kalan.length; j++) {
-        if (!out[xi + j]?.guid && kalan[j].guid) out[xi + j] = kalan[j];
-      }
-    } catch {
-      /* kalan satırlar boşluk doldurma ile */
-    }
   }
 
   return out;
@@ -5826,23 +5944,36 @@ async function stokOzetiFaturaKaleminden(k, auth) {
 }
 
 /**
- * SqlVeri irsaliye satırları içinden, kullanılmamış ilk sth_Guid eşlemesi.
+ * SqlVeri irsaliye satırları içinden, kullanılmamış sth_Guid eşlemesi (miktar öncelikli).
  * @param {unknown[]} sqlSatirlar
  * @param {string} stoKodCanon
  * @param {Set<string>} kullanilanSthGuid
+ * @param {number} [miktar]
  */
-function sthGuidSqlSatirlardanBul(sqlSatirlar, stoKodCanon, kullanilanSthGuid) {
+function sthGuidSqlSatirlardanBul(
+  sqlSatirlar,
+  stoKodCanon,
+  kullanilanSthGuid,
+  miktar = 0,
+) {
   if (!stokKoduNormalizeEslestir(stoKodCanon) || !Array.isArray(sqlSatirlar))
     return "";
+  /** @type {string[]} */
+  const adaylar = [];
   for (const row of sqlSatirlar) {
     const rec = /** @type {Record<string, unknown>} */ (row);
     const kod = String(rec.sth_stok_kod ?? rec.STH_STOK_KOD ?? "");
     if (!sqlStokKoduEslesir(stoKodCanon, kod)) continue;
     const g = mikroSatirGuidNormalize(rec.sth_Guid ?? rec.STH_GUID ?? "");
     if (!g || kullanilanSthGuid.has(g)) continue;
-    return g;
+    if (miktar > 0) {
+      const m = Number(rec.sth_miktar ?? rec.STH_MIKTAR);
+      if (irsaliyeMiktarEslesir(miktar, m)) return g;
+    }
+    adaylar.push(g);
   }
-  return "";
+  if (miktar > 0) return "";
+  return adaylar[0] ?? "";
 }
 
 /* ========== IRSALIYE_GUID_BOSLUK_DOLDUR (geri al: false yapın veya bloğu silin) ========== */
@@ -5882,21 +6013,25 @@ function guidIleSqlEvrakAnahtari(guid, sqlSatirlar) {
 }
 
 /**
- * Belirli irsaliye evrakında, kullanılmamış stok hareketi GUID.
+ * Belirli irsaliye evrakında, kullanılmamış stok hareketi GUID (miktar öncelikli).
  * @param {unknown[]} sqlSatirlar
  * @param {string} stoKodCanon
  * @param {Set<string>} kullanilanSthGuid
  * @param {string} evrakKey
+ * @param {number} [miktar]
  */
 function sthGuidSqlSatirlardanBulEvrakta(
   sqlSatirlar,
   stoKodCanon,
   kullanilanSthGuid,
   evrakKey,
+  miktar = 0,
 ) {
   const ev = String(evrakKey || "").trim();
   if (!stokKoduNormalizeEslestir(stoKodCanon) || !ev || !Array.isArray(sqlSatirlar))
     return "";
+  /** @type {string[]} */
+  const adaylar = [];
   for (const row of sqlSatirlar) {
     const rec = /** @type {Record<string, unknown>} */ (row);
     if (mikroSqlSatirEvrakAnahtari(rec) !== ev) continue;
@@ -5904,9 +6039,14 @@ function sthGuidSqlSatirlardanBulEvrakta(
     if (!sqlStokKoduEslesir(stoKodCanon, kod)) continue;
     const g = mikroSatirGuidNormalize(rec.sth_Guid ?? rec.STH_GUID ?? "");
     if (!g || kullanilanSthGuid.has(g)) continue;
-    return g;
+    if (miktar > 0) {
+      const m = Number(rec.sth_miktar ?? rec.STH_MIKTAR);
+      if (irsaliyeMiktarEslesir(miktar, m)) return g;
+    }
+    adaylar.push(g);
   }
-  return "";
+  if (miktar > 0) return "";
+  return adaylar[0] ?? "";
 }
 
 /**
@@ -6695,6 +6835,7 @@ function irsaliyeGuidBoslukDoldur(
       irsaliyeListe,
     );
     const sn = p.i + 1;
+    const miktarPaket = Number(p.miktar) || 0;
     let atandi = false;
 
     /** @param {string} g */
@@ -6714,6 +6855,7 @@ function irsaliyeGuidBoslukDoldur(
         stokAra,
         kullanilanSthGuid,
         prevEv,
+        miktarPaket,
       );
       if (
         g &&
@@ -6916,6 +7058,7 @@ function irsaliyeGuidBoslukDoldur(
         stokAra,
         kullanilanSthGuid,
         prevEv,
+        miktarPaket,
       );
       if (g && ata(g, `yalnız önceki komşu irsaliye (${evrakAnahtariEtiket(prevEv)})`))
         continue;
@@ -6926,6 +7069,7 @@ function irsaliyeGuidBoslukDoldur(
         stokAra,
         kullanilanSthGuid,
         nextEv,
+        miktarPaket,
       );
       if (g && ata(g, `yalnız sonraki komşu irsaliye (${evrakAnahtariEtiket(nextEv)})`))
         continue;
@@ -6957,6 +7101,7 @@ function irsaliyeGuidBoslukDoldur(
       sqlSatirlar,
       stokAra,
       kullanilanSthGuid,
+      miktarPaket,
     );
     if (gHavuz && ata(gHavuz, "Sql havuzunda kalan kullanılmamış stok hareketi (komşu kuralı yetmedi)"))
       continue;
@@ -9152,6 +9297,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
           sqlSatirlar,
           canonStok,
           kullanilanSthGuid,
+          miktar,
         );
       }
       if (!mikroGuid) {
@@ -9374,12 +9520,14 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
                   eklemeStokKod,
                   kullanilanSthGuid,
                   hedef.evrakKey,
+                  miktar,
                 );
                 if (!mikroGuid) {
                   mikroGuid = sthGuidSqlSatirlardanBul(
                     sqlSatirlar,
                     eklemeStokKod,
                     kullanilanSthGuid,
+                    miktar,
                   );
                 }
                 if (mikroGuid) {
