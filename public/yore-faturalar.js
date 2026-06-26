@@ -1863,10 +1863,11 @@ async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
 /**
  * Tek fatura: irsaliye → evrak → GİB (tam pipeline).
  * @param {string} uid
- * @param {{ topluKabulModu?: boolean }} [opts]
+ * @param {{ topluKabulModu?: boolean, stokKartiGerekirseErtele?: boolean }} [opts]
  */
 async function tekFaturaTamKabulIsle(uid, opts = {}) {
   const topluKabulModu = opts.topluKabulModu === true;
+  const stokKartiGerekirseErtele = opts.stokKartiGerekirseErtele === true;
   const g = String(uid || "").trim();
   const card = kartGuidIleBul(g);
   /** @type {{
@@ -1888,6 +1889,7 @@ async function tekFaturaTamKabulIsle(uid, opts = {}) {
     faturaTipi: String(card?.dataset?.faturaTipMetin ?? "").trim() || "—",
     subeAdi: String(card?.dataset?.subeAdi ?? "").trim() || "—",
     basarili: false,
+    ertelendi: false,
     asamalar: {
       irsaliye: faturaKabulAsamaKaydi("beklemede"),
       evrak: faturaKabulAsamaKaydi("beklemede"),
@@ -1914,10 +1916,23 @@ async function tekFaturaTamKabulIsle(uid, opts = {}) {
       "İrsaliyesiz fatura — irsaliye adımı yok.",
     );
   } else {
-    const ir = await irsaliyeKalemleriArkaPlanda(g, { sessizUyarilar: true });
+    const ir = await irsaliyeKalemleriArkaPlanda(g, {
+      sessizUyarilar: true,
+      stokKartiGerekirseErtele,
+    });
     sonuc.islemAdimlari = Array.isArray(ir.islemAdimlari)
       ? [...ir.islemAdimlari]
       : [];
+    if (ir.ertelendi) {
+      sonuc.ertelendi = true;
+      sonuc.asamalar.irsaliye = faturaKabulAsamaKaydi(
+        "beklemede",
+        "Stok kartı gerekli — fatura sona ertelendi.",
+      );
+      sonuc.asamalar.evrak = faturaKabulAsamaKaydi("beklemede", "Ertelendi.");
+      sonuc.asamalar.gibKabul = faturaKabulAsamaKaydi("beklemede", "Ertelendi.");
+      return sonuc;
+    }
     if (!ir.basarili) {
       const m = String(ir.hata || "İrsaliye tamamlanamadı.").trim();
       sonuc.asamalar.irsaliye = faturaKabulAsamaKaydi("hata", m);
@@ -2142,18 +2157,27 @@ async function topluFaturaKabulAkisi(guidListe) {
   /** @type {{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }[]} */
   const jumpBaglamaListesi = [];
 
-  /** @type {Awaited<ReturnType<typeof tekFaturaTamKabulIsle>>[]} */
-  const sonuclar = [];
-  for (let i = 0; i < liste.length; i++) {
-    const uid = liste[i];
+  /** @type {Map<string, Awaited<ReturnType<typeof tekFaturaTamKabulIsle>>>} */
+  const sonucMap = new Map();
+
+  /**
+   * @param {string} uid
+   * @param {number} sira
+   * @param {number} toplam
+   * @param {boolean} stokKartiGerekirseErtele
+   */
+  async function faturayiIsle(uid, sira, toplam, stokKartiGerekirseErtele) {
     const card = kartGuidIleBul(uid);
     const btn = card?.querySelector('button[data-ac="fatura-kabul"]');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = `İşleniyor (${i + 1}/${liste.length})…`;
+      btn.textContent = `İşleniyor (${sira}/${toplam})…`;
     }
-    sonuclar.push(await tekFaturaTamKabulIsle(uid, { topluKabulModu: true }));
-    const son = sonuclar[sonuclar.length - 1];
+    const son = await tekFaturaTamKabulIsle(uid, {
+      topluKabulModu: true,
+      stokKartiGerekirseErtele,
+    });
+    sonucMap.set(uid, son);
     if (son?.basarili) {
       const belgeNo = String(son.eFaturaID ?? "").trim();
       if (
@@ -2169,11 +2193,38 @@ async function topluFaturaKabulAkisi(guidListe) {
         });
       }
     }
-    if (btn && !son?.basarili) {
+    if (btn && son?.ertelendi) {
+      btn.disabled = false;
+      btn.textContent = "Fatura kabul (sona bırakıldı)…";
+    } else if (btn && !son?.basarili) {
       btn.disabled = false;
       btn.textContent = "Fatura kabul";
     }
+    return son;
   }
+
+  // 1. tur: stok kartı gerektirmeyenleri hemen işle; gerektirenleri ertele.
+  /** @type {string[]} */
+  const ertelenenler = [];
+  for (let i = 0; i < liste.length; i++) {
+    const son = await faturayiIsle(liste[i], i + 1, liste.length, true);
+    if (son?.ertelendi) ertelenenler.push(liste[i]);
+  }
+
+  // 2. tur: stok kartı açılması gereken (ertelenen) faturaları normal akışla işle.
+  if (ertelenenler.length > 0) {
+    console.log(
+      `[ivmegida][toplu-kabul] ${ertelenenler.length} fatura stok kartı gerektirdiği için sona bırakıldı; şimdi işleniyor.`,
+    );
+    for (let i = 0; i < ertelenenler.length; i++) {
+      await faturayiIsle(ertelenenler[i], i + 1, ertelenenler.length, false);
+    }
+  }
+
+  /** @type {Awaited<ReturnType<typeof tekFaturaTamKabulIsle>>[]} */
+  const sonuclar = liste
+    .map((uid) => sonucMap.get(uid))
+    .filter((s) => s != null);
 
   if (jumpBaglamaListesi.length > 0) {
     try {
@@ -9367,6 +9418,45 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         islemAdimlari.push(
           `İrsaliye Sql’de stok yok (${irsaliyedeOlmayan.length} kalem): ${ornek}${irsaliyedeOlmayan.length > 8 ? "…" : ""} — StokKaydet / eksik satır ekleme denenecek.`,
         );
+      }
+    }
+
+    /**
+     * Toplu kabulde tıkanıklığı önlemek için: bu fatura stok kartı açılmasını
+     * gerektiriyorsa, henüz hiçbir Mikro yazma işlemi yapılmadan durdurulup
+     * sona ertelenir (ertelendi=true). İkinci turda normal akışla işlenir.
+     */
+    if (secenekler.stokKartiGerekirseErtele) {
+      const stokKartiGerekenler = irsaliyeSatirPaketleri.filter(
+        (p) =>
+          p.miktar > 0 &&
+          irsaliyeSatirStokKartiGerekliMi(p.k, p.canonStok, p.xmlStok).gerekli,
+      );
+      if (stokKartiGerekenler.length > 0) {
+        const ornek = stokKartiGerekenler
+          .slice(0, 6)
+          .map((p) => {
+            const ih = irsaliyeSatirStokKartiGerekliMi(
+              p.k,
+              p.canonStok,
+              p.xmlStok,
+            );
+            return `satır ${p.i + 1}: «${ih.sto_kod || p.xmlStok || p.canonStok || "—"}»`;
+          })
+          .join("; ");
+        islemAdimlari.push(
+          `Stok kartı açılması gereken ${stokKartiGerekenler.length} kalem var (${ornek}${stokKartiGerekenler.length > 6 ? "…" : ""}) — toplu kabulde bu fatura SONA ERTELENDİ (henüz Mikro’ya hiçbir satır yazılmadı).`,
+        );
+        return {
+          basarili: false,
+          ertelendi: true,
+          stokKartiGerekli: true,
+          hata: "Stok kartı açılması gerekiyor; fatura sona bırakıldı.",
+          irsaliyeGuncellenenSatir: 0,
+          islemAdimlari,
+          irsaliyeSatirOzeti,
+          stokKartlariEklenen,
+        };
       }
     }
 
