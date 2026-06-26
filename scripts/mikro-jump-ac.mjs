@@ -1641,7 +1641,8 @@ export function mikroJumpAsamaTespit(cfg) {
 }
 
 /**
- * Supervisor çakışma uyarısı çıkmışsa «Tamam» butonuna tıkla.
+ * Supervisor çakışma uyarısı çıkmışsa: dialog penceresini odakla, ekranın tam
+ * ortasına sol tıkla, ardından Enter (varsayılan «Tamam» tetiklenir).
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @returns {"ONAYLANDI"|"YOK"|"HATA"}
  */
@@ -1655,6 +1656,7 @@ function mikroJumpCakismaUyarisiniOnayla(cfg) {
         PS_WIN_FOCUS_ENSURE,
         PS_KEYS_ALT_E_ENSURE,
         PS_MOUSE_SOL_TIK_ENSURE,
+        "Add-Type -AssemblyName System.Windows.Forms",
         "Add-Type -AssemblyName UIAutomationClient",
         "Add-Type -AssemblyName UIAutomationTypes",
         `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
@@ -1678,40 +1680,12 @@ function mikroJumpCakismaUyarisiniOnayla(cfg) {
         "try { $h = [IntPtr]([int64]$hedef.Current.NativeWindowHandle) } catch { $h = [IntPtr]::Zero }",
         "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h) }",
         "Start-Sleep -Milliseconds 250",
-        "[IvmeKeys]::EnterTus()",
+        "$scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds",
+        "$cx = [int]($scr.X + $scr.Width / 2)",
+        "$cy = [int]($scr.Y + $scr.Height / 2)",
+        "[IvmeMouse]::EkrandaSolTik($cx, $cy)",
         "Start-Sleep -Milliseconds 250",
-        "$hedef2 = $null",
-        "for ($i = 0; $i -lt $wins.Count; $i++) {",
-        "  $w2 = $wins.Item($i)",
-        "  $winPid2 = [string]$w2.Current.ProcessId",
-        "  if (-not $pidSet.ContainsKey($winPid2)) { continue }",
-        "  $nodes2 = $w2.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
-        "  $metin2 = ''",
-        "  for ($j = 0; $j -lt $nodes2.Count; $j++) { $n2 = $nodes2.Item($j).Current.Name; if ($n2) { $metin2 += ' ' + $n2 } }",
-        "  $bl2 = $metin2.ToLowerInvariant()",
-        "  if ($bl2.Contains('supervisor sistemde gözüküyor') -or ($bl2.Contains('devam için') -and $bl2.Contains('tamam') -and $bl2.Contains('iptal'))) { $hedef2 = $w2; break }",
-        "}",
-        "if (-not $hedef2) { Write-Output 'ONAYLANDI'; exit }",
-        "$hedef = $hedef2",
-        "$h = [IntPtr]::Zero",
-        "try { $h = [IntPtr]([int64]$hedef.Current.NativeWindowHandle) } catch { $h = [IntPtr]::Zero }",
-        "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h) }",
-        "Start-Sleep -Milliseconds 150",
-        "$dlgNodes = $hedef.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
-        "$btn = $null",
-        "for ($k = 0; $k -lt $dlgNodes.Count; $k++) {",
-        "  $b = $dlgNodes.Item($k)",
-        "  if ($b.Current.ControlType.ProgrammaticName -ne 'ControlType.Button') { continue }",
-        "  $bn = [string]$b.Current.Name",
-        "  if ($bn -and ($bn -eq 'Tamam' -or $bn -like 'Tamam*')) { $btn = $b; break }",
-        "}",
-        "if (-not $btn) { Write-Output 'HATA'; exit }",
-        "$tiklandi = $false",
-        "try {",
-        "  $inv = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)",
-        "  if ($inv) { $inv.Invoke(); $tiklandi = $true }",
-        "} catch {}",
-        "if (-not $tiklandi) { Write-Output 'HATA'; exit }",
+        "[IvmeKeys]::EnterTus()",
         "Start-Sleep -Milliseconds 400",
         "Write-Output 'ONAYLANDI'",
       ].join("; "),

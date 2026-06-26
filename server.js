@@ -6613,7 +6613,7 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         sth_evraktip: kalemHamStEt,
       });
 
-      /** Kullanıcı talebi: Fatura_Evrakno_seri kökte ve her evrakta gönderilir. */
+      /** Kullanıcı talebi: Fatura_Evrakno_seri yalnızca kökte gönderilir (evrak satırında değil). */
       /** @type {Record<string, unknown>} */
       const sat = {
         sth_evrakno_seri: seriUst,
@@ -6625,7 +6625,6 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         Fatura_Belge_No: belNo,
         Fatura_Tarihi: tarihFatura,
         Tevkifat_Uygulama: tevkifat,
-        ...(faturaSeriOrtak ? { Fatura_Evrakno_seri: faturaSeriOrtak } : {}),
       };
       evraklar.push(sat);
     }
