@@ -35,6 +35,8 @@ import {
 import {
   stokKartAcmaEngelMesaji,
   stokKartAcmaEngelliMi,
+  stokKartAcmaIsimEngelMesaji,
+  stokKartAcmaIsimEngelliMi,
 } from "./stokKartEngel.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -3455,7 +3457,7 @@ async function irsaliyeParsedListStokHareketSqlVeriTwinCalistir(
       : `(${evrakParcalari.join(" OR ")})`;
 
   const sqlGovde = [
-    "SELECT sth_Guid, sth_satirno, sth_stok_kod, sth_miktar, sth_evraktip, sth_evrakno_seri, sth_evrakno_sira",
+    "SELECT sth_Guid, sth_satirno, sth_stok_kod, sth_miktar, sth_birimfiyat, sth_tutar, sth_evraktip, sth_evrakno_seri, sth_evrakno_sira",
     "FROM STOK_HAREKETLERI WITH (NOLOCK)",
     "WHERE sth_iptal = 0",
     `AND ${evrakFiltre}`,
@@ -4059,6 +4061,7 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
 
       const STH_NUMERIC = new Set([
         "sth_miktar",
+        "sth_birimfiyat",
         "sth_tutar",
         "sth_vergi",
         "sth_iskonto1",
@@ -4380,6 +4383,55 @@ function stokBirim1AdIzinliyeIndir(norm) {
 /** İzinli birim listesi (istemci / uyarı mesajında kullanılmak için). */
 function stokBirim1AdIzinliListeMetni() {
   return [...STOK_BIRIM1_AD_IZINLI].sort().join(", ");
+}
+
+/**
+ * UBL fatura satırı birim kodunu (InvoicedQuantity@unitCode) izinli stok birimine
+ * deterministik olarak eşler. Bu, satış biriminin EN güvenilir kaynağıdır ve
+ * irsaliye/fatura miktar eşleştirmesiyle tutarlı kalmalıdır; AI tahmininden önceliklidir.
+ * Eşlenemezse "" döner (AI önerisine düşülür).
+ * Not: Ürün adındaki ambalaj gramajı (örn. «500GR») birim DEĞİLDİR; burada yalnızca
+ * faturanın gerçek birim kodu dikkate alınır.
+ * @param {unknown} ham
+ * @returns {string}
+ */
+function ublBirimKoduIzinliBirimeMap(ham) {
+  const s = String(ham ?? "")
+    .normalize("NFKC")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+  if (!s) return "";
+  /** @type {Record<string, string>} */
+  const map = {
+    // Adet / piece (UN/ECE + serbest metin) — paketli ürünler buraya düşer
+    C62: "ADET",
+    NIU: "ADET",
+    PCE: "ADET",
+    EA: "ADET",
+    H87: "ADET",
+    ADET: "ADET",
+    AD: "ADET",
+    PIECE: "ADET",
+    PIECES: "ADET",
+    PCS: "ADET",
+    // Ağırlık
+    KGM: "KG",
+    KG: "KG",
+    KILOGRAM: "KG",
+    "KİLOGRAM": "KG",
+    GRM: "GR",
+    GR: "GR",
+    GRAM: "GR",
+    // Hacim
+    LTR: "LT",
+    LT: "LT",
+    "LİTRE": "LT",
+    LITRE: "LT",
+    MLT: "ML",
+    ML: "ML",
+  };
+  const t = map[s];
+  return t && STOK_BIRIM1_AD_IZINLI.has(t) ? t : "";
 }
 
 /** @param {unknown} ham */
@@ -5170,6 +5222,14 @@ app.post("/api/stok-kaydet", async (req, res) => {
       body.sto_isim ?? stokGirdi.sto_isim ?? "",
     ).trim();
     const stoIsim = stoIsimHam || `Stok ${stoKod}`;
+
+    if (stokKartAcmaIsimEngelliMi(stoIsimHam)) {
+      return res.status(400).json({
+        basarili: false,
+        atlandi: true,
+        hata: stokKartAcmaIsimEngelMesaji(stoIsimHam),
+      });
+    }
 
     const barKodu = String(body.bar_kodu ?? body.bar_Kodu ?? "").trim();
     const effBar = barKodu || stoKod;
@@ -7422,6 +7482,10 @@ app.post("/api/stok-alan-ai-oneri", async (req, res) => {
       body.invoicedQty ?? body.invoicedQuantity ?? body.qty ?? "",
     ).trim();
 
+    // Faturanın gerçek birim kodu satış biriminin en güvenilir kaynağıdır;
+    // eşlenebiliyorsa AI tahmininden önceliklidir (ürün adındaki gramaj birim değildir).
+    const ublBirimMap = ublBirimKoduIzinliBirimeMap(ublBirim);
+
     const kuralAna = stokAnagrupEtiketiKuraldan(sto_isim);
     const izinListesiJson = JSON.stringify(
       STOK_CINS_SECENEKLERI.map((x) => ({
@@ -7434,7 +7498,13 @@ app.post("/api/stok-alan-ai-oneri", async (req, res) => {
     const sistem = [
       "Sen Türkiye’de kullanılan Mikro tabanlı envanter/Stok kartı alanlarını seçiyorsun.",
       'Yanıtı YALNIZCA tek JSON nesnesi olarak ver — başına/sonuna serbest metin ekleme. Şema: {"sto_birim1_ad":"...","sto_anagrup_kod":"..."}',
-      `sto_birim1_ad: SADECE şu etiketlerden TAM olarak biri (büyük harf, boşluksuz): ${stokBirim1AdIzinliListeMetni()}. Ürün adı + UBL birim koduna göre en mantıklısını seç.`,
+      `sto_birim1_ad: SADECE şu etiketlerden TAM olarak biri (büyük harf, boşluksuz): ${stokBirim1AdIzinliListeMetni()}.`,
+      "sto_birim1_ad KRİTİK KURAL: Birimi ÖNCELİKLE UBL fatura birim koduna göre seç (C62/NIU/PCE/EA/H87/Adet → ADET; KGM → KG; GRM → GR; LTR → LT; MLT → ML).",
+      "Ürün adındaki ağırlık/hacim ifadeleri (örn. «500GR», «1KG», «250ML», «1LT») AMBALAJ/PAKET içeriğini belirtir; bunlar SATIŞ BİRİMİ DEĞİLDİR. Bu tür paketli/ambalajlı ürünler adetle satılır → sto_birim1_ad = ADET.",
+      "GR/KG/LT/ML birimini SADECE ürün gerçekten dökme/tartılarak (ambalajsız) satılıyorsa seç. Ürün adında paket gramajı varsa bu bir pakettir → ADET.",
+      ublBirimMap
+        ? `Bu satır için faturanın birim kodu kesin olarak «${ublBirim}» → sto_birim1_ad = ${ublBirimMap} olmalı.`
+        : "",
       `sto_anagrup_kod: Yalnızca şu etiketlerden TAM olarak biri yazılmalı: ${izinCsv}. İki haneliler 01-18 için baştaki sıfırı koru.`,
       "",
       kuralAna
@@ -7529,6 +7599,9 @@ app.post("/api/stok-alan-ai-oneri", async (req, res) => {
           jo?.sto_birim1_ad ?? jo?.birim ?? jo?.birim1,
         ),
       );
+
+      // Faturanın gerçek birim kodu eşlenebiliyorsa AI tahminini geçersiz kılar.
+      if (ublBirimMap) sto_birim1_ad_final = ublBirimMap;
 
       const aiAgHam = jo?.sto_anagrup_kod ?? jo?.anagrup ?? jo?.ana_grup;
       const aiAgNorm = kuralAna

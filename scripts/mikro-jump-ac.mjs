@@ -1425,6 +1425,10 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
     };
   }
 
+  // Açılışta/ana ekranda çıkan «Anımsatıcı» popup'ı tuş gönderimini çalar;
+  // hedef ekran ve ana ekran kontrollerinden önce temizle.
+  mikroJumpAnimsaticiVarsaKapat(cfg, "hedef ekran açılmadan önce");
+
   if (!zorlaAc && mikroJumpHedefEkrandaMi(cfg)) {
     const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
     const ozet = eslesme || cfg.hedefProgramKodu;
@@ -1622,6 +1626,111 @@ function mikroJumpSupervisorUyarisiVarMi(cfg) {
 }
 
 /**
+ * Ana ekranda zaman zaman çıkan «… Anımsatıcı» (hatırlatma) dialogu açık mı?
+ * (Banka taksiti vb. anımsatmalar — tuş/space gönderimini çalar, akışı bloklar.)
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {boolean}
+ */
+function mikroJumpAnimsaticiUyarisiVarMi(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output '0'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin = ''",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) { $n = $nodes.Item($j).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "  $bl = $metin.ToLowerInvariant()",
+        "  if ($bl.Contains('hiçbirini anımsatma') -or ($bl.Contains('anımsatıcı') -and $bl.Contains('yeniden anımsat'))) { Write-Output '1'; exit }",
+        "}",
+        "Write-Output '0'",
+      ].join("; "),
+    );
+    return cikti === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * «Anımsatıcı» dialogundaki «Hiçbirini Anımsatma» butonunu bulup tetikler.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {"KAPATILDI"|"YOK"|"HATA"}
+ */
+function mikroJumpAnimsaticiUyarisiniKapat(cfg) {
+  if (!mikroJumpAnimsaticiUyarisiVarMi(cfg)) return "YOK";
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output 'YOK'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$btn = $null",
+        "for ($i = 0; $i -lt $wins.Count -and -not $btn; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) {",
+        "    $nd = $nodes.Item($j)",
+        "    $nm = $nd.Current.Name",
+        "    if (-not $nm) { continue }",
+        "    $nl = $nm.ToLowerInvariant()",
+        "    if ($nl.Contains('hiçbirini') -and $nl.Contains('anımsat')) { $btn = $nd; break }",
+        "  }",
+        "}",
+        "if (-not $btn) { Write-Output 'YOK'; exit }",
+        "$pat = $null",
+        "try { $pat = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) } catch { $pat = $null }",
+        "if ($pat) { $pat.Invoke(); Start-Sleep -Milliseconds 300; Write-Output 'KAPATILDI'; exit }",
+        "Write-Output 'HATA'",
+      ].join("; "),
+    );
+    if (cikti === "KAPATILDI" || cikti === "YOK") return cikti;
+    return "HATA";
+  } catch {
+    return "HATA";
+  }
+}
+
+/**
+ * Anımsatıcı dialogu açıksa «Hiçbirini Anımsatma» ile kapat (loglu, mock'ta atlar).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [etiket]
+ * @returns {"KAPATILDI"|"YOK"|"HATA"}
+ */
+function mikroJumpAnimsaticiVarsaKapat(cfg, etiket = "") {
+  if (mikroJumpMockAktifMi()) return "YOK";
+  const sonuc = mikroJumpAnimsaticiUyarisiniKapat(cfg);
+  if (sonuc === "KAPATILDI") {
+    console.log(
+      `[mikro-jump-ac] Anımsatıcı dialogu kapatıldı (Hiçbirini Anımsatma)${etiket ? ` — ${etiket}` : ""}.`,
+    );
+  } else if (sonuc === "HATA") {
+    console.warn(
+      "[mikro-jump-ac] Anımsatıcı dialogu tespit edildi ama kapatılamadı (buton bulunamadı / invoke edilemedi).",
+    );
+  }
+  return sonuc;
+}
+
+/**
  * Mikro Jump şu an hangi aşamada?
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @returns {MikroJumpAsama}
@@ -1750,6 +1859,38 @@ async function mikroJumpBaslatVeDogrula(cfg, beklemeSn = 8) {
 }
 
 /**
+ * Mikro Jump süreçlerini tamamen kapat (Stop-Process -Force) ve kapandığını doğrula.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {number} [beklemeSn]
+ * @returns {Promise<boolean>}
+ */
+async function mikroJumpTamamenKapat(cfg, beklemeSn = 15) {
+  if (mikroJumpMockAktifMi()) {
+    console.log("[mikro-jump-ac][MOCK] Mikro kapatma atlandı");
+    return true;
+  }
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  console.log(`[mikro-jump-ac] Mikro Jump kapatılıyor (Stop-Process -Force)…`);
+  try {
+    powershellCalistir(
+      `Stop-Process -Name '${adEsc}' -Force -ErrorAction SilentlyContinue`,
+    );
+  } catch {
+    /* süreç zaten yoksa yoksay */
+  }
+  const adimMs = 500;
+  const denemeSayisi = Math.ceil((beklemeSn * 1000) / adimMs);
+  for (let i = 0; i < denemeSayisi; i++) {
+    await bekle(adimMs);
+    if (!mikroJumpCalisiyorMu(cfg.processName)) {
+      console.log("[mikro-jump-ac] Mikro Jump kapandı.");
+      return true;
+    }
+  }
+  return !mikroJumpCalisiyorMu(cfg.processName);
+}
+
+/**
  * Giriş formuna kullanıcı / şifre / veritabanı gönder.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
@@ -1842,6 +1983,9 @@ async function mikroJumpAnaEkranaKadarBekle(cfg) {
         }
       } else if (uyariSonuc === "HATA") {
         console.warn("[mikro-jump-ac] Supervisor «Tamam» butonu bulunamadı veya tıklanamadı.");
+      } else {
+        // Supervisor uyarısı yoksa, açılışta çıkan Anımsatıcı popup'ını dene.
+        mikroJumpAnimsaticiVarsaKapat(cfg, "ana ekran beklenirken");
       }
     }
     if (mikroJumpAnaEkrandaMi(cfg)) {
@@ -1975,15 +2119,102 @@ export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
     console.log("  pencere başlıkları:", basliklar.join(" | "));
   }
 
+  // Bilinmeyen ekran: güvenli toparlama için Mikro'yu tamamen kapatıp yeniden aç.
+  if (asama === "bilinmiyor") {
+    const yenidenBaslatmaSayisi = Number(secenekler._yenidenBaslatmaSayisi || 0);
+    if (yenidenBaslatmaSayisi >= 2) {
+      return {
+        durum: "hata",
+        mesaj:
+          `Bilinmeyen ekran ${yenidenBaslatmaSayisi} kez Mikro yeniden başlatılmasına ` +
+          "rağmen aşılamadı; manuel kontrol gerekiyor.",
+        baslik: basliklar[0] || mikroJumpAnaPencereBasligi(cfg.processName),
+        asama,
+      };
+    }
+    console.warn(
+      `[mikro-jump-ac] Bilinmeyen ekran tespit edildi — Mikro tamamen kapatılıp yeniden açılacak ` +
+        `(deneme ${yenidenBaslatmaSayisi + 1}/2).`,
+    );
+    const kapatildi = await mikroJumpTamamenKapat(cfg);
+    if (!kapatildi) {
+      return {
+        durum: "hata",
+        mesaj: "Bilinmeyen ekran sonrası Mikro Jump kapatılamadı.",
+        asama,
+      };
+    }
+    await bekle(2000);
+    const baslatildi = await mikroJumpBaslatVeDogrula(cfg, 25);
+    if (!baslatildi) {
+      return {
+        durum: "hata",
+        mesaj: "Bilinmeyen ekran sonrası Mikro Jump yeniden başlatılamadı.",
+        asama,
+      };
+    }
+    console.log(
+      "[mikro-jump-ac] Mikro yeniden açıldı; tam akış baştan çalıştırılıyor.",
+    );
+    return await mikroJumpTamAkis(cfg, gorev, {
+      ...secenekler,
+      _yenidenBaslatmaSayisi: yenidenBaslatmaSayisi + 1,
+    });
+  }
+
   if (asama === "hedef_ekran") {
-    const baslik = basliklar[0] || mikroJumpAnaPencereBasligi(cfg.processName);
+    console.log(
+      "[mikro-jump-ac] Gelen faturalar ekranı zaten açık — önce ekran ortasına tıklanıp ESC ile kapatılacak, sonra space + 360025 ile temiz yeniden açılacak.",
+    );
+    const tik = mikroJumpHedefPencereOrtasinaTikla(cfg);
+    if (tik !== "OK") {
+      console.warn(
+        `[mikro-jump-ac] Gelen faturalar ekranı ortasına tıklanamadı (${tik}); ESC yine de denenecek.`,
+      );
+    }
+    await bekle(300);
+    const esc = mikroJumpEscGonder();
+    if (esc !== "OK") {
+      console.warn(
+        `[mikro-jump-ac] ESC gönderilemedi (${esc}); mevcut açık ekranla devam edilecek.`,
+      );
+    }
+    await bekle(cfg.adimArasiMs);
+
+    // ESC sonrası ana ekrana dönüşü bekle (en fazla ~6 sn).
+    let anaHazir = mikroJumpAnaEkrandaMi(cfg);
+    for (let i = 0; i < 12 && !anaHazir; i++) {
+      await bekle(500);
+      anaHazir = mikroJumpAnaEkrandaMi(cfg);
+    }
+    if (!anaHazir) {
+      console.warn(
+        "[mikro-jump-ac] ESC sonrası ana ekran doğrulanamadı; yine de yeniden açma denenecek.",
+      );
+    }
+
+    const yenidenAc = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+      ilkAcilis: false,
+      zorlaAc: true,
+    });
+    if (yenidenAc.durum !== "giris_tamam") {
+      return {
+        durum: yenidenAc.durum === "zaman_asimi" ? "zaman_asimi" : "hata",
+        mesaj:
+          yenidenAc.mesaj ||
+          "Gelen faturalar ekranı ESC sonrası temiz yeniden açılamadı.",
+        baslik: mikroJumpAnaPencereBasligi(cfg.processName),
+      };
+    }
+
     return await mikroJumpHedefSonrasiTamamla(
       cfg,
       {
         durum: "giris_tamam",
-        mesaj: `Hedef ekran zaten açık: «${(baslik || "—").slice(0, 100)}»`,
-        baslik,
-        asama,
+        mesaj: yenidenAc.mesaj || "Gelen faturalar ekranı temiz yeniden açıldı.",
+        baslik: mikroJumpAnaPencereBasligi(cfg.processName),
+        hedefEslesme: yenidenAc.hedefEslesme,
+        asama: "hedef_ekran",
       },
       jumpGorev,
       secenekler,
@@ -2029,11 +2260,10 @@ export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
   const girisGerekli =
     asama === "giris_formu" ||
     asama === "yukleniyor" ||
-    asama === "pencere_yok" ||
-    asama === "bilinmiyor";
+    asama === "pencere_yok";
 
   if (girisGerekli) {
-    if (asama === "yukleniyor" || asama === "pencere_yok" || asama === "bilinmiyor") {
+    if (asama === "yukleniyor" || asama === "pencere_yok") {
       const girisBek = await mikroJumpGirisEkraniBekle(cfg);
       if (girisBek.zatenAnaEkran) {
         console.log("[mikro-jump-ac] yükleme sırasında ana ekrana geçildi.");
@@ -2181,7 +2411,40 @@ async function mikroJumpSadeceFiltreAkisi(cfg, secenekler = {}, gorev = null) {
       `[mikro-jump-ac] sadece-filtre aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
     );
     if (asama === "hedef_ekran") {
-      /* hazır */
+      console.log(
+        "[mikro-jump-ac] Gelen faturalar ekranı zaten açık — önce ekran ortasına tıklanıp ESC ile kapatılacak, sonra space + 360025 ile temiz yeniden açılacak.",
+      );
+      const tik = mikroJumpHedefPencereOrtasinaTikla(cfg);
+      if (tik !== "OK") {
+        console.warn(
+          `[mikro-jump-ac] Gelen faturalar ekranı ortasına tıklanamadı (${tik}); ESC yine de denenecek.`,
+        );
+      }
+      await bekle(300);
+      const esc = mikroJumpEscGonder();
+      if (esc !== "OK") {
+        console.warn(
+          `[mikro-jump-ac] ESC gönderilemedi (${esc}); mevcut açık ekranla devam edilecek.`,
+        );
+      }
+      await bekle(cfg.adimArasiMs);
+
+      let anaHazir = mikroJumpAnaEkrandaMi(cfg);
+      for (let i = 0; i < 12 && !anaHazir; i++) {
+        await bekle(500);
+        anaHazir = mikroJumpAnaEkrandaMi(cfg);
+      }
+      if (!anaHazir) {
+        console.warn(
+          "[mikro-jump-ac] ESC sonrası ana ekran doğrulanamadı; yine de yeniden açma denenecek.",
+        );
+      }
+
+      const ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+        ilkAcilis: false,
+        zorlaAc: true,
+      });
+      if (ac.durum !== "giris_tamam") return ac;
     } else if (asama === "ana_ekran") {
       const ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
         ilkAcilis: true,

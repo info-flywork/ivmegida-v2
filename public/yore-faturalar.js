@@ -6,6 +6,8 @@ const XML_KART_ONYUKLEME_PARALEL = 4;
 const IRSALIYE_SYNC_SATIR_BEKLEME_MS = 400;
 /** Mikro sth_miktar ile fatura miktarı eşit sayılır (IrsaliyeDuzelt atlanır). */
 const IRSALIYE_MIKTAR_TOLERANS = 0.02;
+/** Mikro sth_birimfiyat ile fatura birim fiyatı eşit sayılır (fiyat düzeltmesi atlanır). */
+const IRSALIYE_FIYAT_TOLERANS = 0.005;
 /**
  * `false` (önerilen): Önce GelenFaturalarKabulV2, sonra İrsaliyeden/AlımSatım — eski çalışan akış.
  * `true`: GİB kabul atlanır (yalnızca evrak testi); bazı kurulumlarda İrsaliyeden hata artabilir.
@@ -676,6 +678,14 @@ async function mikroStokKaydetSatirdan(auth, k, secenekler) {
       basarili: false,
       atlandi: true,
       hata: stokKartAcmaEngelMesaji(sto_kod),
+    };
+  }
+  const stoIsimEngel = String(secenekler?.sto_isim ?? k?.urun ?? "").trim();
+  if (stokKartAcmaIsimEngelliMi(stoIsimEngel)) {
+    return {
+      basarili: false,
+      atlandi: true,
+      hata: stokKartAcmaIsimEngelMesaji(stoIsimEngel),
     };
   }
 
@@ -4990,6 +5000,30 @@ function stokKartAcmaEngelMesaji(stoKod) {
   return `«${kod || "010102"}» SUNTA — StokKaydetV2 ile yeni kart açılmaz.`;
 }
 
+/** Ürün ADINDA geçtiğinde yeni stok kartı açılmayacak desenler (örn. «kasa rulosu»). */
+const STOK_KART_ACMA_ENGELLI_ISIM_DESENLERI = ["kasa rulosu"].map((d) =>
+  String(d)
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^a-z0-9çğıöşü]+/g, ""),
+);
+
+function stokIsimNormalizeEslestir(s) {
+  return String(s ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^a-z0-9çğıöşü]+/g, "");
+}
+
+function stokKartAcmaIsimEngelliMi(stoIsim) {
+  const n = stokIsimNormalizeEslestir(stoIsim);
+  if (!n) return false;
+  return STOK_KART_ACMA_ENGELLI_ISIM_DESENLERI.some((d) => d && n.includes(d));
+}
+
+function stokKartAcmaIsimEngelMesaji(stoIsim) {
+  const ad = String(stoIsim ?? "").trim();
+  return `«${ad || "Kasa rulosu"}» kart açmaya kapalı bir kalem — StokKaydetV2 ile yeni kart açılmaz.`;
+}
+
 /**
  * @param {string} aHam
  * @param {string} bHam
@@ -6383,6 +6417,35 @@ function sthGuidSqlMiktarOku(sqlSatirlar, guid) {
     return Number.isFinite(m) ? m : null;
   }
   return null;
+}
+
+/**
+ * Mikro irsaliye satırının (sth_Guid) birim fiyatını okur (sth_birimfiyat).
+ * @param {unknown[]} sqlSatirlar
+ * @param {string} guid
+ * @returns {number | null}
+ */
+function sthGuidSqlBirimFiyatOku(sqlSatirlar, guid) {
+  const g = mikroSatirGuidNormalize(guid);
+  if (!g || !Array.isArray(sqlSatirlar)) return null;
+  for (const rec of sqlSatirlar) {
+    const row = /** @type {Record<string, unknown>} */ (rec);
+    if (mikroSatirGuidNormalize(row.sth_Guid ?? row.STH_GUID ?? "") !== g)
+      continue;
+    const f = Number(row.sth_birimfiyat ?? row.STH_BIRIMFIYAT);
+    return Number.isFinite(f) ? f : null;
+  }
+  return null;
+}
+
+/**
+ * @param {number} faturaFiyat
+ * @param {number | null | undefined} mikroFiyat
+ */
+function irsaliyeSatirFiyatZatenDogru(faturaFiyat, mikroFiyat) {
+  if (!(faturaFiyat > 0)) return true;
+  if (mikroFiyat == null || !Number.isFinite(mikroFiyat)) return true;
+  return Math.abs(mikroFiyat - faturaFiyat) < IRSALIYE_FIYAT_TOLERANS;
 }
 
 /**
@@ -8950,6 +9013,10 @@ async function irsaliyeSatirStokKartiAcVeKaydet(ctx) {
     islemAdimlari.push(`  ${stokKartAcmaEngelMesaji(dahiliStokKod)}`);
     return { basarili: true, atlandi: true };
   }
+  if (stokKartAcmaIsimEngelliMi(k?.urun)) {
+    islemAdimlari.push(`  ${stokKartAcmaIsimEngelMesaji(k?.urun)}`);
+    return { basarili: true, atlandi: true };
+  }
   const barUygun = /^\d{8,14}$/.test(String(mikroDedigiStok || "").trim())
     ? String(mikroDedigiStok).trim()
     : /^\d{8,14}$/.test(String(xmlStok || "").trim())
@@ -9481,9 +9548,14 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const stokKartIhtiyac = irsaliyeSatirStokKartiGerekliMi(k, canonStok, xmlStok);
       if (miktar > 0 && stokKartIhtiyac.gerekli) {
         const acilacakKod = stokKartIhtiyac.sto_kod;
-        if (stokKartAcmaEngelliMi(acilacakKod)) {
+        const isimEngelliBu = stokKartAcmaIsimEngelliMi(k?.urun);
+        if (stokKartAcmaEngelliMi(acilacakKod) || isimEngelliBu) {
           islemAdimlari.push(
-            `Satır ${i + 1}/${satirEl.length}: ${stokKartAcmaEngelMesaji(acilacakKod)}`,
+            `Satır ${i + 1}/${satirEl.length}: ${
+              isimEngelliBu
+                ? stokKartAcmaIsimEngelMesaji(k?.urun)
+                : stokKartAcmaEngelMesaji(acilacakKod)
+            }`,
           );
         } else {
         if (acilacakKod !== canonStok) {
@@ -9668,10 +9740,26 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       kullanilanSthGuid.add(mikroGuid);
 
       const mikroMevcutMiktar = sthGuidSqlMiktarOku(sqlSatirlar, mikroGuid);
-      if (irsaliyeSatirMiktarZatenDogru(miktar, mikroMevcutMiktar)) {
+      const faturaBirimFiyat = ebSatirSayiyaCevir(k.bFiyat);
+      const mikroMevcutFiyat = sthGuidSqlBirimFiyatOku(sqlSatirlar, mikroGuid);
+      const fiyatGecerli =
+        faturaBirimFiyat != null &&
+        Number.isFinite(faturaBirimFiyat) &&
+        faturaBirimFiyat > 0;
+      const miktarDogru = irsaliyeSatirMiktarZatenDogru(
+        miktar,
+        mikroMevcutMiktar,
+      );
+      const fiyatDogru = irsaliyeSatirFiyatZatenDogru(
+        fiyatGecerli ? faturaBirimFiyat : 0,
+        mikroMevcutFiyat,
+      );
+      const fiyatGuncellenecek = fiyatGecerli && !fiyatDogru;
+
+      if (miktarDogru && fiyatDogru) {
         atlananZatenDogru++;
         islemAdimlari.push(
-          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar} Mikro ile aynı (sth_miktar=${mikroMevcutMiktar}); IrsaliyeDuzeltV2 atlandı.`,
+          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar} ve birim fiyat Mikro ile aynı (sth_miktar=${mikroMevcutMiktar}, sth_birimfiyat=${mikroMevcutFiyat ?? "—"}); IrsaliyeDuzeltV2 atlandı.`,
         );
         irsaliyeSatirOzeti.push({
           satirNo: i + 1,
@@ -9686,12 +9774,26 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         continue;
       }
 
+      if (fiyatGuncellenecek) {
+        islemAdimlari.push(
+          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» birim fiyat farkı — Mikro sth_birimfiyat=${mikroMevcutFiyat ?? "—"} ≠ fatura ${faturaBirimFiyat}; düzeltilecek.`,
+        );
+      }
+
       if (durum)
         durum.textContent = `İrsaliye güncelleme: satır ${i + 1} / ${satirEl.length}`;
 
       const satirGuncelle = {
         sth_Guid: mikroGuid,
         sth_miktar: miktar,
+        ...(fiyatGuncellenecek
+          ? {
+              sth_birimfiyat: faturaBirimFiyat,
+              sth_tutar:
+                ebSatirTutarHesapla(k) ||
+                Math.round(miktar * faturaBirimFiyat * 1e6) / 1e6,
+            }
+          : {}),
       };
 
       async function irsaliyeDuzeltTek() {
@@ -9717,7 +9819,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       }
 
       islemAdimlari.push(
-        `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
+        `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}${fiyatGuncellenecek ? `, birim fiyat=${faturaBirimFiyat}` : ""}, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
       );
 
       let { resp, son } = await irsaliyeDuzeltTek();
@@ -9764,7 +9866,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
           break;
         }
         if (skRe.atlandi) {
-          islemAdimlari.push(`  ${stokKartAcmaEngelMesaji(dahiliStokKod)}`);
+          // Engel mesajı (kod veya isim) irsaliyeSatirStokKartiAcVeKaydet içinde eklendi.
         } else if (skRe.basarili) {
           islemAdimlari.push(
             "  StokKaydetV2 başarılı — İrsaliyeDuzeltV2 aynı satır için tekrar.",

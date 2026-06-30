@@ -4,6 +4,12 @@
  */
 export const STOK_KART_ACMA_ENGELLI_HAM = Object.freeze(["010101", "010102"]);
 
+/**
+ * Ürün ADINDA geçtiğinde StokKaydetV2 ile yeni kart AÇILMAYACAK desenler.
+ * (Stok kodu henüz olmayan kalemler isimle eşlenir; örn. «kasa rulosu».)
+ */
+export const STOK_KART_ACMA_ENGELLI_ISIM_HAM = Object.freeze(["kasa rulosu"]);
+
 /** @type {Set<string> | null} */
 let engelliSet = null;
 
@@ -64,4 +70,40 @@ export function stokKartAcmaEngelMesaji(stoKod) {
     }
   }
   return `«${kod || "010102"}» SUNTA — StokKaydetV2 ile yeni kart açılmaz.`;
+}
+
+/** Ürün adı eşleştirme için normalize: küçük harf (tr) + harf/rakam dışı her şeyi sil. */
+function stokIsimNormalizeEslestir(s) {
+  return String(s ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^a-z0-9çğıöşü]+/g, "");
+}
+
+/** @type {string[] | null} */
+let engelliIsimDesenleri = null;
+function engelliIsimDesenSeti() {
+  if (engelliIsimDesenleri) return engelliIsimDesenleri;
+  engelliIsimDesenleri = STOK_KART_ACMA_ENGELLI_ISIM_HAM.map((x) =>
+    stokIsimNormalizeEslestir(x),
+  ).filter(Boolean);
+  return engelliIsimDesenleri;
+}
+
+/**
+ * Ürün ADI, kart açmaya kapalı bir desen içeriyor mu? (örn. «kasa rulosu»)
+ * @param {unknown} stoIsim
+ * @returns {boolean}
+ */
+export function stokKartAcmaIsimEngelliMi(stoIsim) {
+  const n = stokIsimNormalizeEslestir(stoIsim);
+  if (!n) return false;
+  return engelliIsimDesenSeti().some((d) => d && n.includes(d));
+}
+
+/**
+ * @param {unknown} stoIsim
+ */
+export function stokKartAcmaIsimEngelMesaji(stoIsim) {
+  const ad = String(stoIsim ?? "").trim();
+  return `«${ad || "Kasa rulosu"}» kart açmaya kapalı bir kalem — StokKaydetV2 ile yeni kart açılmaz.`;
 }
