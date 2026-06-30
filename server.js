@@ -4255,6 +4255,27 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
         evraklar: [{ satirlar: [row] }],
       };
 
+      const amac = String(body.amac || "").trim();
+      if (amac === "tutar-duzeltme") {
+        console.log(
+          "\n[ivmegida][tutar-duzeltme] → Mikro IrsaliyeDuzelt isteği:",
+          API_IRSALIYE_DUZELT_URL,
+        );
+        console.log(
+          JSON.stringify(
+            {
+              Mikro: {
+                ...mikro,
+                ApiKey: "(gizli)",
+                Sifre: "(gizli)",
+              },
+            },
+            null,
+            2,
+          ),
+        );
+      }
+
       const upstream = await fetch(API_IRSALIYE_DUZELT_URL, {
         method: "POST",
         headers: {
@@ -4270,6 +4291,13 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
         data = JSON.parse(text);
       } catch {
         data = { raw: text };
+      }
+
+      if (amac === "tutar-duzeltme") {
+        console.log(
+          `[ivmegida][tutar-duzeltme] ← Mikro yanıtı (HTTP ${upstream.status}, başarılı=${mikroSatirBasarili(data)}):`,
+        );
+        console.log(JSON.stringify(data, null, 2), "\n");
       }
 
       if (!upstream.ok) {

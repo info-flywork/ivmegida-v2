@@ -9,6 +9,12 @@ const IRSALIYE_MIKTAR_TOLERANS = 0.02;
 /** Mikro sth_birimfiyat ile fatura birim fiyatı eşit sayılır (fiyat düzeltmesi atlanır). */
 const IRSALIYE_FIYAT_TOLERANS = 0.005;
 /**
+ * Kabulde, e-fatura KDV dahil toplamı ile kalemler toplamı arasındaki fark bu
+ * eşiğin (TL) altındaysa ilk kalemin toplam tutarına yedirilir; üstündeyse
+ * kabul/düzeltme durdurulur.
+ */
+const TUTAR_KONTROL_ESIGI = 1.0;
+/**
  * `false` (önerilen): Önce GelenFaturalarKabulV2, sonra İrsaliyeden/AlımSatım — eski çalışan akış.
  * `true`: GİB kabul atlanır (yalnızca evrak testi); bazı kurulumlarda İrsaliyeden hata artabilir.
  */
@@ -9593,6 +9599,11 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
   const irsaliyeSatirOzeti = [];
   /** @type {{ kod: string, ad: string, barkod?: string }[]} */
   const stokKartlariEklenen = [];
+  /**
+   * Kuruş farkı düzeltmesi için ilk geçerli irsaliye satırı (Toplam tutar = KDV dahil).
+   * @type {{ mikroGuid: string, miktar: number, oran: number, ublTutar: number, stok: string, satirNo: number } | null}
+   */
+  let ilkDuzeltmeHedefi = null;
 
   try {
     const r = await fetch(xmlApiUrl(), {
@@ -10162,6 +10173,19 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
 
       kullanilanSthGuid.add(mikroGuid);
 
+      if (!ilkDuzeltmeHedefi && mikroGuid) {
+        const ublTutarIlk = ebSatirTutarHesapla(k);
+        ilkDuzeltmeHedefi = {
+          mikroGuid,
+          miktar,
+          oran: satirKdvYuzdeCoz(k, 1),
+          ublTutar:
+            ublTutarIlk != null && Number.isFinite(ublTutarIlk) ? ublTutarIlk : 0,
+          stok: canonStok || xmlStok || "—",
+          satirNo: i + 1,
+        };
+      }
+
       const mikroMevcutMiktar = sthGuidSqlMiktarOku(sqlSatirlar, mikroGuid);
       const faturaBirimFiyat = ebSatirSayiyaCevir(k.bFiyat);
       const mikroMevcutFiyat = sthGuidSqlBirimFiyatOku(sqlSatirlar, mikroGuid);
@@ -10420,6 +10444,84 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       }
     }
 
+    // Kuruş düzeltmesi: e-fatura KDV dahil toplamı (PayableAmount) ile kalemler
+    // toplamı arasındaki fazla/eksik, ilk kalemin "Toplam tutar"ına (KDV dahil)
+    // yedirilir. Fark > eşik → düzeltme yapılmaz, durdurulur.
+    if (!hataMesaj && basari > 0) {
+      const tutarOzeti = faturaUblTutarOzeti(doc);
+      const farkDahil = tutarOzeti.farkDahil;
+      const hedef = ilkDuzeltmeHedefi;
+      if (farkDahil != null && tutarKurus(farkDahil) !== 0) {
+        if (Math.abs(farkDahil) > TUTAR_KONTROL_ESIGI) {
+          hataMesaj = `Tutar farkı çok büyük: fatura ${analizFormatTRY(tutarOzeti.faturaDahil)} ↔ kalemler ${analizFormatTRY(tutarOzeti.kalemDahil)} (fark ${analizFormatTRY(farkDahil)}, KDV dahil). Düzeltme durduruldu; fatura ve kalemleri kontrol edin.`;
+          islemAdimlari.push(`Tutar kontrol: ${hataMesaj}`);
+          if (durum) {
+            durum.textContent = hataMesaj;
+            durum.classList.add("fatura-kart-irsaliye-durum-hata");
+          }
+        } else if (hedef && hedef.mikroGuid) {
+          const o1 = Number(hedef.oran) || 0;
+          // KDV dahil farkı, ilk kalemin KDV hariç tutarına orana bölerek yansıt;
+          // böylece ilk kalemin KDV dahil "Toplam tutar"ı tam farkDahil kadar değişir.
+          const deltaHaric = farkDahil / (1 + o1 / 100);
+          const baz = Number(hedef.ublTutar) || 0;
+          const yeniTutar = Math.round((baz + deltaHaric) * 1e6) / 1e6;
+          const yon = farkDahil > 0 ? "eklendi" : "düşüldü";
+          islemAdimlari.push(
+            `Tutar kontrol: KDV dahil fark ${analizFormatTRY(farkDahil)} (fatura ${analizFormatTRY(tutarOzeti.faturaDahil)} ↔ kalemler ${analizFormatTRY(tutarOzeti.kalemDahil)}); ilk kalem «${hedef.stok}» (satır ${hedef.satirNo}) sth_tutar ${baz} → ${yeniTutar} (${yon}).`,
+          );
+          if (durum) {
+            durum.textContent = `Tutar kontrol: kuruş farkı ilk kaleme ${yon}…`;
+            durum.classList.remove("fatura-kart-irsaliye-durum-hata");
+          }
+          /** @type {{ basarili?: boolean, hata?: string, message?: string, yanit?: unknown }} */
+          let dSon = { basarili: false };
+          try {
+            const dResp = await fetch(irsaliyeApiUrl(), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                kullaniciKodu: oturum.auth.kullaniciKodu,
+                sifre: oturum.auth.sifre,
+                calismaYili: oturum.auth.calismaYili,
+                amac: "tutar-duzeltme",
+                satirGuncelle: {
+                  sth_Guid: hedef.mikroGuid,
+                  sth_miktar: hedef.miktar,
+                  sth_tutar: yeniTutar,
+                },
+              }),
+            });
+            dSon = await dResp.json().catch(() => ({
+              basarili: false,
+              hata: "Tutar düzeltme yanıtı okunamadı.",
+            }));
+          } catch (de) {
+            dSon = { basarili: false, hata: String(de?.message || de) };
+          }
+          if (dSon.basarili) {
+            islemAdimlari.push(
+              `Tutar düzeltme başarılı — ilk kalem «${hedef.stok}» Toplam tutarı ${analizFormatTRY(farkDahil)} ${yon}; Mikro KDV dahil toplam e-fatura ile birebir (${analizFormatTRY(tutarOzeti.faturaDahil)}).`,
+            );
+            const ozSat = /** @type {any} */ (
+              irsaliyeSatirOzeti.find((s) => s.sth_Guid === hedef.mikroGuid)
+            );
+            if (ozSat) {
+              ozSat.tutarDuzeltme = { farkDahil, eskiTutar: baz, yeniTutar };
+            }
+          } else {
+            islemAdimlari.push(
+              `Tutar düzeltme başarısız (kuruş farkı düzeltilemedi, akışa devam): ${String(dSon.hata || dSon.message || "?").slice(0, 240)}`,
+            );
+          }
+        }
+      } else if (farkDahil != null) {
+        islemAdimlari.push(
+          `Tutar kontrol: e-fatura ve kalemler toplamı birebir eşit (${analizFormatTRY(tutarOzeti.faturaDahil)}, KDV dahil); düzeltme gerekmedi.`,
+        );
+      }
+    }
+
     if (!hataMesaj && durum) {
       /** Her kalem için ayrı POST /api/irsaliye-duzelt (satır arası bekleme: IRSALIYE_SYNC_SATIR_BEKLEME_MS) */
       let oz = `İrsaliye: ${basari} kalem işlendi.`;
@@ -10562,6 +10664,58 @@ function tutarKurus(n) {
   return Number.isFinite(x) ? Math.round(x * 100) : null;
 }
 
+/** İki ondalığa (kuruş) yuvarlar. */
+function tutarYuvarla2(x) {
+  return Math.round(Number(x) * 100) / 100;
+}
+
+/**
+ * Faturanın başlık toplamı (UBL LegalMonetaryTotal) ile kalemlerin
+ * (UBL InvoiceLine) toplamını ve aralarındaki farkları çıkarır.
+ * KDV dahil fark = faturaDahil − kalemDahil (kuruş düzeltmesi için kullanılır).
+ * @param {Document} doc
+ */
+function faturaUblTutarOzeti(doc) {
+  const lm = legalMonetaryToplamlari(doc);
+  const faturaHaric =
+    lm.lineExtension != null && Number.isFinite(Number(lm.lineExtension))
+      ? Number(lm.lineExtension)
+      : null;
+  const faturaDahil =
+    lm.payable != null && Number.isFinite(Number(lm.payable))
+      ? Number(lm.payable)
+      : lm.taxInclusive != null && Number.isFinite(Number(lm.taxInclusive))
+        ? Number(lm.taxInclusive)
+        : null;
+  const faturaKdv =
+    faturaHaric != null && faturaDahil != null ? faturaDahil - faturaHaric : null;
+
+  const lines = doc?.documentElement ? tumInvoiceLine(doc.documentElement) : [];
+  let kalemHaric = 0;
+  let kalemKdv = 0;
+  for (const line of lines) {
+    const k = ublSatirOku(line);
+    const t = Number(String(k.tutar || "").replace(",", "."));
+    const v = Number(String(k.satirVergiTutari || "").replace(",", "."));
+    kalemHaric += Number.isFinite(t) ? t : 0;
+    kalemKdv += Number.isFinite(v) ? v : 0;
+  }
+  const kalemDahil = kalemHaric + kalemKdv;
+
+  return {
+    faturaHaric,
+    faturaDahil,
+    faturaKdv,
+    kalemHaric: tutarYuvarla2(kalemHaric),
+    kalemKdv: tutarYuvarla2(kalemKdv),
+    kalemDahil: tutarYuvarla2(kalemDahil),
+    farkHaric: faturaHaric != null ? tutarYuvarla2(faturaHaric - kalemHaric) : null,
+    farkKdv: faturaKdv != null ? tutarYuvarla2(faturaKdv - kalemKdv) : null,
+    farkDahil: faturaDahil != null ? tutarYuvarla2(faturaDahil - kalemDahil) : null,
+    kalemSayisi: lines.length,
+  };
+}
+
 /**
  * Faturanın toplam tutarı (UBL LegalMonetaryTotal) ile kalemler tablosundaki
  * toplamı (UBL InvoiceLine satırlarının toplamı) KDV hariç / KDV / KDV dahil
@@ -10643,20 +10797,24 @@ async function faturaTutarKontrol(guid) {
     }
     const kalemDahil = kalemHaric + kalemKdv;
 
-    /** @type {{ etiket: string, fatura: number | null, kalem: number, esit: boolean, olcum: boolean }[]} */
+    /** @type {{ etiket: string, fatura: number | null, kalem: number, esit: boolean, kurusFarki: boolean, olcum: boolean }[]} */
     const satirlarUi = [];
     const cmp = (etiket, faturaTutar, kalemTutar) => {
       const fk = tutarKurus(faturaTutar);
       const kk = tutarKurus(kalemTutar);
       const olcum = fk != null && kk != null;
       const esit = olcum && fk === kk;
-      satirlarUi.push({ etiket, fatura: faturaTutar, kalem: kalemTutar, esit, olcum });
-      return esit;
+      // ≤ 1 TL fark: kabulde ilk kaleme yedirilen kuruş farkı; uyumlu sayılır.
+      const kurusFarki =
+        olcum && !esit && Math.abs(faturaTutar - kalemTutar) <= TUTAR_KONTROL_ESIGI;
+      satirlarUi.push({ etiket, fatura: faturaTutar, kalem: kalemTutar, esit, kurusFarki, olcum });
+      return esit || kurusFarki;
     };
     const haricOk = cmp("KDV hariç", faturaHaric, kalemHaric);
     const kdvOk = cmp("KDV tutarı", faturaKdv, kalemKdv);
     const dahilOk = cmp("KDV dahil", faturaDahil, kalemDahil);
     const tumuOk = haricOk && kdvOk && dahilOk;
+    const kurusVar = satirlarUi.some((r) => r.kurusFarki);
 
     card.dataset.tutarKontrol = tumuOk ? "esit" : "farkli";
     kutu.className = `fatura-kart-tutar-durum ${tumuOk ? "fatura-kart-tutar-ok" : "fatura-kart-tutar-uyari"}`;
@@ -10664,15 +10822,19 @@ async function faturaTutarKontrol(guid) {
 
     const baslik = document.createElement("p");
     baslik.className = "fatura-kart-tutar-baslik";
-    baslik.textContent = `Tutar kontrol — fatura toplamı ↔ kalemler toplamı (${lines.length} kalem)`;
+    baslik.textContent = tumuOk
+      ? `Tutar kontrol — uyumlu${kurusVar ? " (≤1 TL kuruş farkı ilk kaleme yedirilir)" : ""} · ${lines.length} kalem`
+      : `Tutar kontrol — UYUMSUZ (>1 TL fark) · ${lines.length} kalem`;
     kutu.appendChild(baslik);
 
     for (const r of satirlarUi) {
       const p = document.createElement("p");
-      p.className = `fatura-kart-tutar-satir ${r.esit ? "tutar-esit" : "tutar-farkli"}`;
-      const ikon = !r.olcum ? "—" : r.esit ? "✓" : "✗";
+      const sinif = r.esit ? "tutar-esit" : r.kurusFarki ? "tutar-esit" : "tutar-farkli";
+      p.className = `fatura-kart-tutar-satir ${sinif}`;
+      const ikon = !r.olcum ? "—" : r.esit ? "✓" : r.kurusFarki ? "≈" : "✗";
       const faturaStr = r.fatura != null ? analizFormatTRY(r.fatura) : "—";
-      p.textContent = `${ikon} ${r.etiket}: fatura ${faturaStr} ↔ kalemler ${analizFormatTRY(r.kalem)}`;
+      const not = r.kurusFarki ? " (kuruş farkı)" : "";
+      p.textContent = `${ikon} ${r.etiket}: fatura ${faturaStr} ↔ kalemler ${analizFormatTRY(r.kalem)}${not}`;
       kutu.appendChild(p);
     }
   } catch (e) {
