@@ -9036,6 +9036,12 @@ function ublKalemTabloDoldur(xmlStr) {
   let toplamKdv = 0;
   let toplamGenel = 0;
   let paraKodu = "";
+  /** @type {HTMLElement|null} */ let ilkTdSatir = null;
+  /** @type {HTMLElement|null} */ let ilkTdKdv = null;
+  /** @type {HTMLElement|null} */ let ilkTdToplam = null;
+  let ilkSatirNum = 0;
+  let ilkKdvNum = 0;
+  let ilkToplamNum = 0;
 
   for (let si = 0; si < satirlar.length; si++) {
     const line = satirlar[si];
@@ -9106,6 +9112,63 @@ function ublKalemTabloDoldur(xmlStr) {
     tr.appendChild(tdToplam);
     tr.appendChild(tdEbKimlik);
     kalemTbody.appendChild(tr);
+
+    if (si === 0) {
+      ilkTdSatir = tdSatir;
+      ilkTdKdv = tdKdvTutar;
+      ilkTdToplam = tdToplam;
+      ilkSatirNum = satirNum;
+      ilkKdvNum = kdvNum;
+      ilkToplamNum = toplamNum;
+    }
+  }
+
+  // Faturadaki gerçek toplam (UBL LegalMonetaryTotal) esas alınır; satır
+  // KDV'lerinin tek tek yuvarlanmasından doğan kuruş farkı 1. kaleme yedirilir.
+  const lmKalem = legalMonetaryToplamlari(doc);
+  const faturaHaricNum = Number.isFinite(Number(lmKalem.lineExtension))
+    ? Number(lmKalem.lineExtension)
+    : null;
+  const faturaDahilNum =
+    lmKalem.payable != null && Number.isFinite(Number(lmKalem.payable))
+      ? Number(lmKalem.payable)
+      : lmKalem.taxInclusive != null &&
+          Number.isFinite(Number(lmKalem.taxInclusive))
+        ? Number(lmKalem.taxInclusive)
+        : null;
+  const faturaKdvNum =
+    faturaHaricNum != null && faturaDahilNum != null
+      ? faturaDahilNum - faturaHaricNum
+      : null;
+
+  const kurusYuvarla = (x) => Math.round(x * 100) / 100;
+  // Sadece yuvarlama kaynaklı küçük kuruş farkları düzeltilir (gerçek tutar
+  // uyuşmazlığı maskelenmesin diye eşik küçük tutulur).
+  const KURUS_DUZELTME_ESIGI = 1.0;
+
+  if (ilkTdSatir && faturaHaricNum != null) {
+    const fark = kurusYuvarla(faturaHaricNum - toplamSatirTutar);
+    if (fark !== 0 && Math.abs(fark) <= KURUS_DUZELTME_ESIGI) {
+      ilkSatirNum = kurusYuvarla(ilkSatirNum + fark);
+      toplamSatirTutar = faturaHaricNum;
+      ilkTdSatir.textContent = paraBirimGoster(String(ilkSatirNum), paraKodu);
+    }
+  }
+  if (ilkTdKdv && faturaKdvNum != null) {
+    const fark = kurusYuvarla(faturaKdvNum - toplamKdv);
+    if (fark !== 0 && Math.abs(fark) <= KURUS_DUZELTME_ESIGI) {
+      ilkKdvNum = kurusYuvarla(ilkKdvNum + fark);
+      toplamKdv = faturaKdvNum;
+      ilkTdKdv.textContent = paraBirimGoster(String(ilkKdvNum), paraKodu);
+    }
+  }
+  if (ilkTdToplam && faturaDahilNum != null) {
+    const fark = kurusYuvarla(faturaDahilNum - toplamGenel);
+    if (fark !== 0 && Math.abs(fark) <= KURUS_DUZELTME_ESIGI) {
+      ilkToplamNum = kurusYuvarla(ilkToplamNum + fark);
+      toplamGenel = faturaDahilNum;
+      ilkTdToplam.textContent = paraBirimGoster(String(ilkToplamNum), paraKodu);
+    }
   }
 
   const trToplam = document.createElement("tr");
@@ -10500,8 +10563,9 @@ function tutarKurus(n) {
 }
 
 /**
- * Faturanın toplam tutarı (UBL) ile Mikro irsaliye satır toplamını
- * KDV hariç ve KDV dahil olarak birebir (kuruş) karşılaştırır; sonucu kartta gösterir.
+ * Faturanın toplam tutarı (UBL LegalMonetaryTotal) ile kalemler tablosundaki
+ * toplamı (UBL InvoiceLine satırlarının toplamı) KDV hariç / KDV / KDV dahil
+ * olarak birebir (kuruş) karşılaştırır; sonucu kartta gösterir.
  * @param {string} guid
  */
 async function faturaTutarKontrol(guid) {
@@ -10519,104 +10583,80 @@ async function faturaTutarKontrol(guid) {
 
   kutu.hidden = false;
   kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-bekle";
-  kutu.textContent = "Tutar kontrol: Mikro irsaliye satırları çekiliyor…";
+  kutu.textContent = "Tutar kontrol: fatura kalemleri okunuyor…";
   if (btn) btn.disabled = true;
 
   try {
-    let meta = asistanXmlMetaCache.get(g);
-    let lm = meta?.legalMonetary;
-    let irsaliyeListe = meta?.irsaliyeler;
-    if (!lm || !Array.isArray(irsaliyeListe)) {
-      const rX = await fetch(xmlApiUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          uuid: g,
-          kullaniciKodu: oturum.auth.kullaniciKodu,
-          sifre: oturum.auth.sifre,
-          calismaYili: oturum.auth.calismaYili,
-          eFaturaTipi: 1,
-          eBelgeTipi: 1,
-        }),
-      });
-      const jX = await rX.json();
-      if (!jX?.basarili || typeof jX.xml !== "string") {
-        throw new Error("Fatura XML alınamadı.");
-      }
-      const doc = new DOMParser().parseFromString(jX.xml, "application/xml");
-      if (doc.querySelector("parsererror")) {
-        throw new Error("Fatura XML çözülemedi.");
-      }
-      docAsistanBaglamKaydet(g, doc);
-      meta = asistanXmlMetaCache.get(g);
-      lm = meta?.legalMonetary || legalMonetaryToplamlari(doc);
-      irsaliyeListe = meta?.irsaliyeler || irsaliyeNumaralariniTopla(doc);
-    }
-
-    const faturaHaric = lm?.lineExtension;
-    const faturaDahil = lm?.payable != null ? lm.payable : lm?.taxInclusive;
-
-    if (!Array.isArray(irsaliyeListe) || irsaliyeListe.length === 0) {
-      kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-uyari";
-      kutu.textContent = "Tutar kontrol: Bu faturaya bağlı irsaliye numarası yok.";
-      return;
-    }
-
-    const rSat = await fetch(irsaliyeSatirlariApiUrl(), {
+    const rX = await fetch(xmlApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        uuid: g,
         kullaniciKodu: oturum.auth.kullaniciKodu,
         sifre: oturum.auth.sifre,
         calismaYili: oturum.auth.calismaYili,
-        irsaliyeNos: irsaliyeListe,
+        eFaturaTipi: 1,
+        eBelgeTipi: 1,
       }),
     });
-    const jSat = await rSat.json().catch(() => ({}));
-    if (jSat?.basarili === false || !Array.isArray(jSat?.satirlar)) {
-      throw new Error(
-        (typeof jSat?.hata === "string" && jSat.hata) ||
-          "Mikro irsaliye satırları alınamadı.",
-      );
+    const jX = await rX.json();
+    if (!jX?.basarili || typeof jX.xml !== "string") {
+      throw new Error("Fatura XML alınamadı.");
     }
-    const satirlar = jSat.satirlar;
-    if (!satirlar.length) {
-      kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-uyari";
-      kutu.textContent = `Tutar kontrol: Mikro'da «${irsaliyeListe.join("», «")}» için satır bulunamadı.`;
-      return;
+    const doc = new DOMParser().parseFromString(jX.xml, "application/xml");
+    if (doc.querySelector("parsererror")) {
+      throw new Error("Fatura XML çözülemedi.");
     }
 
-    // sth_tutar: KDV hariç satır tutarı. sth_vergi: KDV ORANI (yüzde), tutar değil.
-    let irsHaric = 0;
-    let irsKdv = 0;
-    for (const s of satirlar) {
-      const t = Number(s.sth_tutar);
-      const oran = Number(s.sth_vergi);
-      const tutar = Number.isFinite(t) ? t : 0;
-      const o = Number.isFinite(oran) ? oran : 0;
-      irsHaric += tutar;
-      irsKdv += (tutar * o) / 100;
-    }
-    const irsDahil = irsHaric + irsKdv;
-
-    /** @type {{ etiket: string, fatura: number | null | undefined, irsaliye: number, esit: boolean, olcum: boolean }[]} */
-    const satirlarUi = [];
-    const cmp = (etiket, faturaTutar, irsTutar) => {
-      const fk = tutarKurus(faturaTutar);
-      const ik = tutarKurus(irsTutar);
-      const olcum = fk != null && ik != null;
-      const esit = olcum && fk === ik;
-      satirlarUi.push({ etiket, fatura: faturaTutar, irsaliye: irsTutar, esit, olcum });
-      return esit;
-    };
+    // Fatura başlığındaki toplam (LegalMonetaryTotal).
+    const lm = legalMonetaryToplamlari(doc);
+    const faturaHaric =
+      lm.lineExtension != null && Number.isFinite(Number(lm.lineExtension))
+        ? Number(lm.lineExtension)
+        : null;
+    const faturaDahil =
+      lm.payable != null && Number.isFinite(Number(lm.payable))
+        ? Number(lm.payable)
+        : lm.taxInclusive != null && Number.isFinite(Number(lm.taxInclusive))
+          ? Number(lm.taxInclusive)
+          : null;
     const faturaKdv =
-      faturaDahil != null && faturaHaric != null
+      faturaHaric != null && faturaDahil != null
         ? faturaDahil - faturaHaric
         : null;
-    const haricOk = cmp("KDV hariç", faturaHaric, irsHaric);
-    cmp("KDV tutarı", faturaKdv, irsKdv);
-    const dahilOk = cmp("KDV dahil", faturaDahil, irsDahil);
-    const tumuOk = haricOk && dahilOk;
+
+    // Kalemler tablosundaki toplam (UBL InvoiceLine satırları).
+    const lines = tumInvoiceLine(doc.documentElement);
+    if (!lines.length) {
+      kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-uyari";
+      kutu.textContent = "Tutar kontrol: Bu belgede fatura kalemi bulunamadı.";
+      return;
+    }
+    let kalemHaric = 0;
+    let kalemKdv = 0;
+    for (const line of lines) {
+      const k = ublSatirOku(line);
+      const t = Number(String(k.tutar || "").replace(",", "."));
+      const v = Number(String(k.satirVergiTutari || "").replace(",", "."));
+      kalemHaric += Number.isFinite(t) ? t : 0;
+      kalemKdv += Number.isFinite(v) ? v : 0;
+    }
+    const kalemDahil = kalemHaric + kalemKdv;
+
+    /** @type {{ etiket: string, fatura: number | null, kalem: number, esit: boolean, olcum: boolean }[]} */
+    const satirlarUi = [];
+    const cmp = (etiket, faturaTutar, kalemTutar) => {
+      const fk = tutarKurus(faturaTutar);
+      const kk = tutarKurus(kalemTutar);
+      const olcum = fk != null && kk != null;
+      const esit = olcum && fk === kk;
+      satirlarUi.push({ etiket, fatura: faturaTutar, kalem: kalemTutar, esit, olcum });
+      return esit;
+    };
+    const haricOk = cmp("KDV hariç", faturaHaric, kalemHaric);
+    const kdvOk = cmp("KDV tutarı", faturaKdv, kalemKdv);
+    const dahilOk = cmp("KDV dahil", faturaDahil, kalemDahil);
+    const tumuOk = haricOk && kdvOk && dahilOk;
 
     card.dataset.tutarKontrol = tumuOk ? "esit" : "farkli";
     kutu.className = `fatura-kart-tutar-durum ${tumuOk ? "fatura-kart-tutar-ok" : "fatura-kart-tutar-uyari"}`;
@@ -10624,15 +10664,15 @@ async function faturaTutarKontrol(guid) {
 
     const baslik = document.createElement("p");
     baslik.className = "fatura-kart-tutar-baslik";
-    baslik.textContent = `Tutar kontrol — irsaliye: ${irsaliyeListe.join(", ")}`;
+    baslik.textContent = `Tutar kontrol — fatura toplamı ↔ kalemler toplamı (${lines.length} kalem)`;
     kutu.appendChild(baslik);
 
     for (const r of satirlarUi) {
       const p = document.createElement("p");
       p.className = `fatura-kart-tutar-satir ${r.esit ? "tutar-esit" : "tutar-farkli"}`;
       const ikon = !r.olcum ? "—" : r.esit ? "✓" : "✗";
-      const faturaStr = r.olcum ? analizFormatTRY(r.fatura) : "—";
-      p.textContent = `${ikon} ${r.etiket}: fatura ${faturaStr} ↔ irsaliye ${analizFormatTRY(r.irsaliye)}`;
+      const faturaStr = r.fatura != null ? analizFormatTRY(r.fatura) : "—";
+      p.textContent = `${ikon} ${r.etiket}: fatura ${faturaStr} ↔ kalemler ${analizFormatTRY(r.kalem)}`;
       kutu.appendChild(p);
     }
   } catch (e) {
