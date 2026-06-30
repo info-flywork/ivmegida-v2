@@ -2036,6 +2036,9 @@ function irsaliyeSqlSatirKaydiNormalize(row) {
   let satirno = NaN;
   let stok = "";
   let miktar = NaN;
+  let tutar = NaN;
+  let birimfiyat = NaN;
+  let vergiOran = NaN;
   let evrakTip = NaN;
   let evrakSeriStr = "";
   let evrakSira = NaN;
@@ -2077,6 +2080,19 @@ function irsaliyeSqlSatirKaydiNormalize(row) {
     if (Number.isNaN(miktar) && kl === "sth_miktar") {
       const n = Number(v);
       if (Number.isFinite(n)) miktar = n;
+    }
+    if (Number.isNaN(tutar) && kl === "sth_tutar") {
+      const n = Number(v);
+      if (Number.isFinite(n)) tutar = n;
+    }
+    if (Number.isNaN(birimfiyat) && kl === "sth_birimfiyat") {
+      const n = Number(v);
+      if (Number.isFinite(n)) birimfiyat = n;
+    }
+    // sth_vergi = vergi ORANI (yüzde), tutar değil (Mikro STOK_HAREKETLERI).
+    if (Number.isNaN(vergiOran) && kl === "sth_vergi") {
+      const n = Number(v);
+      if (Number.isFinite(n)) vergiOran = n;
     }
     if (
       !stok &&
@@ -2127,6 +2143,9 @@ function irsaliyeSqlSatirKaydiNormalize(row) {
     sth_satirno: Number.isFinite(satirno) ? satirno : 0,
     sth_stok_kod: stok,
     ...(Number.isFinite(miktar) ? { sth_miktar: miktar } : {}),
+    ...(Number.isFinite(tutar) ? { sth_tutar: tutar } : {}),
+    ...(Number.isFinite(birimfiyat) ? { sth_birimfiyat: birimfiyat } : {}),
+    ...(Number.isFinite(vergiOran) ? { sth_vergi: vergiOran } : {}),
     ...(Number.isFinite(evrakTip) ? { sth_evraktip: evrakTip } : {}),
     ...(evrakSeriStr !== "" ? { sth_evrakno_seri: evrakSeriStr } : {}),
     ...(Number.isFinite(evrakSira) ? { sth_evrakno_sira: evrakSira } : {}),
@@ -3575,7 +3594,7 @@ async function irsaliyeParsedListStokHareketSqlVeriTwinCalistir(
       : `(${evrakParcalari.join(" OR ")})`;
 
   const sqlGovde = [
-    "SELECT sth_Guid, sth_satirno, sth_stok_kod, sth_miktar, sth_birimfiyat, sth_tutar, sth_evraktip, sth_evrakno_seri, sth_evrakno_sira",
+    "SELECT sth_Guid, sth_satirno, sth_stok_kod, sth_miktar, sth_birimfiyat, sth_tutar, sth_vergi, sth_evraktip, sth_evrakno_seri, sth_evrakno_sira",
     "FROM STOK_HAREKETLERI WITH (NOLOCK)",
     "WHERE sth_iptal = 0",
     `AND ${evrakFiltre}`,

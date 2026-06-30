@@ -1352,6 +1352,69 @@
         background: #fef3c7;
       }
 
+      .fatura-btn-tutar {
+        background: linear-gradient(180deg, #eff6ff, #fff);
+        border-color: rgba(37, 99, 235, 0.38);
+        color: #1d4ed8;
+      }
+
+      .fatura-btn-tutar:hover {
+        background: #dbeafe;
+      }
+
+      .fatura-kart-tutar-durum {
+        margin: 0.35rem 0 0;
+        padding: 0.5rem 0.6rem;
+        border-radius: 8px;
+        font-size: 0.72rem;
+        line-height: 1.4;
+        word-break: break-word;
+        border: 1px solid transparent;
+      }
+
+      .fatura-kart-tutar-bekle {
+        color: #475569;
+        background: #f1f5f9;
+        border-color: #e2e8f0;
+      }
+
+      .fatura-kart-tutar-ok {
+        color: #15803d;
+        background: #f0fdf4;
+        border-color: rgba(21, 128, 61, 0.3);
+      }
+
+      .fatura-kart-tutar-uyari {
+        color: #b91c1c;
+        background: #fef2f2;
+        border-color: rgba(185, 28, 28, 0.3);
+      }
+
+      .fatura-kart-tutar-baslik {
+        margin: 0 0 0.3rem;
+        font-weight: 700;
+        color: #334155;
+      }
+
+      .fatura-kart-tutar-satir {
+        margin: 0.12rem 0;
+        font-weight: 600;
+      }
+
+      .fatura-kart-tutar-satir.tutar-esit {
+        color: #15803d;
+      }
+
+      .fatura-kart-tutar-satir.tutar-farkli {
+        color: #b91c1c;
+      }
+
+      .kalem-toplam-satir td {
+        border-top: 2px solid #cbd5e1;
+        background: #f8fafc;
+        font-weight: 600;
+      }
+
       .fatura-btn:disabled {
         opacity: 0.45;
         cursor: not-allowed;
@@ -3256,6 +3319,9 @@
                     <th>Birim</th>
                     <th>Birim fiyat</th>
                     <th>Satır tutarı</th>
+                    <th>KDV %</th>
+                    <th>KDV tutarı</th>
+                    <th>Toplam tutar</th>
                     <th>XML / EBelge kimlikleri</th>
                   </tr>
                 </thead>
