@@ -2448,6 +2448,124 @@ app.post("/api/fatura-pdf", async (req, res) => {
   }
 });
 
+// Tanılama: PDF/Not şube çözümü istemciden gelip sunucu terminaline yazılır.
+app.post("/api/not-sube-log", (req, res) => {
+  const b = req.body || {};
+  const guid = String(b.guid ?? "").trim();
+  const eFaturaID = String(b.eFaturaID ?? "").trim();
+  const notMetni = String(b.notMetni ?? "").trim();
+  const notSube = String(b.notSube ?? "").trim();
+  const notAnahtar = String(b.notAnahtar ?? "").trim();
+  const sbeSube = String(b.sbeSube ?? "").trim();
+  console.log(
+    `[ivmegida][not-sube] eFaturaID=${eFaturaID || "?"} guid=${guid || "?"}`,
+  );
+  console.log(`  Not metni   : ${notMetni || "(boş)"}`);
+  console.log(
+    `  Not'tan şube: ${notSube ? `${notSube}${notAnahtar ? ` (anahtar: ${notAnahtar})` : ""}` : "(eşleşmedi)"}`,
+  );
+  console.log(`  SBE şube    : ${sbeSube || "(yok)"}`);
+  res.json({ basarili: true });
+});
+
+// Not metninden şube çözümü için son çare: yapay zekâ. SBE öneki ve sabit
+// desenler eşleşmediğinde frontend buraya başvurur; AI yanıtı, gönderilen
+// izinli şube listesinden TAM bir değere doğrulanır (liste dışı reddedilir).
+app.post("/api/not-sube-ai", async (req, res) => {
+  try {
+    if (!String(OPENAI_API_KEY || "").trim()) {
+      return res.status(503).json({
+        basarili: false,
+        hata:
+          "OPENAI_API_KEY yok — Not metninden şube tahmini için yapay zekâ kullanılamıyor.",
+      });
+    }
+    const b = req.body || {};
+    const notMetni = String(b.notMetni || "").trim();
+    const subeler = (Array.isArray(b.subeler) ? b.subeler : [])
+      .map((s) => String(s || "").trim())
+      .filter(Boolean);
+    if (!notMetni) {
+      return res.status(400).json({ basarili: false, hata: "notMetni zorunlu." });
+    }
+    if (!subeler.length) {
+      return res
+        .status(400)
+        .json({ basarili: false, hata: "subeler listesi zorunlu." });
+    }
+
+    const sistem = [
+      "Sen Türkçe e-fatura «Note» alanından mağaza/şube tespiti yapıyorsun.",
+      'Yanıtı YALNIZCA tek JSON nesnesi ver — başına/sonuna metin ekleme. Şema: {"subeAdi":"..."}',
+      `subeAdi SADECE şu listeden TAM olarak biri olmalı (aynen, küçük harf dahil aynı yaz): ${subeler.join(", ")}.`,
+      "Not metnindeki kısaltma/yazım varyantlarını eşle: «M.TEPE 3»→maltepe 3, «MLT1»/«M.TEPE 1»→maltepe 1, «U.Mumcu»/«Uğur Mumcu»→uğur mumcu, «E.tepe»→esentepe, «Soğanlık»→soğanlık 2, «Sancaktepe»→sancaktepe, «Yakacık»→yakacık.",
+      "Mutlaka listeden birini seç; metin belirsizse bile en olası şubeyi seç. Liste dışında bir değer döndürmek YASAK.",
+    ].join("\n");
+
+    const messages = [
+      { role: "system", content: sistem },
+      { role: "user", content: `Fatura Not metni:\n${notMetni}` },
+    ];
+
+    const upstream = await fetch(`${OPENAI_API_BASE}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: OPENAI_MODEL,
+        messages,
+        temperature: 0,
+        max_tokens: 60,
+        response_format: { type: "json_object" },
+      }),
+    });
+
+    const rawText = await upstream.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { raw: rawText };
+    }
+    if (!upstream.ok) {
+      const apiErr =
+        data?.error?.message ||
+        (typeof data?.raw === "string" ? String(data.raw).slice(0, 500) : null) ||
+        `Bağlantı hatası (HTTP ${upstream.status})`;
+      return res.status(502).json({ basarili: false, hata: apiErr });
+    }
+
+    const ham = openaiYanitMetniCikar(data);
+    let secim = "";
+    try {
+      const o = JSON.parse(ham);
+      secim = String(o?.subeAdi || "").trim();
+    } catch {
+      secim = "";
+    }
+
+    const norm = (s) => String(s || "").toLocaleLowerCase("tr-TR").trim();
+    const eslesen = subeler.find((s) => norm(s) === norm(secim));
+    if (!eslesen) {
+      console.log(
+        `[ivmegida][not-sube-ai] liste dışı/boş yanıt secim=«${secim}» not=«${notMetni}»`,
+      );
+      return res.json({
+        basarili: false,
+        hata: "AI liste dışı veya boş değer döndürdü.",
+        aiHam: secim,
+      });
+    }
+
+    console.log(`[ivmegida][not-sube-ai] not=«${notMetni}» → ${eslesen}`);
+    res.json({ basarili: true, subeAdi: eslesen });
+  } catch (e) {
+    res.status(500).json({ basarili: false, hata: String(e?.message || e) });
+  }
+});
+
 app.post("/api/e-belge-xml", async (req, res) => {
   try {
     const {

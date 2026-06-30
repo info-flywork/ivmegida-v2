@@ -347,6 +347,14 @@ function xmlApiUrl() {
   return `${apiBaseUrl()}/api/e-belge-xml`;
 }
 
+function notSubeLogApiUrl() {
+  return `${apiBaseUrl()}/api/not-sube-log`;
+}
+
+function notSubeAiApiUrl() {
+  return `${apiBaseUrl()}/api/not-sube-ai`;
+}
+
 function irsaliyeApiUrl() {
   return `${apiBaseUrl()}/api/irsaliye-duzelt`;
 }
@@ -7609,6 +7617,177 @@ function siparisNumaralariniTopla(doc) {
 }
 
 /**
+ * UBL Fatura XML’indeki tüm Note (cbc:Note) metinlerini toplar.
+ * PDF’te «Not:» kısmında görünen şube ipuçları (U.Mumcu, E.tepe…) burada gelir.
+ * @param {Document} doc
+ * @returns {string[]}
+ */
+function ublNotMetniniTopla(doc) {
+  /** @type {string[]} */
+  const notlar = [];
+  const walk = (node) => {
+    for (const c of node.children) {
+      if (c.localName === "Note") {
+        const t = (c.textContent || "").trim();
+        if (t) notlar.push(t);
+      }
+      walk(c);
+    }
+  };
+  if (doc?.documentElement) walk(doc.documentElement);
+  return notlar;
+}
+
+/** Şube eşleştirme için sadeleştirir: küçük harf + Türkçe karakter ASCII + harf/rakam dışı sil. */
+function subeNotNormalize(s) {
+  return String(s ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ı/g, "i")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/** Not metnindeki şube kısaltması → şube adı eşlemeleri (normalize anahtar). */
+const NOT_SUBE_DESENLERI = [
+  { anahtar: "maltepe1", sube: "maltepe 1" },
+  { anahtar: "maltepe", sube: "maltepe 1" },
+  { anahtar: "mtepe1", sube: "maltepe 1" },
+  { anahtar: "mlt1", sube: "maltepe 1" },
+  { anahtar: "maltepe3", sube: "maltepe 3" },
+  { anahtar: "mtepe3", sube: "maltepe 3" },
+  { anahtar: "mlt3", sube: "maltepe 3" },
+  { anahtar: "umumcu", sube: "uğur mumcu" },
+  { anahtar: "ugurmumcu", sube: "uğur mumcu" },
+  { anahtar: "mumcu", sube: "uğur mumcu" },
+  { anahtar: "etepe", sube: "esentepe" },
+  { anahtar: "esentepe", sube: "esentepe" },
+  { anahtar: "soganlik", sube: "soğanlık 2" },
+  { anahtar: "sancaktepe", sube: "sancaktepe" },
+  { anahtar: "yakacik", sube: "yakacık" },
+];
+
+/**
+ * Not metninden şube adını çözer (kısaltma → tam ad).
+ * @param {string} metin
+ * @returns {{ subeAdi: string, eslesen: string, magazaNo: number | null }}
+ */
+function notMetnindenSubeCoz(metin) {
+  const n = subeNotNormalize(metin);
+  if (!n) return { subeAdi: "", eslesen: "", magazaNo: null };
+  for (const d of NOT_SUBE_DESENLERI) {
+    if (n.includes(d.anahtar)) {
+      return {
+        subeAdi: d.sube,
+        eslesen: d.anahtar,
+        magazaNo: SUBE_MAGAZA_NO[d.sube] ?? null,
+      };
+    }
+  }
+  return { subeAdi: "", eslesen: "", magazaNo: null };
+}
+
+/**
+ * Şube çözümü: önce SBE öneki (sipariş/irsaliye no), eşleşmezse UBL Not metni.
+ * @param {Document} doc
+ * @param {string[]} siparisler
+ * @param {string[]} irsaliyeler
+ * @returns {{ subeAdi: string, magazaNo: number | null, kaynak: "sbe"|"not"|"" }}
+ */
+function docSubeCozFallback(doc, siparisler, irsaliyeler) {
+  const sub = siparislerdenSubeOzeti(siparisler, irsaliyeler);
+  if (sub.subeAdi) {
+    return { subeAdi: sub.subeAdi, magazaNo: sub.magazaNo, kaynak: "sbe" };
+  }
+  const notCoz = notMetnindenSubeCoz(ublNotMetniniTopla(doc).join(" | "));
+  if (notCoz.subeAdi) {
+    return { subeAdi: notCoz.subeAdi, magazaNo: notCoz.magazaNo, kaynak: "not" };
+  }
+  return { subeAdi: "", magazaNo: null, kaynak: "" };
+}
+
+/**
+ * Not metnini yapay zekâya gönderip izinli şubelerden birine eşler.
+ * SBE öneki ve sabit Not desenleri başarısız olduğunda son çare.
+ * @param {string} notMetni
+ * @returns {Promise<{ subeAdi: string, magazaNo: number | null } | null>}
+ */
+async function notSubeAiCoz(notMetni) {
+  const metin = String(notMetni || "").trim();
+  if (!metin) return null;
+  try {
+    const r = await fetch(notSubeAiApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        notMetni: metin,
+        subeler: Object.keys(SUBE_MAGAZA_NO),
+      }),
+    });
+    const j = await r.json();
+    if (!j?.basarili) return null;
+    const ad = String(j.subeAdi || "").trim().toLocaleLowerCase("tr-TR");
+    if (!ad || !(ad in SUBE_MAGAZA_NO)) return null;
+    return { subeAdi: ad, magazaNo: SUBE_MAGAZA_NO[ad] ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Son çare AI fallback: Not metninden şubeyi çözer, çözülürse kartı ve
+ * önbelleği günceller; çözülemezse sunucu terminaline kayıt düşer.
+ * @param {string} guid
+ * @param {{ irsaliyeler: string[], siparisler: string[], notSube?: { subeAdi: string, magazaNo: number | null } }} ozet
+ * @param {string} notMetni
+ * @param {HTMLElement | null} art
+ */
+async function notSubeAiFallbackUygula(guid, ozet, notMetni, art) {
+  const ai = await notSubeAiCoz(notMetni);
+  if (ai && ai.subeAdi) {
+    ozet.notSube = { subeAdi: ai.subeAdi, magazaNo: ai.magazaNo };
+    const meta = asistanXmlMetaCache.get(guid);
+    if (meta) {
+      meta.tahminiSubeAdi = ai.subeAdi;
+      meta.tahminiMagazaNo = ai.magazaNo;
+    }
+    const hedef = art && art.isConnected ? art : kartGuidIleBul(guid);
+    if (hedef) kartXmlOzetYaz(hedef, ozet, "tamam");
+    void fetch(notSubeLogApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        guid,
+        eFaturaID: String(art?.dataset?.efaturaId ?? ""),
+        notMetni,
+        notSube: ai.subeAdi,
+        notAnahtar: "ai",
+        sbeSube: "",
+      }),
+    }).catch(() => {});
+    return;
+  }
+  void fetch(notSubeLogApiUrl(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      guid,
+      eFaturaID: String(art?.dataset?.efaturaId ?? ""),
+      notMetni,
+      notSube: "",
+      notAnahtar: "",
+      sbeSube: "",
+      cozulemedi: true,
+      siparisler: ozet.siparisler,
+      irsaliyeler: ozet.irsaliyeler,
+    }),
+  }).catch(() => {});
+}
+
+/**
  * Çözümlenmiş UBL’den İvme bağlam önbelleğini doldurur
  * @param {string} guid
  * @param {Document} doc
@@ -7618,7 +7797,7 @@ function docAsistanBaglamKaydet(guid, doc) {
   if (!g || doc.querySelector("parsererror")) return;
   const irsaliyeler = irsaliyeNumaralariniTopla(doc);
   const siparisler = siparisNumaralariniTopla(doc);
-  const sub = siparislerdenSubeOzeti(siparisler, irsaliyeler);
+  const sub = docSubeCozFallback(doc, siparisler, irsaliyeler);
   asistanXmlMetaCache.set(g, {
     irsaliyeler,
     siparisler,
@@ -8518,7 +8697,7 @@ function subeXmldenGoster(siparisListesi) {
 
 /**
  * @param {HTMLElement} art
- * @param {{ irsaliyeler: string[], siparisler: string[] } | null} ozet
+ * @param {{ irsaliyeler: string[], siparisler: string[], notSube?: { subeAdi: string, magazaNo: number | null } } | null} ozet
  * @param {"bekleme"|"hata"|"tamam"} durum
  */
 function kartXmlOzetYaz(art, ozet, durum) {
@@ -8586,7 +8765,10 @@ function kartXmlOzetYaz(art, ozet, durum) {
     ir.classList.add("fatura-kart-ek-bos");
     ir.textContent = "İrsaliye no: yok";
   }
-  const subOz = siparislerdenSubeOzeti(ozet.siparisler, ozet.irsaliyeler);
+  let subOz = siparislerdenSubeOzeti(ozet.siparisler, ozet.irsaliyeler);
+  if (!subOz.subeAdi && ozet.notSube && ozet.notSube.subeAdi) {
+    subOz = { subeAdi: ozet.notSube.subeAdi, magazaNo: ozet.notSube.magazaNo ?? null };
+  }
   const sm = subOz.subeAdi
     ? {
         bos: false,
@@ -8605,11 +8787,11 @@ function kartXmlOzetYaz(art, ozet, durum) {
 
   if (!ozet.irsaliyeler.length) {
     kartIrsaliyesizBolumuneTasi(art);
-  } else if (!ozetListeyeUygunMu(ozet)) {
-    kartiListeDisiYap(art);
   } else if (ozet.irsaliyeler.length > 1) {
+    // Şube öneki eşleşmese bile çoklu irsaliyeli kartı gizleme; bölümünde göster.
     kartCokluIrsaliyeBolumuneTasi(art, ozet.irsaliyeler.length);
   } else {
+    // İrsaliyesi olan tek belgeler şube öneki eşleşmese de listede kalır.
     delete art.dataset.listeBolumu;
     kartiListeIcineAl(art);
   }
@@ -8698,12 +8880,24 @@ async function kartlaraXmlOzetleriBas(auth, kalemler) {
           analizKayitTamamlandi(analizRef);
           continue;
         }
+        const ozetIrs = irsaliyeNumaralariniTopla(doc);
+        const ozetSip = siparisNumaralariniTopla(doc);
+        const ozetNotMetni = ublNotMetniniTopla(doc).join(" | ");
         const ozet = {
-          irsaliyeler: irsaliyeNumaralariniTopla(doc),
-          siparisler: siparisNumaralariniTopla(doc),
+          irsaliyeler: ozetIrs,
+          siparisler: ozetSip,
+          notSube: notMetnindenSubeCoz(ozetNotMetni),
         };
         docAsistanBaglamKaydet(guid, doc);
         kartXmlOzetYaz(artGuncel, ozet, "tamam");
+        // Ne SBE öneki ne de sabit Not deseni eşleşmediyse, son çare olarak
+        // Not metnini yapay zekâya gönderip izinli şubelerden birine eşle.
+        if (
+          !siparislerdenSubeOzeti(ozetSip, ozetIrs).subeAdi &&
+          !ozet.notSube.subeAdi
+        ) {
+          void notSubeAiFallbackUygula(guid, ozet, ozetNotMetni, artGuncel);
+        }
         void faturaArsivSunucuyaGonder(
           docIleArsivPayload(
             guid,
@@ -8885,6 +9079,7 @@ async function pdfAc(guid) {
       sonPdfUrl = URL.createObjectURL(blob);
       pdfCerceve.src = sonPdfUrl;
       pdfYukleniyor.hidden = true;
+      void pdfNotSubeLogla(uid);
       return;
     }
 
@@ -8900,6 +9095,53 @@ async function pdfAc(guid) {
   } catch (e) {
     alert(String(e.message || e));
     pdfModalKapat();
+  }
+}
+
+/**
+ * PDF açılınca: UBL Note alanındaki şube ipucunu (U.Mumcu, E.tepe…) çözüp
+ * konsola loglar. Yalnızca tanılama/loglama amaçlıdır; listeyi değiştirmez.
+ * @param {string} uid
+ */
+async function pdfNotSubeLogla(uid) {
+  try {
+    const r = await fetch(xmlApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uuid: uid,
+        kullaniciKodu: oturum.auth.kullaniciKodu,
+        sifre: oturum.auth.sifre,
+        calismaYili: oturum.auth.calismaYili,
+        eFaturaTipi: 1,
+        eBelgeTipi: 1,
+      }),
+    });
+    const j = await r.json();
+    if (!j?.basarili || typeof j.xml !== "string") return;
+    const doc = new DOMParser().parseFromString(j.xml, "application/xml");
+    if (doc.querySelector("parsererror")) return;
+
+    const notlar = ublNotMetniniTopla(doc);
+    const notMetni = notlar.join(" | ");
+    const subeCoz = notMetnindenSubeCoz(notMetni);
+    const card = kartGuidIleBul(uid);
+
+    // Sunucu terminaline logla.
+    void fetch(notSubeLogApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        guid: uid,
+        eFaturaID: String(card?.dataset?.efaturaId ?? ""),
+        notMetni,
+        notSube: subeCoz.subeAdi,
+        notAnahtar: subeCoz.eslesen,
+        sbeSube: String(card?.dataset?.subeAdi ?? ""),
+      }),
+    }).catch(() => {});
+  } catch (e) {
+    console.warn("[ivmegida][not-sube] okunamadı:", e?.message || e);
   }
 }
 
