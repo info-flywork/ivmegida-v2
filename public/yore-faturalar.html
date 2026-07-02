@@ -1624,6 +1624,33 @@
         filter: grayscale(0.25);
       }
 
+      .fatura-btn-evrak-olustur {
+        flex: 1 1 100%;
+        min-height: 2.4rem;
+        font-size: 0.82rem;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        background: linear-gradient(165deg, #6366f1 0%, #4f46e5 55%, #4338ca 100%);
+        border: 2px solid rgba(55, 48, 163, 0.5);
+        color: #fff;
+        box-shadow: 0 4px 14px -10px rgba(79, 70, 229, 0.55);
+      }
+
+      .fatura-btn-evrak-olustur:hover:not(:disabled) {
+        filter: brightness(1.07);
+      }
+
+      .fatura-btn-evrak-olustur:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.45);
+      }
+
+      .fatura-btn-evrak-olustur:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        filter: grayscale(0.25);
+      }
+
       .fatura-kart-hint {
         margin: 0.75rem 0 0;
         font-size: 0.72rem;

@@ -672,6 +672,18 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
     /alt\s+hesabı\s+var/i.test(mesaj);
   const hesapKoduUyari = mesaj.match(/(\d+)\s+kodlu\s+hesabın/i);
 
+  /** «0134 Stok kodu bulunamadı» — Mikro yalnızca ilk eksik kodu yazar. */
+  const stokKoduBulunamadi = /stok\s+kodu\s+bulunamadı/i.test(mesaj);
+  /** @type {string[]} */
+  const mesajdakiEksikStokKodlari = [];
+  for (const m of mesaj.matchAll(
+    /([A-Za-z0-9._-]+)\s+Stok\s+kodu\s+bulunamadı/gi,
+  )) {
+    const kod = String(m[1] ?? "").trim();
+    if (kod && !mesajdakiEksikStokKodlari.includes(kod))
+      mesajdakiEksikStokKodlari.push(kod);
+  }
+
   const hedefNorm = (Array.isArray(hedefIrsaliyeNos) ? hedefIrsaliyeNos : [])
     .map((x) => String(x ?? "").trim().toUpperCase())
     .filter(Boolean);
@@ -727,6 +739,7 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
     evrakOlustu,
     evrakKayit,
     satirKayit,
+    toplamKayit,
     mesaj,
     statusCode: r0?.StatusCode ?? null,
     isError: r0?.IsError ?? null,
@@ -734,6 +747,8 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
     irsaliyeFaturalastirilamadi,
     hedefIrsaliyeBasarisiz,
     hesapKayitYapilamaz,
+    stokKoduBulunamadi,
+    mesajdakiEksikStokKodlari,
     mikroSonucBayragiHatali,
     kismiSatirKayit,
     uyariSatirlari,
@@ -5246,7 +5261,7 @@ async function mikroStokMuhTeshisSql(mikroGovde, stokKodlari) {
     .map((k) => `N'${String(k).replace(/'/g, "''")}'`)
     .join(",");
   const sql = [
-    "SELECT sto_kod, sto_muhgrup_kodu, sto_muh_kod",
+    "SELECT sto_kod, sto_isim, sto_muhgrup_kodu, sto_muh_kod",
     "FROM STOKLAR WITH (NOLOCK)",
     `WHERE sto_kod IN (${inList})`,
   ].join(" ");
@@ -5271,6 +5286,7 @@ async function mikroStokMuhTeshisSql(mikroGovde, stokKodlari) {
     const r = irsaliyeSqlYanittanSatirlara(data);
     return r.hamSatirlar.map((row) => ({
       sto_kod: String(row.sto_kod ?? "").trim(),
+      sto_isim: String(row.sto_isim ?? "").trim(),
       sto_muhgrup_kodu: String(row.sto_muhgrup_kodu ?? "").trim(),
       sto_muh_kod: String(row.sto_muh_kod ?? "").trim(),
     }));
@@ -6473,27 +6489,15 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
     }
 
     const topluKabulAkisi = body.topluKabulAkisi === true;
-    /** @type {string | null} */
+    /**
+     * Mikro Jump artık istek başında AÇILMAZ. Evrak oluşmazsa uygulamanın
+     * gereksiz açılmaması için, başarı (`ok`) doğrulandıktan sonra doğrudan modda
+     * başlatılır. Böylece «evrak oluşmazsa Mikro Jump açılmaz» kuralı sağlanır.
+     * @type {string | null}
+     */
     let mikroJumpGorevId = null;
     /** @type {{ baslatildi: boolean, pid?: number, hata?: string, gorevId?: string } | null} */
     let mikroJumpBaslatma = null;
-    if (!topluKabulAkisi) {
-      mikroJumpGorevId = crypto.randomUUID();
-      mikroJumpBaslatma = mikroJumpAkisiniBaslat({
-        paralel: true,
-        gorevId: mikroJumpGorevId,
-      });
-      if (mikroJumpBaslatma.baslatildi) {
-        console.log(
-          `[ivmegida][irsaliyeden-fatura] Mikro Jump paralel hazırlık başlatıldı (pid=${String(mikroJumpBaslatma.pid ?? "?")}, gorev=${mikroJumpGorevId}).`,
-        );
-      } else {
-        console.warn(
-          `[ivmegida][irsaliyeden-fatura] Mikro Jump paralel hazırlık başlatılamadı: ${String(mikroJumpBaslatma.hata ?? "bilinmeyen hata")}`,
-        );
-        mikroJumpGorevId = null;
-      }
-    }
 
     const firmaNoIf = Number(body.firmaNo ?? body.FirmaNo ?? envInt("MIKRO_FIRMA_NO", 0)) || 0;
     /** Kullanıcı talebi: IrsaliyedenFaturaOlusturmaV2 için sth_evraktip daima 13. */
@@ -6638,6 +6642,86 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         }
       } catch (_eBatch) {
         /* tek tek çözüme düş */
+      }
+    }
+
+    /**
+     * ÖN KONTROL — Faturalaştırmadan ÖNCE gerçek STOKLAR doğrulaması.
+     * Yerel stok tamponu bayat olabildiğinden (örn. «0134» tamponda var ama
+     * Mikro STOKLAR’da yok), faturalaştırma yarıda kesilip kısmi evrak oluşuyordu.
+     * Burada tüm irsaliye kodlarını gerçek STOKLAR’da doğrulayıp, eksik kart varsa
+     * faturalaştırmayı HİÇ başlatmadan net bir hata döndürüyoruz (Jump da açılmaz).
+     */
+    const stokOnKontrolAktif =
+      body.stokOnKontrol !== false &&
+      irsaliyeStokHareketEvragiCozulsunMu &&
+      sqlHamSatirlarBatch.length > 0;
+    if (stokOnKontrolAktif) {
+      /** @type {{ siraNo: number, stokKodu: string, miktar: number }[]} */
+      const onKontrolSatirlar = sqlHamSatirlarBatch
+        .map((r, i) => {
+          const rr = /** @type {Record<string, unknown>} */ (r);
+          return {
+            siraNo: Number.isFinite(Number(rr.sth_satirno))
+              ? Number(rr.sth_satirno)
+              : i,
+            stokKodu: String(rr.sth_stok_kod ?? "").trim(),
+            miktar: Number(rr.sth_miktar) || 0,
+          };
+        })
+        .filter((r) => r.stokKodu);
+      const onKontrolKodlar = [
+        ...new Set(onKontrolSatirlar.map((r) => r.stokKodu)),
+      ];
+      if (onKontrolKodlar.length) {
+        try {
+          const mevcut = await mikroStokMuhTeshisSql(
+            mikroSqlGovdeSablon,
+            onKontrolKodlar,
+          );
+          const mevcutSet = new Set(
+            mevcut.map((m) => String(m.sto_kod ?? "").trim()).filter(Boolean),
+          );
+          const eksikKodlar = onKontrolKodlar.filter((k) => !mevcutSet.has(k));
+          if (eksikKodlar.length) {
+            const eksikSet = new Set(eksikKodlar);
+            const eksikSatirlar = onKontrolSatirlar
+              .filter((r) => eksikSet.has(r.stokKodu))
+              .sort((a, b) => a.siraNo - b.siraNo);
+            console.warn(
+              `[ivmegida][irsaliyeden-fatura] ÖN KONTROL — STOKLAR’da olmayan kart(lar): ${eksikKodlar.join(", ")} → faturalaştırma BAŞLATILMADI (Mikro Jump açılmaz).`,
+            );
+            for (const s of eksikSatirlar) {
+              console.warn(
+                `   • satır #${s.siraNo} · stok kod: ${s.stokKodu} · miktar: ${s.miktar}`,
+              );
+            }
+            return res.json({
+              basarili: false,
+              stokKartiEksik: true,
+              hata:
+                `Faturalaştırma başlatılmadı: ${eksikKodlar.length} stok kartı Mikro STOKLAR’da yok (${eksikKodlar.join(", ")}). ` +
+                "Bu kart(lar) açılmadan irsaliye faturalaştırılamaz.",
+              irsaliyedenTeshis: {
+                stokKartiEksik: true,
+                bulunamayanStoklar: eksikKodlar,
+                bulunamayanStokSatirlari: eksikSatirlar,
+                faturalastirilamayanSatirlar: eksikSatirlar.map((s) => ({
+                  ...s,
+                  neden: "stok_karti_yok",
+                })),
+                onKontrol: true,
+              },
+              mikroJump: {
+                baslatildi: false,
+                atlandi: true,
+                neden: "stok_karti_yok_on_kontrol",
+              },
+            });
+          }
+        } catch (_eOn) {
+          /* ön kontrol yapılamazsa normal akışa devam (Mikro yine de reddeder) */
+        }
       }
     }
 
@@ -6967,6 +7051,142 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         }
       } catch (_t153) { }
     }
+
+    /**
+     * «Stok kodu bulunamadı» teşhisi: irsaliyedeki tüm kodları STOKLAR’da kontrol
+     * et; Mikro yanıtı yalnızca ilk eksik kodu yazdığı için eksiklerin tamamını
+     * (kart açılmamış kalemler) burada topla ve terminale + yanıta yaz.
+     */
+    let bulunamayanStoklar = [];
+    /** @type {{ siraNo: number, stokKodu: string, stokAdi?: string, miktar: number, neden?: string }[]} */
+    let bulunamayanStokSatirlari = [];
+    let faturalastirilamayanSatirlar = [];
+    if (
+      (irOz.stokKoduBulunamadi || irOz.kismiSatirKayit) &&
+      irsaliyeStokHareketEvragiCozulsunMu
+    ) {
+      try {
+        const twin = await irsaliyeParsedListStokHareketSqlVeriTwinCalistir(
+          mikroSqlGovdeSablon,
+          irsaliyeNos
+            .map((raw) => {
+              const p = irsaliyeSeriSiraParse(raw);
+              return p ? { raw, seri: p.seri, sira: p.sira } : null;
+            })
+            .filter(Boolean),
+          {
+            evrakTipIn: body.irsaliyeSqlEvrakTipIn ?? body.evrakTipIn,
+            sthFirmano: body.sthFirmano,
+            sthSubeno: body.sthSubeno,
+          },
+        );
+        /** @type {Record<string, unknown>[]} irsaliye ham satırları (satır bazında) */
+        const hamSatirlar = /** @type {Record<string, unknown>[]} */ (
+          twin.picked?.hamSatirlar ?? []
+        );
+        const irsaliyeKodlar = [
+          ...new Set(
+            hamSatirlar
+              .map((r) => String(r.sth_stok_kod ?? "").trim())
+              .filter(Boolean),
+          ),
+        ];
+        if (irsaliyeKodlar.length) {
+          const mevcut = await mikroStokMuhTeshisSql(
+            mikroSqlGovdeSablon,
+            irsaliyeKodlar,
+          );
+          const mevcutSet = new Set(
+            mevcut.map((m) => String(m.sto_kod ?? "").trim()).filter(Boolean),
+          );
+          bulunamayanStoklar = irsaliyeKodlar.filter((k) => !mevcutSet.has(k));
+
+          const stoIsimMap = new Map(
+            mevcut.map((m) => [String(m.sto_kod ?? "").trim(), String(m.sto_isim ?? "").trim()]),
+          );
+
+          /** Sıralı irsaliye satırları */
+          const siraliSatirlar = hamSatirlar
+            .map((r, i) => ({
+              siraNo: Number.isFinite(Number(r.sth_satirno))
+                ? Number(r.sth_satirno)
+                : i,
+              stokKodu: String(r.sth_stok_kod ?? "").trim(),
+              miktar: Number(r.sth_miktar) || 0,
+            }))
+            .filter((r) => r.stokKodu)
+            .sort((a, b) => a.siraNo - b.siraNo);
+
+          /** Eksik stok kartı olan satırlar */
+          const eksikSet = new Set(bulunamayanStoklar);
+          const kartEksikSatirlar = siraliSatirlar
+            .filter((r) => eksikSet.has(r.stokKodu))
+            .map((r) => ({
+              ...r,
+              stokAdi: "",
+              neden: "stok_karti_yok",
+            }));
+
+          /**
+           * Mikro kısmi kayıt (örn. 37/42): genelde hata satırından itibaren kalan
+           * satırlar faturalaştırılmaz — stok kartı olsa bile listeye al.
+           */
+          const kaydedilen = Math.max(0, Number(irOz.satirKayit) || 0);
+          const toplam = Math.max(
+            siraliSatirlar.length,
+            Number(irOz.toplamKayit) || 0,
+          );
+          const eksikAdet = Math.max(0, toplam - kaydedilen);
+          const kismiSatirlar =
+            irOz.kismiSatirKayit && eksikAdet > 0
+              ? siraliSatirlar.slice(-eksikAdet).map((r) => ({
+                  ...r,
+                  stokAdi: stoIsimMap.get(r.stokKodu) || "",
+                  neden: eksikSet.has(r.stokKodu)
+                    ? "stok_karti_yok"
+                    : "kismi_kayit",
+                }))
+              : [];
+
+          faturalastirilamayanSatirlar =
+            kismiSatirlar.length > 0 ? kismiSatirlar : kartEksikSatirlar;
+          bulunamayanStokSatirlari = faturalastirilamayanSatirlar;
+
+          console.warn(
+            `[ivmegida][irsaliyeden-fatura] Stok kartı bulunamayan kod (${bulunamayanStoklar.length} kod / ${kartEksikSatirlar.length} satır / toplam ${siraliSatirlar.length} satır):`,
+            bulunamayanStoklar.length ? bulunamayanStoklar.join(", ") : "(STOKLAR taramasında eksik görünmedi)",
+          );
+          if (irOz.kismiSatirKayit && kismiSatirlar.length) {
+            console.warn(
+              `[ivmegida][irsaliyeden-fatura] Mikro kısmi kayıt — faturalaştırılamayan ${kismiSatirlar.length} satır (${kaydedilen}/${toplam} kaydedildi):`,
+            );
+          }
+          if (faturalastirilamayanSatirlar.length) {
+            console.warn(
+              "[ivmegida][irsaliyeden-fatura] Faturalaştırılamayan satırlar:",
+            );
+            for (const s of faturalastirilamayanSatirlar) {
+              const ad = s.stokAdi ? ` · ${s.stokAdi}` : "";
+              const neden =
+                s.neden === "stok_karti_yok"
+                  ? " (stok kartı yok)"
+                  : s.neden === "kismi_kayit"
+                    ? " (kısmi kayıt — kart var)"
+                    : "";
+              console.warn(
+                `   • satır #${s.siraNo} · stok kod: ${s.stokKodu}${ad} · miktar: ${s.miktar}${neden}`,
+              );
+            }
+          }
+          if (irOz.mesajdakiEksikStokKodlari?.length) {
+            console.warn(
+              "[ivmegida][irsaliyeden-fatura] Mikro mesajındaki eksik kod(lar):",
+              irOz.mesajdakiEksikStokKodlari.join(", "),
+            );
+          }
+        }
+      } catch (_tStok) { }
+    }
     /** @type {Record<string, unknown> | undefined} */
     const r0 =
       typeof data === "object" &&
@@ -7025,40 +7245,71 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
       };
     }
 
+    /**
+     * Mikro Jump yalnızca evrak TAM oluştuysa açılır. Mikro bazen kısmi kayıtta
+     * (örn. 37/42 satır, «irsaliye faturalaştırılamadı») StatusCode 200 / IsError
+     * false döner ve `ok=true` olur; bu durumda irsaliye gerçekte faturalaşmadığı
+     * için Jump AÇILMAMALI.
+     */
+    const evrakTamOlustu =
+      ok &&
+      !irOz.kismiSatirKayit &&
+      !irOz.stokKoduBulunamadi &&
+      (irOz.irsaliyeFaturalastirilamadi?.length ?? 0) === 0 &&
+      !irOz.hedefIrsaliyeBasarisiz;
+
     /** @type {{ baslatildi: boolean, pid?: number, hata?: string, gorevId?: string, filtreSinyali?: boolean, atlandi?: boolean, neden?: string } | null} */
     let mikroJumpSonuc = mikroJumpBaslatma;
-    if (ok && !topluKabulAkisi && mikroJumpGorevId) {
+    if (evrakTamOlustu && !topluKabulAkisi) {
+      // Evrak TAM oluştu — Mikro Jump'ı ancak ŞİMDİ doğrudan modda aç ve filtrele.
       const gibIlkTarih = String(
         body.gibIlkTarih ?? body.gibTarihIlk ?? "",
       ).trim();
       const gibSonTarih = String(
         body.gibSonTarih ?? body.gibTarihSon ?? "",
       ).trim();
-      const filtreYazildi = mikroJumpFiltreSinyaliYaz(mikroJumpGorevId, {
+      mikroJumpBaslatma = mikroJumpAkisiniBaslat({
         gibIlkTarih,
         gibSonTarih,
         faturaBelgeNo: belNo,
       });
       mikroJumpSonuc = {
-        ...(mikroJumpBaslatma ?? { baslatildi: false }),
-        gorevId: mikroJumpGorevId,
-        filtreSinyali: filtreYazildi,
+        ...mikroJumpBaslatma,
+        filtreSinyali: mikroJumpBaslatma.baslatildi,
       };
-      if (filtreYazildi) {
+      if (mikroJumpBaslatma.baslatildi) {
         console.log(
-          `[ivmegida][irsaliyeden-fatura] Mikro Jump filtre sinyali gönderildi (gorev=${mikroJumpGorevId}` +
+          `[ivmegida][irsaliyeden-fatura] Evrak oluştu — Mikro Jump açılıyor (pid=${String(mikroJumpBaslatma.pid ?? "?")}` +
             `${belNo ? `, belge=${belNo}` : ""}` +
             `${gibIlkTarih && gibSonTarih ? `, tarih=${gibIlkTarih}–${gibSonTarih}` : ""}).`,
         );
+      } else {
+        console.warn(
+          `[ivmegida][irsaliyeden-fatura] Mikro Jump başlatılamadı: ${String(mikroJumpBaslatma.hata ?? "bilinmeyen hata")}`,
+        );
       }
-    } else if (!ok && mikroJumpGorevId) {
-      mikroJumpFiltreSinyaliIptal(mikroJumpGorevId);
-      mikroJumpSonuc = {
-        ...(mikroJumpBaslatma ?? { baslatildi: false }),
-        gorevId: mikroJumpGorevId,
-        filtreSinyali: false,
-      };
-    } else if (ok && topluKabulAkisi) {
+    } else if (!evrakTamOlustu && !topluKabulAkisi) {
+      const neden = !ok
+        ? "evrak_olusmadi"
+        : irOz.kismiSatirKayit
+          ? "kismi_kayit"
+          : (irOz.irsaliyeFaturalastirilamadi?.length ?? 0) > 0 ||
+              irOz.hedefIrsaliyeBasarisiz
+            ? "irsaliye_faturalastirilamadi"
+            : irOz.stokKoduBulunamadi
+              ? "stok_karti_yok"
+              : "evrak_tam_olusmadi";
+      mikroJumpSonuc = { baslatildi: false, atlandi: true, neden };
+      const detay =
+        neden === "kismi_kayit"
+          ? ` (kısmi kayıt: ${String(irOz.satirKayit)}/${String(irOz.toplamKayit)} satır)`
+          : neden === "irsaliye_faturalastirilamadi"
+            ? ` (${(irOz.irsaliyeFaturalastirilamadi ?? []).join(", ")} faturalaştırılamadı)`
+            : "";
+      console.warn(
+        `[ivmegida][irsaliyeden-fatura] Evrak TAM oluşmadı${detay} — Mikro Jump AÇILMADI (neden: ${neden}).`,
+      );
+    } else if (topluKabulAkisi) {
       mikroJumpSonuc = { baslatildi: false, atlandi: true, neden: "toplu_kabul_akisi" };
     }
 
@@ -7116,6 +7367,14 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         evrakSiraKaynak,
         irsaliyeFaturalastirilamadi: irOz.irsaliyeFaturalastirilamadi,
         hesapKayitYapilamaz: irOz.hesapKayitYapilamaz,
+        stokKoduBulunamadi: irOz.stokKoduBulunamadi,
+        bulunamayanStoklar,
+        bulunamayanStokSatirlari,
+        faturalastirilamayanSatirlar,
+        kismiSatirKayit: irOz.kismiSatirKayit,
+        satirKayit: irOz.satirKayit,
+        toplamKayit: irOz.toplamKayit,
+        mesajdakiEksikStokKodlari: irOz.mesajdakiEksikStokKodlari,
         uyariSatirlari: irOz.uyariSatirlari,
         stokMuhTeshis,
         cozum153: !ok && irOz.hesapKayitYapilamaz

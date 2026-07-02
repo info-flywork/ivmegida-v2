@@ -8,7 +8,10 @@ export const STOK_KART_ACMA_ENGELLI_HAM = Object.freeze(["010101", "010102"]);
  * Ürün ADINDA geçtiğinde StokKaydetV2 ile yeni kart AÇILMAYACAK desenler.
  * (Stok kodu henüz olmayan kalemler isimle eşlenir; örn. «kasa rulosu».)
  */
-export const STOK_KART_ACMA_ENGELLI_ISIM_HAM = Object.freeze(["kasa rulosu"]);
+export const STOK_KART_ACMA_ENGELLI_ISIM_HAM = Object.freeze([
+  "kasa rulosu",
+  "terazi etiketi",
+]);
 
 /** @type {Set<string> | null} */
 let engelliSet = null;
@@ -72,11 +75,22 @@ export function stokKartAcmaEngelMesaji(stoKod) {
   return `«${kod || "010102"}» SUNTA — StokKaydetV2 ile yeni kart açılmaz.`;
 }
 
-/** Ürün adı eşleştirme için normalize: küçük harf (tr) + harf/rakam dışı her şeyi sil. */
+/**
+ * Ürün adı eşleştirme için normalize: küçük harf (tr) + Türkçe karakterleri
+ * ASCII'ye indirge (ı→i, ş→s …) + harf/rakam dışı her şeyi sil.
+ * Not: tr-TR küçültmede «I» → «ı» olduğundan (örn. «TERAZI» → «terazı»),
+ * desen «terazi» ile eşleşebilmesi için ı/i birleştirilir.
+ */
 function stokIsimNormalizeEslestir(s) {
   return String(s ?? "")
     .toLocaleLowerCase("tr-TR")
-    .replace(/[^a-z0-9çğıöşü]+/g, "");
+    .replace(/ı/g, "i")
+    .replace(/ş/g, "s")
+    .replace(/ç/g, "c")
+    .replace(/ğ/g, "g")
+    .replace(/ö/g, "o")
+    .replace(/ü/g, "u")
+    .replace(/[^a-z0-9]+/g, "");
 }
 
 /** @type {string[] | null} */

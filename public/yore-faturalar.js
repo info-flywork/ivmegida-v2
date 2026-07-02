@@ -2989,7 +2989,7 @@ async function gelenFaturalarMikroKabulEt(guidListe, secenekler = {}) {
 
 /**
  * Mikro işlem butonları için onay penceresi.
- * @param {"irsaliye"|"fatura-kabul"|"secilenleri-kabul"|"tumunu-otomatik-kabul"} tur
+ * @param {"irsaliye"|"fatura-kabul"|"evrak-olustur"|"secilenleri-kabul"|"tumunu-otomatik-kabul"} tur
  * @param {{ eFaturaID?: string, adet?: number, irsaliyesiz?: boolean, cokluIrsaliye?: boolean }} [baglam]
  */
 function mikroIslemOnayiAl(tur, baglam = {}) {
@@ -3023,6 +3023,12 @@ function mikroIslemOnayiAl(tur, baglam = {}) {
           "2) Mikro gelen fatura kabulü\n" +
           "İşlem bitince özet penceresi açılır.";
       }
+      break;
+    case "evrak-olustur":
+      metin =
+        `«${belge}» için yalnızca Mikro evrakı (İrsaliyedenFaturaOlusturmaV2) oluşturulsun mu?\n\n` +
+        "İrsaliye satır güncellemesi, stok kartı açma ve GİB gelen fatura kabulü ADIMLARI ATLANIR.\n" +
+        "Mikro’daki mevcut irsaliye(ler) doğrudan tek alış faturasına dönüştürülür.";
       break;
     case "secilenleri-kabul":
       metin =
@@ -3090,6 +3096,199 @@ async function tekFaturaOtomatikKabulAkisi(guid) {
     });
   } finally {
     delete card.dataset.otomatikKabul;
+  }
+}
+
+/**
+ * Bir faturanın Mikro’daki mevcut irsaliye numaralarını döndürür; gerekirse
+ * e-Belge XML’ini indirip İvme bağlam önbelleğini doldurur.
+ * @param {string} uid
+ * @returns {Promise<string[]>}
+ */
+async function faturaIrsaliyeNolariniHazirla(uid) {
+  let irliste = irsaliyeNoListesiXmlden(uid);
+  if (irliste.length > 0) return irliste;
+  if (!oturum?.auth) return [];
+  try {
+    const r = await fetch(xmlApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uuid: uid,
+        kullaniciKodu: oturum.auth.kullaniciKodu,
+        sifre: oturum.auth.sifre,
+        calismaYili: oturum.auth.calismaYili,
+        eFaturaTipi: 1,
+        eBelgeTipi: 1,
+      }),
+    });
+    const j = await r.json();
+    if (j?.basarili && typeof j.xml === "string") {
+      const doc = new DOMParser().parseFromString(j.xml, "application/xml");
+      if (!doc.querySelector("parsererror")) docAsistanBaglamKaydet(uid, doc);
+    }
+  } catch (e) {
+    console.warn("[evrak-olustur] XML alınamadı:", e);
+  }
+  irliste = irsaliyeNoListesiXmlden(uid);
+  return irliste;
+}
+
+/**
+ * Karttaki «Sadece evrak oluştur»: irsaliye senkronu / stok kartı / GİB kabul
+ * ADIMLARINI atlar; yalnızca İrsaliyedenFaturaOlusturmaV2 çağrısını yapar.
+ * @param {string} guid
+ */
+async function tekFaturaSadeceEvrakOlustur(guid) {
+  const uid = String(guid || "").trim();
+  const card = kartGuidIleBul(uid);
+  if (!uid || !oturum?.auth) {
+    alert("Oturum bilgisi veya fatura GUID eksik.");
+    return;
+  }
+  if (!card) {
+    alert("Kart bulunamadı.");
+    return;
+  }
+  if (kartIrsaliyesizMi(card)) {
+    alert(
+      "Bu belgede irsaliye yok; «Sadece evrak oluştur» yalnızca irsaliyeli faturalarda çalışır. «Fatura kabul»ü kullanın.",
+    );
+    return;
+  }
+  if (card.dataset.evrakBusy === "1") return;
+
+  const eFaturaID = String(card.dataset.efaturaId ?? "").trim();
+  if (!mikroIslemOnayiAl("evrak-olustur", { eFaturaID })) return;
+
+  const btnEvrak = card.querySelector('button[data-ac="evrak-olustur"]');
+  card.dataset.evrakBusy = "1";
+  if (btnEvrak) {
+    btnEvrak.disabled = true;
+    btnEvrak.textContent = "Evrak oluşturuluyor…";
+  }
+
+  try {
+    const irliste = await faturaIrsaliyeNolariniHazirla(uid);
+    if (irliste.length === 0) {
+      alert(
+        "Bu fatura için Mikro irsaliye numarası bulunamadı (XML’de irsaliye referansı yok).",
+      );
+      return;
+    }
+
+    const meta = asistanXmlMetaCache.get(uid);
+    const gibEvrakIr = gibFaturaNoEvrakKimligiCoz(eFaturaID);
+    /** @type {string[]} */
+    const kabulAdimlari = [];
+
+    const iz = await irsaliyedenFaturaTekBelge(uid, irliste, {
+      belgeNo: eFaturaID,
+      gibEvrakIr,
+      issueDateIso: meta?.issueDateIso,
+      mikroIrsaliyeEvrakMap: {},
+      kabulAdimlari,
+      irsaliyeSatirOzeti: [],
+      topluKabulAkisi: false,
+    });
+
+    const irTesh =
+      iz.irsaliyedenTeshis != null &&
+      typeof iz.irsaliyedenTeshis === "object" &&
+      !Array.isArray(iz.irsaliyedenTeshis)
+        ? /** @type {Record<string, unknown>} */ (iz.irsaliyedenTeshis)
+        : null;
+    const mikroIcTesh =
+      irTesh?.mikroIcEvrak != null &&
+      typeof irTesh.mikroIcEvrak === "object" &&
+      !Array.isArray(irTesh.mikroIcEvrak)
+        ? /** @type {{ gosterim?: string, seri?: string, sira?: number }} */ (
+            irTesh.mikroIcEvrak
+          )
+        : null;
+    if (mikroIcTesh) mikroIcEvrakKartaYaz(card, mikroIcTesh);
+
+    const bulunamayanStoklar = Array.isArray(irTesh?.bulunamayanStoklar)
+      ? /** @type {unknown[]} */ (irTesh.bulunamayanStoklar)
+          .map((x) => String(x ?? "").trim())
+          .filter(Boolean)
+      : [];
+    const mesajEksikKodlar = Array.isArray(irTesh?.mesajdakiEksikStokKodlari)
+      ? /** @type {unknown[]} */ (irTesh.mesajdakiEksikStokKodlari)
+          .map((x) => String(x ?? "").trim())
+          .filter(Boolean)
+      : [];
+    const eksikKodlar = bulunamayanStoklar.length
+      ? bulunamayanStoklar
+      : mesajEksikKodlar;
+    const eksikSatirlar = Array.isArray(irTesh?.faturalastirilamayanSatirlar)
+      ? /** @type {{ siraNo?: number, stokKodu?: string, stokAdi?: string, miktar?: number, neden?: string }[]} */ (
+          irTesh.faturalastirilamayanSatirlar
+        )
+      : Array.isArray(irTesh?.bulunamayanStokSatirlari)
+        ? /** @type {{ siraNo?: number, stokKodu?: string, stokAdi?: string, miktar?: number, neden?: string }[]} */ (
+            irTesh.bulunamayanStokSatirlari
+          )
+        : [];
+    const toplamKayit = Number(irTesh?.toplamKayit) || 0;
+    const stokNot = eksikSatirlar.length
+      ? `\n\n⚠ Faturalaştırılamayan ${eksikSatirlar.length} satır${toplamKayit ? ` (${Number(irTesh?.satirKayit) || 0}/${toplamKayit} kaydedildi)` : ""}:\n` +
+        eksikSatirlar
+          .map((s) => {
+            const kod = String(s.stokKodu ?? "").trim();
+            const ad = String(s.stokAdi ?? "").trim();
+            const neden =
+              s.neden === "stok_karti_yok"
+                ? " — stok kartı yok"
+                : s.neden === "kismi_kayit"
+                  ? " — kısmi kayıt (kart var)"
+                  : "";
+            return `  • satır #${s.siraNo ?? "?"} · ${kod}${ad ? ` · ${ad}` : ""} · miktar ${s.miktar ?? "?"}${neden}`;
+          })
+          .join("\n")
+      : eksikKodlar.length
+        ? `\n\n⚠ Stok kartı bulunamadığı için faturalaştırılamayan kod(lar):\n${eksikKodlar.join(", ")}`
+        : "";
+
+    if (irsaliyedenYanitEvrakOlustuMu(iz)) {
+      const evOz = iz.evrakOzeti;
+      const ser =
+        evOz && typeof evOz === "object" && !Array.isArray(evOz)
+          ? String(/** @type {Record<string, unknown>} */ (evOz).evrakno_seri ?? "").trim()
+          : "";
+      const sira =
+        evOz && typeof evOz === "object" && !Array.isArray(evOz)
+          ? String(/** @type {Record<string, unknown>} */ (evOz).evrakno_sira ?? "").trim()
+          : "";
+      const ek =
+        ser && sira
+          ? ` (${ser}-${sira})`
+          : mikroIcTesh?.gosterim
+            ? ` (${mikroIcTesh.gosterim})`
+            : "";
+      const satirKayit = Number(irTesh?.satirKayit) || 0;
+      const kismiNot =
+        irTesh?.kismiSatirKayit === true || eksikSatirlar.length
+          ? `\n\n⚠ DİKKAT: Evrak KISMİ oluştu — bazı satırlar kaydedilmedi${satirKayit && toplamKayit ? ` (${satirKayit}/${toplamKayit})` : satirKayit ? ` (${satirKayit} satır kaydedildi)` : ""}.`
+          : "";
+      alert(
+        `Mikro evrakı oluşturuldu${ek}.\n\nİrsaliye(ler): ${irliste.join(", ")}\n\nNot: GİB gelen fatura kabulü YAPILMADI.${kismiNot}${stokNot}`,
+      );
+    } else {
+      const hata =
+        mikroApiJsonHataMetni(iz) ||
+        String(iz.hata ?? "").trim() ||
+        "Mikro evrak oluşmadı.";
+      alert(`Evrak oluşturulamadı.\n\n${hata}${stokNot}`);
+    }
+  } catch (e) {
+    alert(`Evrak oluşturma hatası: ${String((e instanceof Error && e.message) || e)}`);
+  } finally {
+    delete card.dataset.evrakBusy;
+    if (btnEvrak) {
+      btnEvrak.disabled = false;
+      btnEvrak.textContent = "Sadece evrak oluştur";
+    }
   }
 }
 
@@ -4418,10 +4617,21 @@ function kartOlustur(k) {
     btnKabul.dataset.ac = "fatura-kabul";
     btnKabul.textContent = "Fatura kabul";
     btnKabul.disabled = false;
+
+    const btnEvrak = document.createElement("button");
+    btnEvrak.type = "button";
+    btnEvrak.className = "fatura-btn fatura-btn-evrak-olustur";
+    btnEvrak.dataset.ac = "evrak-olustur";
+    btnEvrak.textContent = "Sadece evrak oluştur";
+    btnEvrak.title =
+      "Yalnızca İrsaliyedenFaturaOlusturmaV2 çağrılır; irsaliye satır güncellemesi, stok kartı ve GİB kabul atlanır.";
+    btnEvrak.disabled = false;
+
     kabulWrap.appendChild(secLbl);
     kabulWrap.appendChild(mikroEvrOniz);
     kabulWrap.appendChild(kabulTxt);
     kabulWrap.appendChild(btnKabul);
+    kabulWrap.appendChild(btnEvrak);
     inner.appendChild(kabulWrap);
   }
 
@@ -5047,18 +5257,28 @@ function stokKartAcmaEngelMesaji(stoKod) {
   return `«${kod || "010102"}» SUNTA — StokKaydetV2 ile yeni kart açılmaz.`;
 }
 
-/** Ürün ADINDA geçtiğinde yeni stok kartı açılmayacak desenler (örn. «kasa rulosu»). */
-const STOK_KART_ACMA_ENGELLI_ISIM_DESENLERI = ["kasa rulosu"].map((d) =>
-  String(d)
-    .toLocaleLowerCase("tr-TR")
-    .replace(/[^a-z0-9çğıöşü]+/g, ""),
-);
-
+/**
+ * Ürün adı eşleştirme için normalize: küçük harf (tr) + Türkçe karakterleri
+ * ASCII'ye indirge (ı→i, ş→s …) + harf/rakam dışı her şeyi sil.
+ * Not: tr-TR küçültmede «I» → «ı» olduğundan (örn. «TERAZI» → «terazı»),
+ * desen «terazi» ile eşleşebilmesi için ı/i birleştirilir.
+ */
 function stokIsimNormalizeEslestir(s) {
   return String(s ?? "")
     .toLocaleLowerCase("tr-TR")
-    .replace(/[^a-z0-9çğıöşü]+/g, "");
+    .replace(/ı/g, "i")
+    .replace(/ş/g, "s")
+    .replace(/ç/g, "c")
+    .replace(/ğ/g, "g")
+    .replace(/ö/g, "o")
+    .replace(/ü/g, "u")
+    .replace(/[^a-z0-9]+/g, "");
 }
+
+/** Ürün ADINDA geçtiğinde yeni stok kartı açılmayacak desenler (örn. «kasa rulosu», «terazi etiketi»). */
+const STOK_KART_ACMA_ENGELLI_ISIM_DESENLERI = ["kasa rulosu", "terazi etiketi"]
+  .map((d) => stokIsimNormalizeEslestir(d))
+  .filter(Boolean);
 
 function stokKartAcmaIsimEngelliMi(stoIsim) {
   const n = stokIsimNormalizeEslestir(stoIsim);
@@ -10870,6 +11090,7 @@ function gridTikla(e) {
     void irsaliyeKalemleriArkaPlanda(guid);
   }
   if (btn.dataset.ac === "fatura-kabul") void tekFaturaOtomatikKabulAkisi(guid);
+  if (btn.dataset.ac === "evrak-olustur") void tekFaturaSadeceEvrakOlustur(guid);
   if (btn.dataset.ac === "tutar-kontrol") void faturaTutarKontrol(guid);
 }
 
