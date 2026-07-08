@@ -1,6 +1,6 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-07-08-kurus-yedirme";
+const YORE_FATURALAR_JS_SURUM = "2026-07-08-kurus-yedirme-v5";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -13,8 +13,12 @@ const IRSALIYE_SYNC_SATIR_BEKLEME_MS = 400;
 const IRSALIYE_MIKTAR_TOLERANS = 0.02;
 /** Mikro sth_birimfiyat ile fatura birim fiyatı eşit sayılır (fiyat düzeltmesi atlanır). */
 const IRSALIYE_FIYAT_TOLERANS = 0.005;
-/** Mikro sth_tutar ile fatura LineExtensionAmount eşit sayılır. */
-const IRSALIYE_TUTAR_TOLERANS = 0.01;
+/**
+ * Mikro sth_tutar ile fatura LineExtensionAmount eşit sayılır.
+ * 0.01 çok gevşek kaldığında satırlar güncellenmeden geçip toplamda 1 kuruş
+ * sapma bırakabiliyor; bu yüzden daha sıkı tutulur.
+ */
+const IRSALIYE_TUTAR_TOLERANS = 0.001;
 /**
  * KDV dahil fatura üst toplamı (Not / LegalMonetary) ile satır satır yuvarlanmış
  * tahmin toplamı arasındaki fark bu eşiğin (TL) altındaysa ilk kalemin
@@ -1208,34 +1212,50 @@ function irsaliyeSatirHedefleriniKdvDahilToplamaYedir(satirlar, hedefDahil) {
   if (fark === 0) return null;
   if (Math.abs(fark) > TUTAR_KONTROL_ESIGI) return null;
 
-  const idx = satirlar.findIndex(
-    (r) =>
-      Number.isFinite(r.tutarHaric) &&
-      r.tutarHaric > Math.abs(fark) + 0.01 &&
-      r.miktar > 0,
-  );
-  if (idx < 0) return null;
+  const adaylar = satirlar
+    .map((r, i) => ({ i, r }))
+    .filter(
+      ({ r }) =>
+        Number.isFinite(r.tutarHaric) &&
+        r.tutarHaric > Math.abs(fark) + 0.01 &&
+        r.miktar > 0,
+    )
+    // Görsel etkisi az olsun diye önce büyük tutarlı satırı dene.
+    .sort((a, b) => Number(b.r.tutarHaric) - Number(a.r.tutarHaric));
+  if (adaylar.length === 0) return null;
 
-  const origHaric = satirlar[idx].tutarHaric;
-  const origBf = satirlar[idx].birimFiyat;
   const maxSteps = Math.round(TUTAR_KONTROL_ESIGI * 100);
-  for (let step = -maxSteps; step <= maxSteps; step++) {
-    if (step === 0) continue;
-    const yeniHaric = irsaliyeKurusYuvarla(origHaric + step / 100);
-    if (!(yeniHaric > 0)) continue;
-    satirlar[idx].tutarHaric = yeniHaric;
-    satirlar[idx].birimFiyat =
-      Math.round((yeniHaric / satirlar[idx].miktar) * 1e6) / 1e6;
-    if (tahminiDahil() === hedef) {
-      return {
-        yedirilen: irsaliyeKurusYuvarla(yeniHaric - origHaric),
-        indeks: idx,
-      };
-    }
+  const hedefStep = Math.round(fark * 100);
+  /** @type {number[]} */
+  const stepSirasi = [];
+  if (hedefStep !== 0 && Math.abs(hedefStep) <= maxSteps) stepSirasi.push(hedefStep);
+  for (let d = 1; d <= maxSteps; d++) {
+    const a = hedefStep - d;
+    const b = hedefStep + d;
+    if (a !== 0 && Math.abs(a) <= maxSteps) stepSirasi.push(a);
+    if (b !== 0 && Math.abs(b) <= maxSteps) stepSirasi.push(b);
   }
 
-  satirlar[idx].tutarHaric = origHaric;
-  satirlar[idx].birimFiyat = origBf;
+  for (const { i: idx } of adaylar) {
+    const origHaric = satirlar[idx].tutarHaric;
+    const origBf = satirlar[idx].birimFiyat;
+    for (const step of stepSirasi) {
+      const yeniHaric = irsaliyeKurusYuvarla(origHaric + step / 100);
+      if (!(yeniHaric > 0)) continue;
+      satirlar[idx].tutarHaric = yeniHaric;
+      satirlar[idx].birimFiyat =
+        Math.round((yeniHaric / satirlar[idx].miktar) * 1e6) / 1e6;
+      if (tahminiDahil() === hedef) {
+        return {
+          yedirilen: irsaliyeKurusYuvarla(yeniHaric - origHaric),
+          indeks: idx,
+        };
+      }
+    }
+    satirlar[idx].tutarHaric = origHaric;
+    satirlar[idx].birimFiyat = origBf;
+  }
+
   return null;
 }
 
@@ -10824,9 +10844,8 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
     }
 
     /**
-     * Mikro her satırda KDV’yi kuruşa yuvarlayıp topladığı için Σ satır, fatura
-     * Not / Payable tutarından ±0,01 sapabilir. Yazmadan önce farkı ilk satıra
-     * yedir (UI kalem tablosundaki mantığın Mikro yoluna taşınmış hali).
+     * Satır tutarlarını birebir koru: XML satır tutarı neyse onu gönder.
+     * Toplam fark oluşursa sadece raporla; hiçbir satıra otomatik kuruş yedirme yapma.
      */
     /** @type {Map<number, { tutarHaric: number, birimFiyat: number }>} */
     const faturaSatirHedefMap = new Map();
@@ -10851,18 +10870,15 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
     }
     const faturaDahilHedefOn = irsaliyeFaturaKdvDahilHedef(doc);
     if (faturaDahilHedefOn != null && kurusYedirAdaylari.length > 0) {
-      const yedir = irsaliyeSatirHedefleriniKdvDahilToplamaYedir(
-        kurusYedirAdaylari,
-        faturaDahilHedefOn,
-      );
-      if (yedir) {
-        const aday = kurusYedirAdaylari[yedir.indeks];
-        faturaSatirHedefMap.set(aday.pi, {
-          tutarHaric: aday.tutarHaric,
-          birimFiyat: aday.birimFiyat,
-        });
+      let tahminiDahil = 0;
+      for (const r of kurusYedirAdaylari) {
+        tahminiDahil += mikroSatirKdvDahilTahmin(r.tutarHaric, r.kdvYuzde);
+      }
+      tahminiDahil = irsaliyeKurusYuvarla(tahminiDahil);
+      const farkOn = irsaliyeKurusYuvarla(tahminiDahil - faturaDahilHedefOn);
+      if (farkOn !== 0) {
         islemAdimlari.push(
-          `Kuruş hizalama: fatura KDV dahil hedef ${irsaliyeKurusYuvarla(faturaDahilHedefOn).toFixed(2)} ₺ ile satır Σ farkı ${yedir.yedirilen.toFixed(2)} ₺ — satır ${aday.pi + 1} sth_tutar’a yedirildi.`,
+          `Bilgi: satır toplamı KDV dahil ${tahminiDahil.toFixed(2)} ₺, fatura hedefi ${irsaliyeKurusYuvarla(faturaDahilHedefOn).toFixed(2)} ₺ (fark ${farkOn.toFixed(2)} ₺). Satır tutarlarına dokunulmadı.`,
         );
       }
     }
@@ -11138,7 +11154,9 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         sth_miktar: miktar,
         ...(tutarGuncellenecek && faturaHedef
           ? {
-              sth_birimfiyat: faturaHedef.birimFiyat,
+              // Kuruş hizalamada ana hedef sth_tutar'dır. Birim fiyatı da
+              // zorlayınca (6 hane yuvarlama) Mikro tarafında tekrar
+              // çarpım/yuvarlama farkı doğup ±0,01 sapma üretebiliyor.
               sth_tutar: faturaHedef.tutarHaric,
             }
           : {}),
