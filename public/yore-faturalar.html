@@ -2509,6 +2509,33 @@
         border-color: #fcd34d;
       }
 
+      .kabul-ozet-irs-tablo td.kabul-ozet-fiyat-farkli {
+        background: rgba(254, 226, 226, 0.85);
+        color: #b91c1c;
+        font-weight: 700;
+      }
+
+      .kabul-ozet-irs-tablo .kabul-ozet-fiyat-dahil {
+        font-size: 0.72rem;
+        font-weight: 400;
+        color: #64748b;
+        margin-top: 1px;
+      }
+
+      .kabul-ozet-irs-tablo td.kabul-ozet-fiyat-farkli .kabul-ozet-fiyat-dahil {
+        color: #b91c1c;
+      }
+
+      .kabul-ozet-irs-tablo tfoot tr.kabul-ozet-irs-toplam td {
+        background: #f1f5f9;
+        font-weight: 700;
+        border-top: 2px solid #cbd5e1;
+      }
+
+      .kabul-ozet-irs-tablo tfoot tr.kabul-ozet-irs-toplam td:first-child {
+        text-align: right;
+      }
+
       .kabul-ozet-durum-etiket {
         display: inline-block;
         padding: 0.12rem 0.45rem;
@@ -3478,7 +3505,7 @@
         aria-labelledby="stok-modal-title"
       >
         <div class="cari-modal-bar">
-          <h2 id="stok-modal-title">Mikro stok kartları</h2>
+          <h2 id="stok-modal-title">Stok kartları</h2>
           <button type="button" class="pdf-modal-kapat" id="stok-modal-kapat">
             Kapat
           </button>
@@ -3502,7 +3529,7 @@
               enterkeyhint="search"
             />
             <button type="button" class="btn-cari-modal-ikincil" id="stok-modal-yenile">
-              Tamponu sıfırla ve yeniden çek
+              Mikro’dan senkronla
             </button>
           </div>
           <p id="stok-modal-durum" class="cari-modal-durum" aria-live="polite"></p>
@@ -3758,6 +3785,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=2026061248"></script>
+    <script src="./yore-faturalar.js?v=202607061545"></script>
   </body>
 </html>

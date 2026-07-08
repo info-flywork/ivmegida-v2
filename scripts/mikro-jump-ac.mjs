@@ -32,9 +32,12 @@
 import { execSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import dotenv from "dotenv";
@@ -69,6 +72,7 @@ const VARSAYILAN = {
   hedefEkranSifirlamaTimeoutSn: 25,
   faturaListedeBeklemeSn: 10,
   filtreSinyalBeklemeSn: 600,
+  filtreSonrasiKapatBeklemeMs: 5000,
 };
 
 /** PowerShell: pencere odaklama (SetForegroundWindow + AttachThreadInput). */
@@ -86,7 +90,7 @@ const PS_KEYS_ALT_E_ENSURE = `if (-not ('IvmeKeys' -as [type])) { ${PS_KEYS_ALT_
 
 /** Pencere iç alanının ortasına sol tık. */
 const PS_MOUSE_SOL_TIK_TYPE =
-  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeMouse { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect); [DllImport(\"user32.dll\")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X, int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo); public const int LEFTDOWN = 0x0002; public const int LEFTUP = 0x0004; public static void SolTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void ClientOrtasinaTikla(IntPtr h) { RECT r; GetClientRect(h, out r); var pt = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 }; ClientToScreen(h, ref pt); SolTik(pt.X, pt.Y); } public static void EkrandaSolTik(int x, int y) { SolTik(x, y); } }'";
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeMouse { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect); [DllImport(\"user32.dll\")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X, int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo); public const int LEFTDOWN = 0x0002; public const int LEFTUP = 0x0004; public static void SolTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(100); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void CiftTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(120); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); System.Threading.Thread.Sleep(180); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void SecVeCiftTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(120); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); System.Threading.Thread.Sleep(200); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); System.Threading.Thread.Sleep(180); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void ClientOrtasinaTikla(IntPtr h) { RECT r; GetClientRect(h, out r); var pt = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 }; ClientToScreen(h, ref pt); SolTik(pt.X, pt.Y); } public static void EkrandaSolTik(int x, int y) { SolTik(x, y); } public static void EkrandaCiftTik(int x, int y) { CiftTik(x, y); } public static void EkrandaSecVeCiftTik(int x, int y) { SecVeCiftTik(x, y); } }'";
 
 const PS_MOUSE_SOL_TIK_ENSURE = `if (-not ('IvmeMouse' -as [type])) { ${PS_MOUSE_SOL_TIK_TYPE} }`;
 
@@ -125,14 +129,32 @@ function bekle(ms) {
 }
 
 /**
+ * PowerShell çalıştır. Kısa betikler -Command ile; uzun betikler (Windows
+ * komut satırı ~8191 karakter limitini aşanlar) geçici .ps1 dosyasına yazılıp
+ * -File ile çalıştırılır ("The command line is too long." hatasını önler).
  * @param {string} ps
  * @returns {string}
  */
 function powershellCalistir(ps) {
-  return execSync(
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "${ps.replace(/"/g, '\\"')}"`,
-    { encoding: "utf8", windowsHide: true },
-  ).trim();
+  const komut = `powershell -NoProfile -ExecutionPolicy Bypass -Command "${ps.replace(/"/g, '\\"')}"`;
+  if (komut.length <= 7500) {
+    return execSync(komut, { encoding: "utf8", windowsHide: true }).trim();
+  }
+  const dosya = join(
+    tmpdir(),
+    `mikro-jump-ps-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}.ps1`,
+  );
+  try {
+    writeFileSync(dosya, `\uFEFF${ps}`, "utf8");
+    return execSync(
+      `powershell -NoProfile -ExecutionPolicy Bypass -File "${dosya}"`,
+      { encoding: "utf8", windowsHide: true, maxBuffer: 40 * 1024 * 1024 },
+    ).trim();
+  } finally {
+    try {
+      unlinkSync(dosya);
+    } catch {}
+  }
 }
 
 /**
@@ -209,6 +231,9 @@ function yapilandirmaOku() {
     filtreSinyalBeklemeSn:
       Number(process.env.MIKRO_JUMP_FILTRE_SINYAL_BEKLEME_SN) ||
       VARSAYILAN.filtreSinyalBeklemeSn,
+    filtreSonrasiKapatBeklemeMs:
+      Number(process.env.MIKRO_JUMP_FILTRE_SONRASI_KAPAT_BEKLEME_MS) ||
+      VARSAYILAN.filtreSonrasiKapatBeklemeMs,
   };
 }
 
@@ -761,8 +786,9 @@ function mikroJumpHedefPencereOrtasinaTikla(cfg) {
  * Gelen faturalar e-Fatura ekranında tarih aralığı + belge no filtresi.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }} gorev
+ * @param {{ kapatMikro?: boolean }} [secenekler]
  */
-async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev) {
+async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev, secenekler = {}) {
   const ilkTus = mikroJumpTarihTusDizisi(gorev?.gibIlkTarih ?? "");
   const sonTus = mikroJumpTarihTusDizisi(gorev?.gibSonTarih ?? "");
   const faturaNo = String(gorev?.faturaBelgeNo ?? "").trim();
@@ -856,10 +882,29 @@ async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev) {
     return { durum: "hata", mesaj: `Alt+B sonrası 2. Enter gönderilemedi (${tus}).` };
   }
 
+  const kapatMikro = secenekler.kapatMikro !== false;
+  /** @type {boolean | undefined} */
+  let mikroKapatildi;
+  if (kapatMikro) {
+    const kapatBekleMs = cfg.filtreSonrasiKapatBeklemeMs;
+    console.log(
+      `[mikro-jump-ac] 2. Enter sonrası ${Math.round(kapatBekleMs / 1000)} sn bekleniyor, Mikro Jump kapatılacak…`,
+    );
+    await bekle(kapatBekleMs);
+    mikroKapatildi = await mikroJumpTamamenKapat(cfg);
+    if (!mikroKapatildi) {
+      console.warn("[mikro-jump-ac] Mikro Jump kapatılamadı (süreç hâlâ çalışıyor olabilir).");
+    }
+  }
+
+  console.log(`[mikro-jump-ac] Gelen fatura filtresi tamamlandı: ${faturaNo}`);
   return {
     durum: "giris_tamam",
-    mesaj: `Gelen fatura filtresi uygulandı (${faturaNo}).`,
+    mesaj: kapatMikro
+      ? `Gelen fatura filtresi uygulandı (${faturaNo}); Mikro Jump kapatıldı.`
+      : `Gelen fatura filtresi uygulandı (${faturaNo}).`,
     jumpFiltre: { ilkTus, sonTus, faturaNo },
+    ...(kapatMikro ? { mikroKapatildi } : {}),
   };
 }
 
@@ -913,7 +958,9 @@ async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler
       console.log(
         `[mikro-jump-ac] Toplu bağlama ${i + 1}/${faturalar.length}: ${f.faturaBelgeNo}`,
       );
-      const filtre = await mikroJumpGelenFaturaFiltreAkisi(cfg, f);
+      const filtre = await mikroJumpGelenFaturaFiltreAkisi(cfg, f, {
+        kapatMikro: i === faturalar.length - 1,
+      });
       if (filtre.durum !== "giris_tamam") {
         console.warn(
           `[mikro-jump-ac] Toplu bağlama hata (${f.faturaBelgeNo}): ${filtre.mesaj || filtre.durum}`,

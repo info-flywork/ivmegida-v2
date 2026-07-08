@@ -1,4 +1,9 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
+/** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
+const YORE_FATURALAR_JS_SURUM = "2026-07-08-kurus-yedirme";
+if (typeof console !== "undefined") {
+  console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
+}
 const API_PORT = "3000";
 /** Aynı anda kaç fatura kartı için e-Belge XML isteği */
 const XML_KART_ONYUKLEME_PARALEL = 4;
@@ -8,10 +13,13 @@ const IRSALIYE_SYNC_SATIR_BEKLEME_MS = 400;
 const IRSALIYE_MIKTAR_TOLERANS = 0.02;
 /** Mikro sth_birimfiyat ile fatura birim fiyatı eşit sayılır (fiyat düzeltmesi atlanır). */
 const IRSALIYE_FIYAT_TOLERANS = 0.005;
+/** Mikro sth_tutar ile fatura LineExtensionAmount eşit sayılır. */
+const IRSALIYE_TUTAR_TOLERANS = 0.01;
 /**
- * Kabulde, e-fatura KDV dahil toplamı ile kalemler toplamı arasındaki fark bu
- * eşiğin (TL) altındaysa ilk kalemin toplam tutarına yedirilir; üstündeyse
- * kabul/düzeltme durdurulur.
+ * KDV dahil fatura üst toplamı (Not / LegalMonetary) ile satır satır yuvarlanmış
+ * tahmin toplamı arasındaki fark bu eşiğin (TL) altındaysa ilk kalemin
+ * sth_tutar’ına yedirilir; üstündeyse yedirme yapılmaz (gerçek uyuşmazlık
+ * maskelenmesin).
  */
 const TUTAR_KONTROL_ESIGI = 1.0;
 /**
@@ -1083,6 +1091,280 @@ function irsaliyeKalemDurumGosterim(durum) {
 }
 
 /**
+ * Toplam hücresi: üstte KDV hariç toplam, altında KDV dahil toplam.
+ * @param {boolean} gecerli
+ * @param {number} haric
+ * @param {number} dahil
+ * @returns {HTMLTableCellElement}
+ */
+function irsaliyeToplamHucresi(gecerli, haric, dahil) {
+  const td = document.createElement("td");
+  if (!gecerli) {
+    td.textContent = "—";
+    return td;
+  }
+  const ust = document.createElement("div");
+  ust.textContent = analizFormatTRY(haric);
+  td.appendChild(ust);
+  const alt = document.createElement("div");
+  alt.className = "kabul-ozet-fiyat-dahil";
+  alt.textContent = `KDV dahil: ${analizFormatTRY(dahil)}`;
+  td.appendChild(alt);
+  return td;
+}
+
+/**
+ * Bir fiyat hücresi kurar: üstte KDV hariç birim fiyat, altında KDV dahil değeri.
+ * @param {number|null} fiyatHaric
+ * @param {number} kdvOran
+ * @param {boolean} farkli
+ * @returns {HTMLTableCellElement}
+ */
+function irsaliyeFiyatHucresi(fiyatHaric, kdvOran, farkli) {
+  const td = document.createElement("td");
+  if (fiyatHaric == null || !Number.isFinite(fiyatHaric)) {
+    td.textContent = "—";
+    return td;
+  }
+  const ust = document.createElement("div");
+  ust.textContent = analizFormatTRYTam(fiyatHaric);
+  td.appendChild(ust);
+  const dahil = fiyatHaric * (1 + (Number.isFinite(kdvOran) ? kdvOran : 0) / 100);
+  const alt = document.createElement("div");
+  alt.className = "kabul-ozet-fiyat-dahil";
+  alt.textContent = `KDV dahil: ${analizFormatTRYTam(dahil)}`;
+  td.appendChild(alt);
+  if (farkli) td.classList.add("kabul-ozet-fiyat-farkli");
+  return td;
+}
+
+/** @param {number} x */
+function irsaliyeKurusYuvarla(x) {
+  const n = Number(x);
+  if (!Number.isFinite(n)) return n;
+  // IEEE 754: örn. 2.175 * 100 → 217.4999…; toFixed ara adımı banker’s-komşu tuzaklarını keser.
+  return Math.round(Number((n * 100).toFixed(8))) / 100;
+}
+
+/**
+ * Mikro satır KDV tutarı tahmini (IrsaliyedenFatura öncesi irsaliye satırı).
+ * @param {number} haric
+ * @param {number} kdvYuzde
+ */
+function mikroSatirKdvTutariTahmin(haric, kdvYuzde) {
+  const oran = Number.isFinite(Number(kdvYuzde)) ? Number(kdvYuzde) : 0;
+  return irsaliyeKurusYuvarla((haric * oran) / 100);
+}
+
+/** @param {number} haric @param {number} kdvYuzde */
+function mikroSatirKdvDahilTahmin(haric, kdvYuzde) {
+  return irsaliyeKurusYuvarla(haric + mikroSatirKdvTutariTahmin(haric, kdvYuzde));
+}
+
+/**
+ * Fatura KDV dahil hedef tutarı.
+ * Öncelik: Not’taki yazı tutarı → LegalMonetary Payable → TaxInclusive.
+ * @param {Document} doc
+ */
+function irsaliyeFaturaKdvDahilHedef(doc) {
+  const notTutar = ublNotToplamTutar(doc);
+  if (notTutar != null && Number.isFinite(notTutar) && notTutar > 0) {
+    return notTutar;
+  }
+  const lm = legalMonetaryToplamlari(doc);
+  if (lm.payable != null && Number.isFinite(Number(lm.payable))) {
+    return Number(lm.payable);
+  }
+  if (lm.taxInclusive != null && Number.isFinite(Number(lm.taxInclusive))) {
+    return Number(lm.taxInclusive);
+  }
+  return null;
+}
+
+/**
+ * Mikro satır satır KDV’yi kuruşa yuvarlayıp topladığı için Σ satır, fatura
+ * üst toplamından ±0,01 (bazen birkaç kuruş) sapabilir. Farkı
+ * TUTAR_KONTROL_ESIGI içinde ilk uygun satırın sth_tutar’ına yedirir.
+ * @param {{ tutarHaric: number, birimFiyat: number, miktar: number, kdvYuzde: number }[]} satirlar
+ * @param {number} hedefDahil
+ * @returns {{ yedirilen: number, indeks: number } | null}
+ */
+function irsaliyeSatirHedefleriniKdvDahilToplamaYedir(satirlar, hedefDahil) {
+  if (!(hedefDahil > 0) || !Array.isArray(satirlar) || satirlar.length === 0) {
+    return null;
+  }
+
+  const tahminiDahil = () => {
+    let s = 0;
+    for (const r of satirlar) {
+      if (!(r.tutarHaric > 0)) continue;
+      s += mikroSatirKdvDahilTahmin(r.tutarHaric, r.kdvYuzde);
+    }
+    return irsaliyeKurusYuvarla(s);
+  };
+
+  const hedef = irsaliyeKurusYuvarla(hedefDahil);
+  let fark = irsaliyeKurusYuvarla(hedef - tahminiDahil());
+  if (fark === 0) return null;
+  if (Math.abs(fark) > TUTAR_KONTROL_ESIGI) return null;
+
+  const idx = satirlar.findIndex(
+    (r) =>
+      Number.isFinite(r.tutarHaric) &&
+      r.tutarHaric > Math.abs(fark) + 0.01 &&
+      r.miktar > 0,
+  );
+  if (idx < 0) return null;
+
+  const origHaric = satirlar[idx].tutarHaric;
+  const origBf = satirlar[idx].birimFiyat;
+  const maxSteps = Math.round(TUTAR_KONTROL_ESIGI * 100);
+  for (let step = -maxSteps; step <= maxSteps; step++) {
+    if (step === 0) continue;
+    const yeniHaric = irsaliyeKurusYuvarla(origHaric + step / 100);
+    if (!(yeniHaric > 0)) continue;
+    satirlar[idx].tutarHaric = yeniHaric;
+    satirlar[idx].birimFiyat =
+      Math.round((yeniHaric / satirlar[idx].miktar) * 1e6) / 1e6;
+    if (tahminiDahil() === hedef) {
+      return {
+        yedirilen: irsaliyeKurusYuvarla(yeniHaric - origHaric),
+        indeks: idx,
+      };
+    }
+  }
+
+  satirlar[idx].tutarHaric = origHaric;
+  satirlar[idx].birimFiyat = origBf;
+  return null;
+}
+
+/**
+ * İrsaliye kalem tablosunu (Mikro ↔ fatura fiyat karşılaştırması + toplam satırı) oluşturur.
+ * Toplamlar: Σ (miktar × birim fiyat) — hem KDV hariç hem KDV dahil.
+ * @param {{ satirNo: number, stokKodu: string, miktar: number, urun: string, kdvYuzde?: number, irsaliyeDurum?: string, mikroBirimFiyat?: number|null, faturaBirimFiyat?: number|null }[]} irSatirlar
+ */
+function irsaliyeFiyatTablosuOlustur(irSatirlar) {
+  const tbl = document.createElement("table");
+  tbl.className = "kabul-ozet-mini-tablo kabul-ozet-irs-tablo";
+  tbl.innerHTML =
+    "<thead><tr><th>Sıra</th><th>Ürün</th><th>Stok kodu</th><th>Miktar</th><th>Mikro fiyat</th><th>Fatura fiyat</th><th>Durum</th></tr></thead>";
+  const tb = document.createElement("tbody");
+
+  let mikroToplam = 0;
+  let faturaToplam = 0;
+  let mikroToplamDahil = 0;
+  let faturaToplamDahil = 0;
+  let mikroToplamGecerli = false;
+  let faturaToplamGecerli = false;
+
+  for (const r of irSatirlar) {
+    const tr = document.createElement("tr");
+    const durumG = irsaliyeKalemDurumGosterim(String(r.irsaliyeDurum ?? ""));
+    if (durumG.satirSinif) tr.className = durumG.satirSinif;
+
+    const tdSn = document.createElement("td");
+    tdSn.textContent = String(r.satirNo ?? "—");
+    tr.appendChild(tdSn);
+
+    const tdUr = document.createElement("td");
+    tdUr.textContent = String(r.urun ?? "—");
+    tr.appendChild(tdUr);
+
+    const tdSt = document.createElement("td");
+    tdSt.textContent = String(r.stokKodu ?? "—");
+    tr.appendChild(tdSt);
+
+    const miktar = Number(r.miktar);
+    const kdvOran = Number(r.kdvYuzde);
+    const tdMk = document.createElement("td");
+    tdMk.textContent = String(r.miktar ?? "—");
+    tr.appendChild(tdMk);
+
+    const mFiyat = r.mikroBirimFiyat == null ? null : Number(r.mikroBirimFiyat);
+    const fFiyat =
+      r.faturaBirimFiyat == null ? null : Number(r.faturaBirimFiyat);
+    const fiyatFarkli =
+      mFiyat != null && fFiyat != null && Math.abs(mFiyat - fFiyat) > 0.005;
+
+    // Toplam: satır tutarları (faturaTutarHaric / miktar×bf) — yuvarlamasız float
+    // çarpan toplamı yerine Mikro’nun sth_tutar + satır KDV modeline yakın.
+    const fHaric =
+      r.faturaTutarHaric != null && Number.isFinite(Number(r.faturaTutarHaric))
+        ? Number(r.faturaTutarHaric)
+        : fFiyat != null && Number.isFinite(miktar)
+          ? irsaliyeKurusYuvarla(miktar * fFiyat)
+          : null;
+    const mHaric =
+      r.faturaTutarHaric != null &&
+      Number.isFinite(Number(r.faturaTutarHaric)) &&
+      (r.irsaliyeDurum === "guncellendi" || r.irsaliyeDurum === "zaten_dogru")
+        ? Number(r.faturaTutarHaric)
+        : mFiyat != null && Number.isFinite(miktar)
+          ? irsaliyeKurusYuvarla(miktar * mFiyat)
+          : null;
+
+    if (mHaric != null && Number.isFinite(mHaric)) {
+      mikroToplam += mHaric;
+      mikroToplamDahil += mikroSatirKdvDahilTahmin(
+        irsaliyeKurusYuvarla(mHaric),
+        kdvOran,
+      );
+      mikroToplamGecerli = true;
+    }
+    if (fHaric != null && Number.isFinite(fHaric)) {
+      faturaToplam += fHaric;
+      faturaToplamDahil += mikroSatirKdvDahilTahmin(
+        irsaliyeKurusYuvarla(fHaric),
+        kdvOran,
+      );
+      faturaToplamGecerli = true;
+    }
+
+    tr.appendChild(irsaliyeFiyatHucresi(mFiyat, kdvOran, fiyatFarkli));
+    tr.appendChild(irsaliyeFiyatHucresi(fFiyat, kdvOran, fiyatFarkli));
+
+    const tdDr = document.createElement("td");
+    const etiket = document.createElement("span");
+    etiket.className = durumG.etiketSinif;
+    etiket.textContent = durumG.metin;
+    tdDr.appendChild(etiket);
+    tr.appendChild(tdDr);
+
+    tb.appendChild(tr);
+  }
+  tbl.appendChild(tb);
+
+  if (mikroToplamGecerli) {
+    mikroToplam = irsaliyeKurusYuvarla(mikroToplam);
+    mikroToplamDahil = irsaliyeKurusYuvarla(mikroToplamDahil);
+  }
+  if (faturaToplamGecerli) {
+    faturaToplam = irsaliyeKurusYuvarla(faturaToplam);
+    faturaToplamDahil = irsaliyeKurusYuvarla(faturaToplamDahil);
+  }
+
+  const tfoot = document.createElement("tfoot");
+  const trT = document.createElement("tr");
+  trT.className = "kabul-ozet-irs-toplam";
+  const tdLabel = document.createElement("td");
+  tdLabel.colSpan = 4;
+  tdLabel.textContent = "Toplam (Σ satır tutarı)";
+  trT.appendChild(tdLabel);
+  trT.appendChild(
+    irsaliyeToplamHucresi(mikroToplamGecerli, mikroToplam, mikroToplamDahil),
+  );
+  trT.appendChild(
+    irsaliyeToplamHucresi(faturaToplamGecerli, faturaToplam, faturaToplamDahil),
+  );
+  trT.appendChild(document.createElement("td"));
+  tfoot.appendChild(trT);
+  tbl.appendChild(tfoot);
+
+  return tbl;
+}
+
+/**
  * @param {{
  *   guid: string,
  *   eFaturaID: string,
@@ -1095,7 +1377,7 @@ function irsaliyeKalemDurumGosterim(durum) {
  *   mikroGelenKabulYapildi?: boolean,
  *   mikroEvrakOlusmadi?: boolean,
  *   islemAdimlari?: string[],
- *   irsaliyeSatirOzeti?: { satirNo: number, stokKodu: string, miktar: number, urun: string, irsaliyeDurum?: string }[],
+ *   irsaliyeSatirOzeti?: { satirNo: number, stokKodu: string, miktar: number, urun: string, irsaliyeDurum?: string, mikroBirimFiyat?: number|null, faturaBirimFiyat?: number|null }[],
  *   stokKartlariEklenen?: { kod: string, ad: string, barkod?: string }[],
  * }} o
  * mikroKabulZamanOzel: Mikro kabul zamanı için özel metin (test modu).
@@ -1229,45 +1511,7 @@ function kabulOzetiModalGoster(o) {
   bolumIr.appendChild(ozIr);
 
   if (irSatirlar.length > 0) {
-    const tbl = document.createElement("table");
-    tbl.className = "kabul-ozet-mini-tablo kabul-ozet-irs-tablo";
-    tbl.innerHTML =
-      "<thead><tr><th>Sıra</th><th>Ürün</th><th>Stok kodu</th><th>Miktar</th><th>Durum</th></tr></thead>";
-    const tb = document.createElement("tbody");
-    for (const r of irSatirlar) {
-      const tr = document.createElement("tr");
-      const durumG = irsaliyeKalemDurumGosterim(
-        String(r.irsaliyeDurum ?? ""),
-      );
-      if (durumG.satirSinif) tr.className = durumG.satirSinif;
-
-      const tdSn = document.createElement("td");
-      tdSn.textContent = String(r.satirNo ?? "—");
-      tr.appendChild(tdSn);
-
-      const tdUr = document.createElement("td");
-      tdUr.textContent = String(r.urun ?? "—");
-      tr.appendChild(tdUr);
-
-      const tdSt = document.createElement("td");
-      tdSt.textContent = String(r.stokKodu ?? "—");
-      tr.appendChild(tdSt);
-
-      const tdMk = document.createElement("td");
-      tdMk.textContent = String(r.miktar ?? "—");
-      tr.appendChild(tdMk);
-
-      const tdDr = document.createElement("td");
-      const etiket = document.createElement("span");
-      etiket.className = durumG.etiketSinif;
-      etiket.textContent = durumG.metin;
-      tdDr.appendChild(etiket);
-      tr.appendChild(tdDr);
-
-      tb.appendChild(tr);
-    }
-    tbl.appendChild(tb);
-    bolumIr.appendChild(tbl);
+    bolumIr.appendChild(irsaliyeFiyatTablosuOlustur(irSatirlar));
   }
 
   const bolumStok = document.createElement("section");
@@ -1320,6 +1564,91 @@ function kabulOzetiModalGoster(o) {
   kabulOzetIcerik.appendChild(dlGenel);
   kabulOzetIcerik.appendChild(bolumIr);
   kabulOzetIcerik.appendChild(bolumStok);
+
+  if (Array.isArray(o.islemAdimlari) && o.islemAdimlari.length > 0) {
+    const det = document.createElement("details");
+    det.className = "kabul-ozet-teknik";
+    const summ = document.createElement("summary");
+    summ.textContent = "Teknik adım listesi (Mikro / sunucu günlüğü)";
+    det.appendChild(summ);
+    const ol = document.createElement("ol");
+    ol.className = "kabul-ozet-adimlar";
+    for (const sat of o.islemAdimlari) {
+      const li = document.createElement("li");
+      li.textContent = String(sat ?? "");
+      ol.appendChild(li);
+    }
+    det.appendChild(ol);
+    kabulOzetIcerik.appendChild(det);
+  }
+
+  kabulOzetModal.hidden = false;
+}
+
+/**
+ * Tek başına «İrsaliye» butonu sonrası: yalnızca fiyat karşılaştırma listesini gösterir.
+ * @param {{
+ *   eFaturaID?: string,
+ *   cariUnvan?: string,
+ *   irsaliyeGuncellenenSatir?: number,
+ *   irsaliyeSatirOzeti?: { satirNo: number, stokKodu: string, miktar: number, urun: string, kdvYuzde?: number, irsaliyeDurum?: string, mikroBirimFiyat?: number|null, faturaBirimFiyat?: number|null }[],
+ *   islemAdimlari?: string[],
+ * }} o
+ */
+function irsaliyeFiyatListesiModalGoster(o) {
+  if (!kabulOzetModal || !kabulOzetIcerik) return;
+  kabulOzetIcerik.replaceChildren();
+
+  const baslikEl = document.getElementById("kabul-ozet-title");
+  if (baslikEl) baslikEl.textContent = "İrsaliye kalem fiyatları";
+
+  const banner = document.createElement("div");
+  banner.className = "kabul-ozet-banner";
+  const banStrong = document.createElement("strong");
+  banStrong.textContent = "İrsaliye kalemleri (Mikro ↔ fatura fiyat karşılaştırması).";
+  banner.appendChild(banStrong);
+  const meta = [];
+  if (o.eFaturaID) meta.push(`e-Fatura: ${o.eFaturaID}`);
+  if (o.cariUnvan) meta.push(o.cariUnvan);
+  if (meta.length > 0) {
+    banner.appendChild(document.createTextNode(` ${meta.join(" — ")}`));
+  }
+  kabulOzetIcerik.appendChild(banner);
+
+  const bolumIr = document.createElement("section");
+  bolumIr.className = "kabul-ozet-bolum";
+  const hIr = document.createElement("h3");
+  hIr.className = "kabul-ozet-bolum-baslik";
+  hIr.textContent = "İrsaliye kalemleri (Mikro)";
+  bolumIr.appendChild(hIr);
+
+  const irSatirlar = Array.isArray(o.irsaliyeSatirOzeti)
+    ? o.irsaliyeSatirOzeti
+    : [];
+  const farkliN = irSatirlar.filter((r) => {
+    const m = r.mikroBirimFiyat == null ? null : Number(r.mikroBirimFiyat);
+    const f = r.faturaBirimFiyat == null ? null : Number(r.faturaBirimFiyat);
+    return m != null && f != null && Math.abs(m - f) > 0.005;
+  }).length;
+
+  const oz = document.createElement("p");
+  oz.className = "kabul-ozet-bolum-aciklama";
+  if (irSatirlar.length === 0) {
+    oz.textContent = "Bu irsaliye için eşleşen kalem bulunamadı.";
+  } else {
+    oz.textContent =
+      `${irSatirlar.length} kalem listelendi` +
+      (farkliN > 0
+        ? `; ${farkliN} kalemde Mikro ile fatura birim fiyatı farklı (kırmızı).`
+        : "; tüm birim fiyatlar Mikro ile aynı.");
+  }
+  bolumIr.appendChild(oz);
+
+  if (irSatirlar.length > 0) {
+    bolumIr.appendChild(irsaliyeFiyatTablosuOlustur(irSatirlar));
+  }
+
+  kabulOzetIcerik.appendChild(bolumIr);
 
   if (Array.isArray(o.islemAdimlari) && o.islemAdimlari.length > 0) {
     const det = document.createElement("details");
@@ -2281,21 +2610,27 @@ async function topluFaturaKabulAkisi(guidListe) {
   void arsivKabulOzetYenile();
 }
 
-/** İrsaliyedenFatura yanıtında gerçekten evrak oluştu mu (yalnızca `basarili` yetmez). */
+/**
+ * İrsaliyedenFatura yanıtında gerçekten evrak oluştu mu (yalnızca `basarili` yetmez).
+ * Kabul isteği YALNIZCA burası true dönerse gönderilir; şüpheli durumda (kesin
+ * evrak kanıtı yoksa) false döner ki evrak oluşmadan GİB kabulü gitmesin.
+ */
 function irsaliyedenYanitEvrakOlustuMu(iz) {
   if (!iz || iz.basarili !== true) return false;
   const tesh = iz.irsaliyedenTeshis;
   if (tesh && typeof tesh === "object" && !Array.isArray(tesh)) {
+    // Mikro açıkça «evrak oluşmadı» dediyse (evrakOlustu=false veya evrakKayit=0),
+    // basarili=true olsa bile evrak yok say.
     if (tesh.evrakOlustu === false) return false;
-    if (tesh.evrakOlustu === true) return true;
     const ek = Number(tesh.evrakKayit);
-    if (Number.isFinite(ek) && ek >= 1) return true;
+    if (Number.isFinite(ek)) return ek >= 1;
+    if (tesh.evrakOlustu === true) return true;
   }
   const evOz = iz.evrakOzeti;
   if (evOz && typeof evOz === "object" && !Array.isArray(evOz)) {
+    // Yalnızca gerçek evrak numarası (evrakno_sira) evrak oluştuğunu kanıtlar;
+    // tek başına guid yeterli sayılmaz (yanlış pozitif → kabulün boşa gitmesi).
     if (String(/** @type {Record<string, unknown>} */ (evOz).evrakno_sira ?? "").trim())
-      return true;
-    if (String(/** @type {Record<string, unknown>} */ (evOz).guid ?? "").trim())
       return true;
   }
   return false;
@@ -3296,8 +3631,19 @@ function stokListesiApiUrl() {
   return `${apiBaseUrl()}/api/stok-listesi`;
 }
 
+/** Mikro StokListesiV2 — geniş tarih aralığı (eski kartlar kaçmasın). */
+const STOK_LISTESI_BASLANGIC = "1900-01-01";
+const STOK_LISTESI_BITIS = "2099-12-31";
+const STOK_LISTESI_SAYFA_BOYUT = 500;
+/** 0: oluşturma, 1/2: diğer tarih filtreleri */
+const STOK_LISTESI_TARIH_TIPLERI = [0, 1, 2];
+
 function stokTamponApiUrl() {
   return `${apiBaseUrl()}/api/stok-tampon`;
+}
+
+function stokDbYazApiUrl() {
+  return `${apiBaseUrl()}/api/stok-db-yaz`;
 }
 
 function stokGunlukSenkronApiUrl() {
@@ -3366,7 +3712,7 @@ function cariListeButonunuAyarla() {
   if (stokListeAcBtn) {
     stokListeAcBtn.disabled = !ok;
     stokListeAcBtn.title = ok
-      ? "Mikro stok tamponu: stok adı ve sto_Guid (İrsaliye’de stok kodu eşlemesi; API’ye sth_Guid gitmez)"
+      ? "MariaDB stok kartları (Yenile ile Mikro’dan tam senkron)"
       : "Önce giriş yapıp listeyi bu sayfaya aktarın";
   }
   if (gridGorunurleriSecBtn) {
@@ -3648,23 +3994,66 @@ async function stokModalTamponuYukle(sifirla) {
     stokDurum.classList.remove("cari-modal-durum-tamam");
     stokDurum.classList.add("cari-modal-durum-uyari");
     stokDurum.textContent = sifirla
-      ? "Mikro’dan tam stok senkronu…"
+      ? "Mikro tam senkron (sunucu: StokListesi + SqlVeri)"
       : "MariaDB önbelleğinden yükleniyor…";
   }
   try {
-    await stokListeOzetiTamponunuDoldur(oturum.auth, null, {
-      zorlaSenkron: sifirla,
-    });
-    stokModalSonMeta = stokTamponSonMeta;
-    const tum = stokListeOzetiTumSatirlar;
-    stokModalSiraliTampon = Array.isArray(tum)
-      ? [...tum].sort((a, b) =>
-          String(a.sto_isim || a.sto_kod || "").localeCompare(
-            String(b.sto_isim || b.sto_kod || ""),
-            "tr",
-          ),
-        )
-      : [];
+    if (sifirla) {
+      if (stokDurum) {
+        stokDurum.textContent =
+          "Mikro tam senkron (StokListesi + SqlVeri STOKLAR)…";
+      }
+      const cy =
+        Number.parseInt(String(oturum.auth.calismaYili ?? ""), 10) ||
+        new Date().getFullYear();
+      const r = await fetch(stokTamponApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kullaniciKodu: oturum.auth.kullaniciKodu,
+          sifre: oturum.auth.sifre,
+          calismaYili: cy,
+          zorlaSenkron: true,
+        }),
+      });
+      /** @type {{ basarili?: boolean, ozet?: Record<string, unknown>[], kayitSayisi?: number, hata?: string, meta?: { sonTamSenkron?: string | null, sonArtimSenkron?: string | null } }} */
+      const j = await r.json().catch(() => ({}));
+      if (!j.basarili) {
+        throw new Error(
+          String(j.hata || "Stok tam senkron başarısız.").slice(0, 280),
+        );
+      }
+      const ozet = Array.isArray(j.ozet) ? j.ozet : [];
+      if (j.meta && typeof j.meta === "object") {
+        stokTamponSonMeta = j.meta;
+        stokModalSonMeta = j.meta;
+      }
+      const anahtar = `${String(oturum.auth.kullaniciKodu ?? "").trim()}|${cy}|stok_ix_seq`;
+      stokOzetDizisiniHaritalaraYaz(ozet, anahtar);
+      stokModalSiraliTampon = [...ozet].sort((a, b) =>
+        String(a.sto_isim || a.sto_kod || "").localeCompare(
+          String(b.sto_isim || b.sto_kod || ""),
+          "tr",
+        ),
+      );
+      if (stokDurum) {
+        stokDurum.textContent = `${stokModalSiraliTampon.length} stok kartı MariaDB'ye yazıldı.`;
+      }
+    } else {
+      await stokListeOzetiTamponunuDoldur(oturum.auth, null, {
+        zorlaSenkron: false,
+      });
+      stokModalSonMeta = stokTamponSonMeta;
+      const tum = stokListeOzetiTumSatirlar;
+      stokModalSiraliTampon = Array.isArray(tum)
+        ? [...tum].sort((a, b) =>
+            String(a.sto_isim || a.sto_kod || "").localeCompare(
+              String(b.sto_isim || b.sto_kod || ""),
+              "tr",
+            ),
+          )
+        : [];
+    }
     if (stokModalSiraliTampon.length === 0) {
       if (stokDurum) {
         stokDurum.classList.remove("cari-modal-durum-tamam");
@@ -4525,21 +4914,12 @@ function kartOlustur(k) {
     "İrsaliye (IrsaliyeDuzeltV2): Her kalem tek istek; stok tamponu stok kodunu Sql/XML ile eşler. Gövdedeki sth_Guid irsaliye hareket satırıdır (sto_Guid ile karıştırılmaz).";
   btnIrSync.dataset.ac = "irsaliye-sync";
 
-  const btnTutar = document.createElement("button");
-  btnTutar.type = "button";
-  btnTutar.className = "fatura-btn fatura-btn-tutar";
-  btnTutar.textContent = "Tutar kontrol";
-  btnTutar.title =
-    "Faturanın toplam tutarı ile Mikro irsaliye satır toplamını (KDV hariç ve KDV dahil) birebir karşılaştırır.";
-  btnTutar.dataset.ac = "tutar-kontrol";
-
   if (!guid) {
     hint.textContent = "GUID eksik — yeniden giriş yapın.";
     hint.style.color = "var(--muted)";
     btnPdf.disabled = true;
     btnXml.disabled = true;
     btnIrSync.disabled = true;
-    btnTutar.disabled = true;
     kartiListeDisiYap(art);
   } else {
     hint.textContent =
@@ -4547,13 +4927,11 @@ function kartOlustur(k) {
     btnPdf.disabled = false;
     btnXml.disabled = false;
     btnIrSync.disabled = false;
-    btnTutar.disabled = false;
   }
 
   aks.appendChild(btnPdf);
   aks.appendChild(btnXml);
   aks.appendChild(btnIrSync);
-  aks.appendChild(btnTutar);
 
   inner.appendChild(tip);
   inner.appendChild(no);
@@ -4576,12 +4954,6 @@ function kartOlustur(k) {
     irDurum.dataset.ek = "irsaliye-sync";
     irDurum.hidden = true;
     inner.appendChild(irDurum);
-
-    const tutarDurum = document.createElement("div");
-    tutarDurum.className = "fatura-kart-tutar-durum";
-    tutarDurum.dataset.ek = "tutar-kontrol";
-    tutarDurum.hidden = true;
-    inner.appendChild(tutarDurum);
 
     const kabulWrap = document.createElement("div");
     kabulWrap.className = "fatura-kart-kabul";
@@ -4618,20 +4990,10 @@ function kartOlustur(k) {
     btnKabul.textContent = "Fatura kabul";
     btnKabul.disabled = false;
 
-    const btnEvrak = document.createElement("button");
-    btnEvrak.type = "button";
-    btnEvrak.className = "fatura-btn fatura-btn-evrak-olustur";
-    btnEvrak.dataset.ac = "evrak-olustur";
-    btnEvrak.textContent = "Sadece evrak oluştur";
-    btnEvrak.title =
-      "Yalnızca İrsaliyedenFaturaOlusturmaV2 çağrılır; irsaliye satır güncellemesi, stok kartı ve GİB kabul atlanır.";
-    btnEvrak.disabled = false;
-
     kabulWrap.appendChild(secLbl);
     kabulWrap.appendChild(mikroEvrOniz);
     kabulWrap.appendChild(kabulTxt);
     kabulWrap.appendChild(btnKabul);
-    kabulWrap.appendChild(btnEvrak);
     inner.appendChild(kabulWrap);
   }
 
@@ -4742,6 +5104,31 @@ function ebSatirTutarHesapla(k) {
     Number.isFinite(p)
   )
     return Math.round(q * p * 1e6) / 1e6;
+  return null;
+}
+
+/**
+ * UBL satırından Mikro sth_tutar / sth_birimfiyat hedefi.
+ * LineExtensionAmount öncelikli; birim fiyat satır tutarından türetilir.
+ * @param {ReturnType<typeof ublSatirOku>} k
+ * @param {number} miktar
+ * @returns {{ tutarHaric: number, birimFiyat: number } | null}
+ */
+function irsaliyeFaturaSatirDegerleri(k, miktar) {
+  if (!(miktar > 0)) return null;
+  const tutarHam = ebSatirTutarHesapla(k);
+  if (tutarHam != null && Number.isFinite(tutarHam) && tutarHam > 0) {
+    const tutarHaric = irsaliyeKurusYuvarla(tutarHam);
+    const birimFiyat = Math.round((tutarHaric / miktar) * 1e6) / 1e6;
+    return { tutarHaric, birimFiyat };
+  }
+  const bf = ebSatirSayiyaCevir(k.bFiyat);
+  if (bf != null && Number.isFinite(bf) && bf > 0) {
+    return {
+      birimFiyat: bf,
+      tutarHaric: irsaliyeKurusYuvarla(miktar * bf),
+    };
+  }
   return null;
 }
 
@@ -6037,6 +6424,142 @@ function stokListesiIndexSayfaModuMu() {
 }
 
 /**
+ * Stok özet dizisini bellek haritalarına yazar (modal + irsaliye eşlemesi).
+ * @param {Record<string, unknown>[]} ozet
+ * @param {string} anahtar
+ * @returns {{ map: Map<string, StokListeOzetiGirdi>, tum: StokListeOzetiGirdi[] }}
+ */
+function stokOzetDizisiniHaritalaraYaz(ozet, anahtar) {
+  /** @type {Map<string, StokListeOzetiGirdi>} */
+  const map = new Map();
+  for (const o of ozet) {
+    const mk = stokKoduNormalizeEslestir(String(o?.sto_kod ?? ""));
+    if (!mk || map.has(mk)) continue;
+    const perv = o?.sto_perakende_vergi;
+    const topt = o?.sto_toptan_vergi;
+    const mal = o?.sto_standartmaliyet;
+    const pf = o?.sto_pasif_fl;
+    const barKodu = String(
+      /** @type {{ bar_kodu?: string }} */ (o).bar_kodu ?? "",
+    ).trim();
+    map.set(mk, {
+      sto_kod: String(o?.sto_kod ?? "").trim() || mk,
+      sto_Guid: stokOzetKaydindanStoGuidAl(
+        /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (o)),
+      ),
+      sto_isim: String(o?.sto_isim ?? "").trim(),
+      sto_kisa_ismi: String(o?.sto_kisa_ismi ?? "").trim(),
+      sto_birim1_ad: String(o?.sto_birim1_ad ?? "").trim(),
+      ...(barKodu ? { bar_kodu: barKodu } : {}),
+      sto_perakende_vergi:
+        perv != null && Number.isFinite(Number(perv)) ? Number(perv) : null,
+      sto_toptan_vergi:
+        topt != null && Number.isFinite(Number(topt)) ? Number(topt) : null,
+      sto_standartmaliyet:
+        mal != null && Number.isFinite(Number(mal)) ? Number(mal) : null,
+      sto_pasif_fl: typeof pf === "boolean" ? pf : null,
+    });
+  }
+
+  /** @type {Map<string, StokListeOzetiGirdi>} */
+  const isimTam = new Map();
+  /** @type {Map<string, StokListeOzetiGirdi>} */
+  const barkodMap = new Map();
+  /** @type {StokListeOzetiGirdi[]} */
+  const tum = [];
+  for (const entry of map.values()) {
+    tum.push(entry);
+    const nk = urunIsmiNormalizeEslestir(entry.sto_isim);
+    if (nk && !isimTam.has(nk)) isimTam.set(nk, entry);
+    const ks = urunIsmiNormalizeEslestir(entry.sto_kisa_ismi ?? "");
+    if (ks && !isimTam.has(ks)) isimTam.set(ks, entry);
+    const bar = String(entry.bar_kodu ?? "").trim();
+    if (bar) {
+      const bk = stokKoduNormalizeEslestir(bar);
+      if (bk && !barkodMap.has(bk)) barkodMap.set(bk, entry);
+    }
+  }
+
+  stokListeOzetiHarita = map;
+  stokListeOzetiIsimTamMap = isimTam;
+  stokListeOzetiBarkodHarita = barkodMap;
+  stokListeOzetiTumSatirlar = tum;
+  stokListeOzetiTamponAnahtar = anahtar;
+  ivmegidaStokSnapshotKaydet(anahtar, tum);
+  return { map, tum };
+}
+
+/**
+ * Mikro StokListesiV2 — Index 0,1,2… (sayfa numarası); ham satır 0 olana kadar.
+ * @param {{ kullaniciKodu: string, sifre: string, calismaYili: number }} auth
+ * @param {HTMLElement | null} [durumEl]
+ */
+async function stokSayfalariniMikrodanCek(auth, durumEl = null) {
+  const cy =
+    Number.parseInt(String(auth.calismaYili ?? ""), 10) ||
+    new Date().getFullYear();
+  const anahtar = `${String(auth.kullaniciKodu ?? "").trim()}|${cy}|stok_ix_seq`;
+  /** @type {Record<string, unknown>[]} */
+  const birlesik = [];
+  /** @type {Map<string, Record<string, unknown>>} */
+  const benzersiz = new Map();
+
+  for (const tarihTipi of STOK_LISTESI_TARIH_TIPLERI) {
+    let index = 0;
+    let tur = 0;
+    const maxTur = STOK_LISTESI_TAMPON_MAX_TUR;
+
+    while (tur < maxTur) {
+      if (durumEl) {
+        durumEl.textContent = `Mikro stokları çekiliyor… Index ${index} (${birlesik.length} kayıt)`;
+      }
+      const r = await fetch(stokListesiApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          kullaniciKodu: auth.kullaniciKodu,
+          sifre: auth.sifre,
+          calismaYili: cy,
+          index,
+          size: String(STOK_LISTESI_SAYFA_BOYUT),
+          ozet: true,
+          ilkTarih: STOK_LISTESI_BASLANGIC,
+          sonTarih: STOK_LISTESI_BITIS,
+          sort: "-sto_kod",
+          tarihTipi,
+        }),
+      });
+      /** @type {{ basarili?: boolean, ozet?: Record<string, unknown>[], hamSatirSayisi?: number, hata?: string }} */
+      const j = await r.json().catch(() => ({}));
+      if (!j.basarili) {
+        throw new Error(String(j.hata || "Stok listesi alınamadı.").slice(0, 280));
+      }
+      const ham =
+        j.hamSatirSayisi != null
+          ? Number(j.hamSatirSayisi)
+          : Array.isArray(j.ozet)
+            ? j.ozet.length
+            : 0;
+      if (!Number.isFinite(ham) || ham <= 0) break;
+
+      for (const o of j.ozet || []) {
+        const kod = String(o?.sto_kod ?? "").trim();
+        if (!kod || benzersiz.has(kod)) continue;
+        benzersiz.set(kod, o);
+        birlesik.push(o);
+      }
+
+      index += 1;
+      tur += 1;
+      /* ham=0 olana kadar Index artır; ham<500 erken durma sebebi olmasın */
+    }
+  }
+
+  const { tum } = stokOzetDizisiniHaritalaraYaz(birlesik, anahtar);
+  return { tum, birlesikHam: birlesik };
+}
+
+/**
  * MariaDB / Mikro stok özetini sunucudan alır; bellek haritalarını kurar.
  * DB doluysa Mikro’ya gitmez (sunucu `/api/stok-tampon`). Yeni StokKaydet sonrası bellek sıfırlanır.
  * @param {{ kullaniciKodu: string, sifre: string, calismaYili: number }} auth
@@ -6087,55 +6610,8 @@ async function stokListeOzetiTamponunuDoldur(auth, durumEl = null, secenekler = 
         stokTamponSonMeta = j.meta;
       }
 
-      /** @type {Map<string, StokListeOzetiGirdi>} */
-      const map = new Map();
-      for (const o of ozet) {
-        const mk = stokKoduNormalizeEslestir(String(o?.sto_kod ?? ""));
-        if (!mk || map.has(mk)) continue;
-        const perv = o?.sto_perakende_vergi;
-        const topt = o?.sto_toptan_vergi;
-        const mal = o?.sto_standartmaliyet;
-        const pf = o?.sto_pasif_fl;
-        const barKodu = String(
-          /** @type {{ bar_kodu?: string }} */ (o).bar_kodu ?? "",
-        ).trim();
-        map.set(mk, {
-          sto_kod: String(o?.sto_kod ?? "").trim() || mk,
-          sto_Guid: stokOzetKaydindanStoGuidAl(
-            /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (o)),
-          ),
-          sto_isim: String(o?.sto_isim ?? "").trim(),
-          sto_kisa_ismi: String(o?.sto_kisa_ismi ?? "").trim(),
-          sto_birim1_ad: String(o?.sto_birim1_ad ?? "").trim(),
-          ...(barKodu ? { bar_kodu: barKodu } : {}),
-          sto_perakende_vergi:
-            perv != null && Number.isFinite(Number(perv)) ? Number(perv) : null,
-          sto_toptan_vergi:
-            topt != null && Number.isFinite(Number(topt)) ? Number(topt) : null,
-          sto_standartmaliyet:
-            mal != null && Number.isFinite(Number(mal)) ? Number(mal) : null,
-          sto_pasif_fl: typeof pf === "boolean" ? pf : null,
-        });
-      }
-
-      /** @type {Map<string, StokListeOzetiGirdi>} */
-      const isimTam = new Map();
-      /** @type {Map<string, StokListeOzetiGirdi>} */
-      const barkodMap = new Map();
-      /** @type {StokListeOzetiGirdi[]} */
-      const tum = [];
-      for (const entry of map.values()) {
-        tum.push(entry);
-        const nk = urunIsmiNormalizeEslestir(entry.sto_isim);
-        if (nk && !isimTam.has(nk)) isimTam.set(nk, entry);
-        const ks = urunIsmiNormalizeEslestir(entry.sto_kisa_ismi ?? "");
-        if (ks && !isimTam.has(ks)) isimTam.set(ks, entry);
-        const bar = String(entry.bar_kodu ?? "").trim();
-        if (bar) {
-          const bk = stokKoduNormalizeEslestir(bar);
-          if (bk && !barkodMap.has(bk)) barkodMap.set(bk, entry);
-        }
-      }
+      stokOzetDizisiniHaritalaraYaz(ozet, hedefAnahtar);
+      const map = stokListeOzetiHarita;
       const kaynakEtiket =
         j.kaynak === "mariadb"
           ? "MariaDB önbellek"
@@ -6143,14 +6619,8 @@ async function stokListeOzetiTamponunuDoldur(auth, durumEl = null, secenekler = 
             ? "Mikro tam senkron"
             : String(j.kaynak || "sunucu");
       if (durumEl) {
-        durumEl.textContent = `Stok önbelleği hazır (${map.size} kayıt, ${kaynakEtiket}).`;
+        durumEl.textContent = `Stok önbelleği hazır (${map?.size ?? ozet.length} kayıt, ${kaynakEtiket}).`;
       }
-      stokListeOzetiHarita = map;
-      stokListeOzetiIsimTamMap = isimTam;
-      stokListeOzetiBarkodHarita = barkodMap;
-      stokListeOzetiTumSatirlar = tum;
-      stokListeOzetiTamponAnahtar = hedefAnahtar;
-      ivmegidaStokSnapshotKaydet(hedefAnahtar, tum);
       return map;
     })().finally(() => {
       stokListeOzetiYuklemesiPromise = null;
@@ -6189,7 +6659,7 @@ async function stokGunlukSenkronVeTamponYukle(auth) {
     if (j.meta && typeof j.meta === "object") {
       stokTamponSonMeta = j.meta;
     }
-    if (j.basarili && !j.atlandi && Number(j.eklenen) > 0) {
+    if (j.basarili && !j.atlandi && (Number(j.eklenen) > 0 || Number(j.guncellenen) > 0)) {
       stokListeOzetiTamponunuSifirla();
       await stokListeOzetiTamponunuDoldur(auth, null);
     }
@@ -6706,6 +7176,25 @@ function sthGuidSqlBirimFiyatOku(sqlSatirlar, guid) {
 }
 
 /**
+ * Mikro irsaliye satırının (sth_Guid) KDV hariç tutarını okur (sth_tutar).
+ * @param {unknown[]} sqlSatirlar
+ * @param {string} guid
+ * @returns {number | null}
+ */
+function sthGuidSqlTutarOku(sqlSatirlar, guid) {
+  const g = mikroSatirGuidNormalize(guid);
+  if (!g || !Array.isArray(sqlSatirlar)) return null;
+  for (const rec of sqlSatirlar) {
+    const row = /** @type {Record<string, unknown>} */ (rec);
+    if (mikroSatirGuidNormalize(row.sth_Guid ?? row.STH_GUID ?? "") !== g)
+      continue;
+    const t = Number(row.sth_tutar ?? row.STH_TUTAR);
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
+
+/**
  * @param {number} faturaFiyat
  * @param {number | null | undefined} mikroFiyat
  */
@@ -6713,6 +7202,29 @@ function irsaliyeSatirFiyatZatenDogru(faturaFiyat, mikroFiyat) {
   if (!(faturaFiyat > 0)) return true;
   if (mikroFiyat == null || !Number.isFinite(mikroFiyat)) return true;
   return Math.abs(mikroFiyat - faturaFiyat) < IRSALIYE_FIYAT_TOLERANS;
+}
+
+/**
+ * @param {number} faturaTutar
+ * @param {number | null | undefined} mikroTutar
+ */
+function irsaliyeSatirTutarZatenDogru(faturaTutar, mikroTutar) {
+  if (!(faturaTutar > 0)) return true;
+  if (mikroTutar == null || !Number.isFinite(mikroTutar)) return false;
+  return Math.abs(mikroTutar - faturaTutar) < IRSALIYE_TUTAR_TOLERANS;
+}
+
+/**
+ * Fatura satır tutarı + miktar Mikro irsaliye satırıyla uyumlu mu?
+ * @param {{ tutarHaric: number, birimFiyat: number } | null} hedef
+ * @param {number} miktar
+ * @param {number | null | undefined} mikroMiktar
+ * @param {number | null | undefined} mikroTutar
+ */
+function irsaliyeSatirMikroZatenDogru(hedef, miktar, mikroMiktar, mikroTutar) {
+  if (!irsaliyeSatirMiktarZatenDogru(miktar, mikroMiktar)) return false;
+  if (!hedef || !(hedef.tutarHaric > 0)) return true;
+  return irsaliyeSatirTutarZatenDogru(hedef.tutarHaric, mikroTutar);
 }
 
 /**
@@ -7897,6 +8409,112 @@ function ublNotMetniniTopla(doc) {
   return notlar;
 }
 
+/** Türkçe sayı sözcükleri → değer (ASCII normalize edilmiş anahtarlar). */
+const TR_SAYI_SOZCUK = {
+  sifir: 0, bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7,
+  sekiz: 8, dokuz: 9, on: 10, yirmi: 20, otuz: 30, kirk: 40, elli: 50,
+  altmis: 60, yetmis: 70, seksen: 80, doksan: 90, yuz: 100, bin: 1000,
+  milyon: 1000000, milyar: 1000000000,
+};
+const TR_SAYI_ANAHTARLAR = Object.keys(TR_SAYI_SOZCUK).sort(
+  (a, b) => b.length - a.length,
+);
+
+/** Türkçe karakterleri ASCII'ye indirger (yüz→yuz, kırk→kirk). */
+function trAsciiIndirgeSayi(s) {
+  return String(s ?? "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ı/g, "i")
+    .replace(/İ/g, "i")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c");
+}
+
+/**
+ * Bitişik yazılmış Türkçe sayı sözcük öbeğini (örn. «yuzyedibindortyuzdoksanyedi»)
+ * tam sayıya çevirir. Bilinmeyen harf çıkarsa null döner (güvenli geri düşüş).
+ * @param {string} harfler yalnızca a–z
+ * @returns {number | null}
+ */
+function trSayiObekCoz(harfler) {
+  const h = String(harfler ?? "");
+  if (!h) return 0;
+  let i = 0;
+  let total = 0;
+  let current = 0;
+  while (i < h.length) {
+    /** @type {string | null} */
+    let eslesen = null;
+    for (const key of TR_SAYI_ANAHTARLAR) {
+      if (h.startsWith(key, i)) {
+        eslesen = key;
+        break;
+      }
+    }
+    if (!eslesen) return null;
+    const v = TR_SAYI_SOZCUK[eslesen];
+    if (v === 100) current = (current === 0 ? 1 : current) * 100;
+    else if (v >= 1000) {
+      total += (current === 0 ? 1 : current) * v;
+      current = 0;
+    } else current += v;
+    i += eslesen.length;
+  }
+  return total + current;
+}
+
+/**
+ * Fatura Not metnindeki yazıyla tutarı sayıya çevirir.
+ * Örn. «YÜZYEDİBİNDÖRTYÜZDOKSANYEDİ TürkLirası KIRKALTI Kuruştur.» → 107497.46
+ * @param {string} metin
+ * @returns {number | null}
+ */
+function notYaziToplamTutar(metin) {
+  let t = trAsciiIndirgeSayi(metin);
+  if (!/lira/.test(t)) return null; // para yazısı değilse deneme.
+  // Sınır sözcüklerini ayraçla değiştir: lira → «@», kuruş → «#».
+  t = t
+    .replace(/turk\s*lirasi/g, "@")
+    .replace(/lirasi/g, "@")
+    .replace(/lira/g, "@")
+    .replace(/kurustur/g, "#")
+    .replace(/kurus/g, "#");
+  const atIdx = t.indexOf("@");
+  const hashIdx = t.indexOf("#");
+  const liraHam = (atIdx >= 0 ? t.slice(0, atIdx) : t).replace(/[^a-z]/g, "");
+  const kurusHam = (
+    hashIdx >= 0
+      ? t.slice(atIdx >= 0 ? atIdx + 1 : 0, hashIdx)
+      : ""
+  ).replace(/[^a-z]/g, "");
+  const lira = trSayiObekCoz(liraHam);
+  if (lira == null || !Number.isFinite(lira)) return null;
+  let kurus = 0;
+  if (kurusHam) {
+    const kv = trSayiObekCoz(kurusHam);
+    if (kv == null || !Number.isFinite(kv) || kv < 0 || kv > 99) return null;
+    kurus = kv;
+  }
+  if (lira < 0 || lira > 1e10) return null;
+  return Math.round((lira + kurus / 100) * 100) / 100;
+}
+
+/**
+ * Fatura XML'indeki tüm Not metinlerinden yazıyla tutarı çözer.
+ * @param {Document} doc
+ * @returns {number | null}
+ */
+function ublNotToplamTutar(doc) {
+  for (const not of ublNotMetniniTopla(doc)) {
+    const t = notYaziToplamTutar(not);
+    if (t != null) return t;
+  }
+  return null;
+}
+
 /** Şube eşleştirme için sadeleştirir: küçük harf + Türkçe karakter ASCII + harf/rakam dışı sil. */
 function subeNotNormalize(s) {
   return String(s ?? "")
@@ -8144,6 +8762,15 @@ function analizFormatTRY(sayi) {
   return `${n.toLocaleString("tr-TR", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
+  })} ₺`;
+}
+
+function analizFormatTRYTam(sayi) {
+  const n = Number(sayi);
+  if (!Number.isFinite(n)) return "—";
+  return `${n.toLocaleString("tr-TR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
   })} ₺`;
 }
 
@@ -9201,6 +9828,32 @@ async function kartlaraXmlOzetleriBas(auth, kalemler) {
 
   const paralel = Math.min(XML_KART_ONYUKLEME_PARALEL, n);
   await Promise.all(Array.from({ length: paralel }, () => iscisi()));
+
+  gridleriFaturaNoyaGoreSirala();
+}
+
+/** Bir grid içindeki kartları fatura numarasına (data-efatura-id) göre sıralar. */
+function gridiFaturaNoyaGoreSirala(gridEl) {
+  if (!gridEl) return;
+  const kartlar = Array.from(
+    gridEl.querySelectorAll(":scope > article.fatura-kart"),
+  );
+  if (kartlar.length < 2) return;
+  kartlar.sort((a, b) =>
+    String(a.dataset.efaturaId ?? "").localeCompare(
+      String(b.dataset.efaturaId ?? ""),
+      "tr",
+      { numeric: true, sensitivity: "base" },
+    ),
+  );
+  for (const k of kartlar) gridEl.appendChild(k);
+}
+
+/** Tüm bölümleri (tek irsaliyeli / çoklu irsaliye / irsaliyesiz) kendi içinde fatura no'ya göre sıralar. */
+function gridleriFaturaNoyaGoreSirala() {
+  for (const g of tumFaturaGridKonteynerleri()) {
+    gridiFaturaNoyaGoreSirala(g);
+  }
 }
 
 /** @param {string} xmlStr */
@@ -9367,10 +10020,10 @@ function ublKalemTabloDoldur(xmlStr) {
       ? faturaDahilNum - faturaHaricNum
       : null;
 
-  const kurusYuvarla = (x) => Math.round(x * 100) / 100;
+  const kurusYuvarla = (x) => irsaliyeKurusYuvarla(x);
   // Sadece yuvarlama kaynaklı küçük kuruş farkları düzeltilir (gerçek tutar
   // uyuşmazlığı maskelenmesin diye eşik küçük tutulur).
-  const KURUS_DUZELTME_ESIGI = 1.0;
+  const KURUS_DUZELTME_ESIGI = TUTAR_KONTROL_ESIGI;
 
   if (ilkTdSatir && faturaHaricNum != null) {
     const fark = kurusYuvarla(faturaHaricNum - toplamSatirTutar);
@@ -9819,12 +10472,6 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
   const irsaliyeSatirOzeti = [];
   /** @type {{ kod: string, ad: string, barkod?: string }[]} */
   const stokKartlariEklenen = [];
-  /**
-   * Kuruş farkı düzeltmesi için ilk geçerli irsaliye satırı (Toplam tutar = KDV dahil).
-   * @type {{ mikroGuid: string, miktar: number, oran: number, ublTutar: number, stok: string, satirNo: number } | null}
-   */
-  let ilkDuzeltmeHedefi = null;
-
   try {
     const r = await fetch(xmlApiUrl(), {
       method: "POST",
@@ -10142,11 +10789,6 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       }
     }
 
-    /**
-     * Toplu kabulde tıkanıklığı önlemek için: bu fatura stok kartı açılmasını
-     * gerektiriyorsa, henüz hiçbir Mikro yazma işlemi yapılmadan durdurulup
-     * sona ertelenir (ertelendi=true). İkinci turda normal akışla işlenir.
-     */
     if (secenekler.stokKartiGerekirseErtele) {
       const stokKartiGerekenler = irsaliyeSatirPaketleri.filter(
         (p) =>
@@ -10178,6 +10820,50 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
           irsaliyeSatirOzeti,
           stokKartlariEklenen,
         };
+      }
+    }
+
+    /**
+     * Mikro her satırda KDV’yi kuruşa yuvarlayıp topladığı için Σ satır, fatura
+     * Not / Payable tutarından ±0,01 sapabilir. Yazmadan önce farkı ilk satıra
+     * yedir (UI kalem tablosundaki mantığın Mikro yoluna taşınmış hali).
+     */
+    /** @type {Map<number, { tutarHaric: number, birimFiyat: number }>} */
+    const faturaSatirHedefMap = new Map();
+    /** @type {{ tutarHaric: number, birimFiyat: number, miktar: number, kdvYuzde: number, pi: number }[]} */
+    const kurusYedirAdaylari = [];
+    for (let pi = 0; pi < irsaliyeSatirPaketleri.length; pi++) {
+      const pak = irsaliyeSatirPaketleri[pi];
+      const hedef = irsaliyeFaturaSatirDegerleri(pak.k, pak.miktar);
+      if (!hedef || !(hedef.tutarHaric > 0)) continue;
+      const kdvYuzde = satirKdvYuzdeCoz(pak.k, 1);
+      faturaSatirHedefMap.set(pi, {
+        tutarHaric: hedef.tutarHaric,
+        birimFiyat: hedef.birimFiyat,
+      });
+      kurusYedirAdaylari.push({
+        tutarHaric: hedef.tutarHaric,
+        birimFiyat: hedef.birimFiyat,
+        miktar: pak.miktar,
+        kdvYuzde,
+        pi,
+      });
+    }
+    const faturaDahilHedefOn = irsaliyeFaturaKdvDahilHedef(doc);
+    if (faturaDahilHedefOn != null && kurusYedirAdaylari.length > 0) {
+      const yedir = irsaliyeSatirHedefleriniKdvDahilToplamaYedir(
+        kurusYedirAdaylari,
+        faturaDahilHedefOn,
+      );
+      if (yedir) {
+        const aday = kurusYedirAdaylari[yedir.indeks];
+        faturaSatirHedefMap.set(aday.pi, {
+          tutarHaric: aday.tutarHaric,
+          birimFiyat: aday.birimFiyat,
+        });
+        islemAdimlari.push(
+          `Kuruş hizalama: fatura KDV dahil hedef ${irsaliyeKurusYuvarla(faturaDahilHedefOn).toFixed(2)} ₺ ile satır Σ farkı ${yedir.yedirilen.toFixed(2)} ₺ — satır ${aday.pi + 1} sth_tutar’a yedirildi.`,
+        );
       }
     }
 
@@ -10393,40 +11079,34 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
 
       kullanilanSthGuid.add(mikroGuid);
 
-      if (!ilkDuzeltmeHedefi && mikroGuid) {
-        const ublTutarIlk = ebSatirTutarHesapla(k);
-        ilkDuzeltmeHedefi = {
-          mikroGuid,
-          miktar,
-          oran: satirKdvYuzdeCoz(k, 1),
-          ublTutar:
-            ublTutarIlk != null && Number.isFinite(ublTutarIlk) ? ublTutarIlk : 0,
-          stok: canonStok || xmlStok || "—",
-          satirNo: i + 1,
-        };
-      }
-
       const mikroMevcutMiktar = sthGuidSqlMiktarOku(sqlSatirlar, mikroGuid);
-      const faturaBirimFiyat = ebSatirSayiyaCevir(k.bFiyat);
       const mikroMevcutFiyat = sthGuidSqlBirimFiyatOku(sqlSatirlar, mikroGuid);
-      const fiyatGecerli =
-        faturaBirimFiyat != null &&
-        Number.isFinite(faturaBirimFiyat) &&
-        faturaBirimFiyat > 0;
+      const mikroMevcutTutar = sthGuidSqlTutarOku(sqlSatirlar, mikroGuid);
+      const faturaHedef =
+        faturaSatirHedefMap.get(pi) ??
+        irsaliyeFaturaSatirDegerleri(k, miktar);
       const miktarDogru = irsaliyeSatirMiktarZatenDogru(
         miktar,
         mikroMevcutMiktar,
       );
-      const fiyatDogru = irsaliyeSatirFiyatZatenDogru(
-        fiyatGecerli ? faturaBirimFiyat : 0,
-        mikroMevcutFiyat,
+      const satirDogru = irsaliyeSatirMikroZatenDogru(
+        faturaHedef,
+        miktar,
+        mikroMevcutMiktar,
+        mikroMevcutTutar,
       );
-      const fiyatGuncellenecek = fiyatGecerli && !fiyatDogru;
+      const tutarGuncellenecek =
+        faturaHedef != null &&
+        faturaHedef.tutarHaric > 0 &&
+        !irsaliyeSatirTutarZatenDogru(
+          faturaHedef.tutarHaric,
+          mikroMevcutTutar,
+        );
 
-      if (miktarDogru && fiyatDogru) {
+      if (miktarDogru && satirDogru) {
         atlananZatenDogru++;
         islemAdimlari.push(
-          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar} ve birim fiyat Mikro ile aynı (sth_miktar=${mikroMevcutMiktar}, sth_birimfiyat=${mikroMevcutFiyat ?? "—"}); IrsaliyeDuzeltV2 atlandı.`,
+          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}, sth_tutar=${mikroMevcutTutar ?? "—"}, sth_birimfiyat=${mikroMevcutFiyat ?? "—"} — fatura ile uyumlu; IrsaliyeDuzeltV2 atlandı.`,
         );
         irsaliyeSatirOzeti.push({
           satirNo: i + 1,
@@ -10435,15 +11115,18 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
           urun: String(k.urun || "").trim() || "—",
           kdvYuzde: satirKdvYuzdeCoz(k, 1),
           irsaliyeDurum: "zaten_dogru",
+          mikroBirimFiyat: mikroMevcutFiyat ?? null,
+          faturaBirimFiyat: faturaHedef?.birimFiyat ?? null,
+          faturaTutarHaric: faturaHedef?.tutarHaric ?? null,
           ...(mikroGuid ? { sth_Guid: mikroGuid } : {}),
         });
         basari++;
         continue;
       }
 
-      if (fiyatGuncellenecek) {
+      if (tutarGuncellenecek && faturaHedef) {
         islemAdimlari.push(
-          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» birim fiyat farkı — Mikro sth_birimfiyat=${mikroMevcutFiyat ?? "—"} ≠ fatura ${faturaBirimFiyat}; düzeltilecek.`,
+          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» tutar farkı — Mikro sth_tutar=${mikroMevcutTutar ?? "—"} ≠ fatura ${faturaHedef.tutarHaric} (birim ${faturaHedef.birimFiyat}); düzeltilecek.`,
         );
       }
 
@@ -10453,12 +11136,10 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const satirGuncelle = {
         sth_Guid: mikroGuid,
         sth_miktar: miktar,
-        ...(fiyatGuncellenecek
+        ...(tutarGuncellenecek && faturaHedef
           ? {
-              sth_birimfiyat: faturaBirimFiyat,
-              sth_tutar:
-                ebSatirTutarHesapla(k) ||
-                Math.round(miktar * faturaBirimFiyat * 1e6) / 1e6,
+              sth_birimfiyat: faturaHedef.birimFiyat,
+              sth_tutar: faturaHedef.tutarHaric,
             }
           : {}),
       };
@@ -10486,7 +11167,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       }
 
       islemAdimlari.push(
-        `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}${fiyatGuncellenecek ? `, birim fiyat=${faturaBirimFiyat}` : ""}, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
+        `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}${tutarGuncellenecek && faturaHedef ? `, sth_tutar=${faturaHedef.tutarHaric}, birim fiyat=${faturaHedef.birimFiyat}` : ""}, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
       );
 
       let { resp, son } = await irsaliyeDuzeltTek();
@@ -10640,6 +11321,12 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         urun: String(k.urun || "").trim() || "—",
         kdvYuzde: satirKdvYuzdeCoz(k, 1),
         irsaliyeDurum: "guncellendi",
+        mikroBirimFiyat:
+          tutarGuncellenecek && faturaHedef
+            ? faturaHedef.birimFiyat
+            : (mikroMevcutFiyat ?? null),
+        faturaBirimFiyat: faturaHedef?.birimFiyat ?? null,
+        faturaTutarHaric: faturaHedef?.tutarHaric ?? null,
         ...(mikroGuid ? { sth_Guid: mikroGuid } : {}),
       });
 
@@ -10647,6 +11334,49 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       if (pi < irsaliyeSatirPaketleri.length - 1) {
         await new Promise((resolve) =>
           setTimeout(resolve, IRSALIYE_SYNC_SATIR_BEKLEME_MS),
+        );
+      }
+    }
+
+    if (!hataMesaj && basari > 0) {
+      try {
+        const faturaDahilHedef = irsaliyeFaturaKdvDahilHedef(doc);
+        if (faturaDahilHedef != null) {
+          let mToplamDahil = 0;
+          for (const r of irsaliyeSatirOzeti) {
+            const haric =
+              r.faturaTutarHaric != null && Number.isFinite(Number(r.faturaTutarHaric))
+                ? Number(r.faturaTutarHaric)
+                : r.mikroBirimFiyat != null &&
+                    Number.isFinite(Number(r.mikroBirimFiyat))
+                  ? irsaliyeKurusYuvarla(
+                      Number(r.miktar) * Number(r.mikroBirimFiyat),
+                    )
+                  : null;
+            if (haric != null && haric > 0) {
+              mToplamDahil += mikroSatirKdvDahilTahmin(
+                haric,
+                Number(r.kdvYuzde) || 0,
+              );
+            }
+          }
+          mToplamDahil = irsaliyeKurusYuvarla(mToplamDahil);
+          const farkDahil = irsaliyeKurusYuvarla(
+            mToplamDahil - faturaDahilHedef,
+          );
+          if (Math.abs(farkDahil) < 0.01) {
+            islemAdimlari.push(
+              `İrsaliye toplam kontrolü: KDV dahil ${mToplamDahil.toFixed(2)} ₺ = fatura ${faturaDahilHedef.toFixed(2)} ₺.`,
+            );
+          } else {
+            islemAdimlari.push(
+              `UYARI: Satır düzeltmelerinden sonra KDV dahil fark ${farkDahil.toFixed(2)} ₺ (tahmin ${mToplamDahil.toFixed(2)} ₺, fatura ${faturaDahilHedef.toFixed(2)} ₺) — kalemleri kontrol edin.`,
+            );
+          }
+        }
+      } catch (tErr) {
+        islemAdimlari.push(
+          `İrsaliye toplam kontrolü hatası: ${String(tErr?.message || tErr)}`,
         );
       }
     }
@@ -10661,84 +11391,6 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       if (durum) {
         durum.textContent = hataMesaj;
         durum.classList.add("fatura-kart-irsaliye-durum-hata");
-      }
-    }
-
-    // Kuruş düzeltmesi: e-fatura KDV dahil toplamı (PayableAmount) ile kalemler
-    // toplamı arasındaki fazla/eksik, ilk kalemin "Toplam tutar"ına (KDV dahil)
-    // yedirilir. Fark > eşik → düzeltme yapılmaz, durdurulur.
-    if (!hataMesaj && basari > 0) {
-      const tutarOzeti = faturaUblTutarOzeti(doc);
-      const farkDahil = tutarOzeti.farkDahil;
-      const hedef = ilkDuzeltmeHedefi;
-      if (farkDahil != null && tutarKurus(farkDahil) !== 0) {
-        if (Math.abs(farkDahil) > TUTAR_KONTROL_ESIGI) {
-          hataMesaj = `Tutar farkı çok büyük: fatura ${analizFormatTRY(tutarOzeti.faturaDahil)} ↔ kalemler ${analizFormatTRY(tutarOzeti.kalemDahil)} (fark ${analizFormatTRY(farkDahil)}, KDV dahil). Düzeltme durduruldu; fatura ve kalemleri kontrol edin.`;
-          islemAdimlari.push(`Tutar kontrol: ${hataMesaj}`);
-          if (durum) {
-            durum.textContent = hataMesaj;
-            durum.classList.add("fatura-kart-irsaliye-durum-hata");
-          }
-        } else if (hedef && hedef.mikroGuid) {
-          const o1 = Number(hedef.oran) || 0;
-          // KDV dahil farkı, ilk kalemin KDV hariç tutarına orana bölerek yansıt;
-          // böylece ilk kalemin KDV dahil "Toplam tutar"ı tam farkDahil kadar değişir.
-          const deltaHaric = farkDahil / (1 + o1 / 100);
-          const baz = Number(hedef.ublTutar) || 0;
-          const yeniTutar = Math.round((baz + deltaHaric) * 1e6) / 1e6;
-          const yon = farkDahil > 0 ? "eklendi" : "düşüldü";
-          islemAdimlari.push(
-            `Tutar kontrol: KDV dahil fark ${analizFormatTRY(farkDahil)} (fatura ${analizFormatTRY(tutarOzeti.faturaDahil)} ↔ kalemler ${analizFormatTRY(tutarOzeti.kalemDahil)}); ilk kalem «${hedef.stok}» (satır ${hedef.satirNo}) sth_tutar ${baz} → ${yeniTutar} (${yon}).`,
-          );
-          if (durum) {
-            durum.textContent = `Tutar kontrol: kuruş farkı ilk kaleme ${yon}…`;
-            durum.classList.remove("fatura-kart-irsaliye-durum-hata");
-          }
-          /** @type {{ basarili?: boolean, hata?: string, message?: string, yanit?: unknown }} */
-          let dSon = { basarili: false };
-          try {
-            const dResp = await fetch(irsaliyeApiUrl(), {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                kullaniciKodu: oturum.auth.kullaniciKodu,
-                sifre: oturum.auth.sifre,
-                calismaYili: oturum.auth.calismaYili,
-                amac: "tutar-duzeltme",
-                satirGuncelle: {
-                  sth_Guid: hedef.mikroGuid,
-                  sth_miktar: hedef.miktar,
-                  sth_tutar: yeniTutar,
-                },
-              }),
-            });
-            dSon = await dResp.json().catch(() => ({
-              basarili: false,
-              hata: "Tutar düzeltme yanıtı okunamadı.",
-            }));
-          } catch (de) {
-            dSon = { basarili: false, hata: String(de?.message || de) };
-          }
-          if (dSon.basarili) {
-            islemAdimlari.push(
-              `Tutar düzeltme başarılı — ilk kalem «${hedef.stok}» Toplam tutarı ${analizFormatTRY(farkDahil)} ${yon}; Mikro KDV dahil toplam e-fatura ile birebir (${analizFormatTRY(tutarOzeti.faturaDahil)}).`,
-            );
-            const ozSat = /** @type {any} */ (
-              irsaliyeSatirOzeti.find((s) => s.sth_Guid === hedef.mikroGuid)
-            );
-            if (ozSat) {
-              ozSat.tutarDuzeltme = { farkDahil, eskiTutar: baz, yeniTutar };
-            }
-          } else {
-            islemAdimlari.push(
-              `Tutar düzeltme başarısız (kuruş farkı düzeltilemedi, akışa devam): ${String(dSon.hata || dSon.message || "?").slice(0, 240)}`,
-            );
-          }
-        }
-      } else if (farkDahil != null) {
-        islemAdimlari.push(
-          `Tutar kontrol: e-fatura ve kalemler toplamı birebir eşit (${analizFormatTRY(tutarOzeti.faturaDahil)}, KDV dahil); düzeltme gerekmedi.`,
-        );
       }
     }
 
@@ -10878,194 +11530,6 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
   return irsaliyeDonus;
 }
 
-/** Tutarı kuruşa yuvarlar (birebir/kuruş eşitliği karşılaştırması için). */
-function tutarKurus(n) {
-  const x = Number(n);
-  return Number.isFinite(x) ? Math.round(x * 100) : null;
-}
-
-/** İki ondalığa (kuruş) yuvarlar. */
-function tutarYuvarla2(x) {
-  return Math.round(Number(x) * 100) / 100;
-}
-
-/**
- * Faturanın başlık toplamı (UBL LegalMonetaryTotal) ile kalemlerin
- * (UBL InvoiceLine) toplamını ve aralarındaki farkları çıkarır.
- * KDV dahil fark = faturaDahil − kalemDahil (kuruş düzeltmesi için kullanılır).
- * @param {Document} doc
- */
-function faturaUblTutarOzeti(doc) {
-  const lm = legalMonetaryToplamlari(doc);
-  const faturaHaric =
-    lm.lineExtension != null && Number.isFinite(Number(lm.lineExtension))
-      ? Number(lm.lineExtension)
-      : null;
-  const faturaDahil =
-    lm.payable != null && Number.isFinite(Number(lm.payable))
-      ? Number(lm.payable)
-      : lm.taxInclusive != null && Number.isFinite(Number(lm.taxInclusive))
-        ? Number(lm.taxInclusive)
-        : null;
-  const faturaKdv =
-    faturaHaric != null && faturaDahil != null ? faturaDahil - faturaHaric : null;
-
-  const lines = doc?.documentElement ? tumInvoiceLine(doc.documentElement) : [];
-  let kalemHaric = 0;
-  let kalemKdv = 0;
-  for (const line of lines) {
-    const k = ublSatirOku(line);
-    const t = Number(String(k.tutar || "").replace(",", "."));
-    const v = Number(String(k.satirVergiTutari || "").replace(",", "."));
-    kalemHaric += Number.isFinite(t) ? t : 0;
-    kalemKdv += Number.isFinite(v) ? v : 0;
-  }
-  const kalemDahil = kalemHaric + kalemKdv;
-
-  return {
-    faturaHaric,
-    faturaDahil,
-    faturaKdv,
-    kalemHaric: tutarYuvarla2(kalemHaric),
-    kalemKdv: tutarYuvarla2(kalemKdv),
-    kalemDahil: tutarYuvarla2(kalemDahil),
-    farkHaric: faturaHaric != null ? tutarYuvarla2(faturaHaric - kalemHaric) : null,
-    farkKdv: faturaKdv != null ? tutarYuvarla2(faturaKdv - kalemKdv) : null,
-    farkDahil: faturaDahil != null ? tutarYuvarla2(faturaDahil - kalemDahil) : null,
-    kalemSayisi: lines.length,
-  };
-}
-
-/**
- * Faturanın toplam tutarı (UBL LegalMonetaryTotal) ile kalemler tablosundaki
- * toplamı (UBL InvoiceLine satırlarının toplamı) KDV hariç / KDV / KDV dahil
- * olarak birebir (kuruş) karşılaştırır; sonucu kartta gösterir.
- * @param {string} guid
- */
-async function faturaTutarKontrol(guid) {
-  const g = String(guid || "").trim();
-  if (!g) return;
-  const card = kartGuidIleBul(g);
-  if (!card) return;
-  const kutu = card.querySelector('[data-ek="tutar-kontrol"]');
-  const btn = card.querySelector('button[data-ac="tutar-kontrol"]');
-  if (!kutu) return;
-  if (!oturum?.auth) {
-    alert("Oturum bilgisi yok. Giriş sayfasından tekrar deneyin.");
-    return;
-  }
-
-  kutu.hidden = false;
-  kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-bekle";
-  kutu.textContent = "Tutar kontrol: fatura kalemleri okunuyor…";
-  if (btn) btn.disabled = true;
-
-  try {
-    const rX = await fetch(xmlApiUrl(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        uuid: g,
-        kullaniciKodu: oturum.auth.kullaniciKodu,
-        sifre: oturum.auth.sifre,
-        calismaYili: oturum.auth.calismaYili,
-        eFaturaTipi: 1,
-        eBelgeTipi: 1,
-      }),
-    });
-    const jX = await rX.json();
-    if (!jX?.basarili || typeof jX.xml !== "string") {
-      throw new Error("Fatura XML alınamadı.");
-    }
-    const doc = new DOMParser().parseFromString(jX.xml, "application/xml");
-    if (doc.querySelector("parsererror")) {
-      throw new Error("Fatura XML çözülemedi.");
-    }
-
-    // Fatura başlığındaki toplam (LegalMonetaryTotal).
-    const lm = legalMonetaryToplamlari(doc);
-    const faturaHaric =
-      lm.lineExtension != null && Number.isFinite(Number(lm.lineExtension))
-        ? Number(lm.lineExtension)
-        : null;
-    const faturaDahil =
-      lm.payable != null && Number.isFinite(Number(lm.payable))
-        ? Number(lm.payable)
-        : lm.taxInclusive != null && Number.isFinite(Number(lm.taxInclusive))
-          ? Number(lm.taxInclusive)
-          : null;
-    const faturaKdv =
-      faturaHaric != null && faturaDahil != null
-        ? faturaDahil - faturaHaric
-        : null;
-
-    // Kalemler tablosundaki toplam (UBL InvoiceLine satırları).
-    const lines = tumInvoiceLine(doc.documentElement);
-    if (!lines.length) {
-      kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-uyari";
-      kutu.textContent = "Tutar kontrol: Bu belgede fatura kalemi bulunamadı.";
-      return;
-    }
-    let kalemHaric = 0;
-    let kalemKdv = 0;
-    for (const line of lines) {
-      const k = ublSatirOku(line);
-      const t = Number(String(k.tutar || "").replace(",", "."));
-      const v = Number(String(k.satirVergiTutari || "").replace(",", "."));
-      kalemHaric += Number.isFinite(t) ? t : 0;
-      kalemKdv += Number.isFinite(v) ? v : 0;
-    }
-    const kalemDahil = kalemHaric + kalemKdv;
-
-    /** @type {{ etiket: string, fatura: number | null, kalem: number, esit: boolean, kurusFarki: boolean, olcum: boolean }[]} */
-    const satirlarUi = [];
-    const cmp = (etiket, faturaTutar, kalemTutar) => {
-      const fk = tutarKurus(faturaTutar);
-      const kk = tutarKurus(kalemTutar);
-      const olcum = fk != null && kk != null;
-      const esit = olcum && fk === kk;
-      // ≤ 1 TL fark: kabulde ilk kaleme yedirilen kuruş farkı; uyumlu sayılır.
-      const kurusFarki =
-        olcum && !esit && Math.abs(faturaTutar - kalemTutar) <= TUTAR_KONTROL_ESIGI;
-      satirlarUi.push({ etiket, fatura: faturaTutar, kalem: kalemTutar, esit, kurusFarki, olcum });
-      return esit || kurusFarki;
-    };
-    const haricOk = cmp("KDV hariç", faturaHaric, kalemHaric);
-    const kdvOk = cmp("KDV tutarı", faturaKdv, kalemKdv);
-    const dahilOk = cmp("KDV dahil", faturaDahil, kalemDahil);
-    const tumuOk = haricOk && kdvOk && dahilOk;
-    const kurusVar = satirlarUi.some((r) => r.kurusFarki);
-
-    card.dataset.tutarKontrol = tumuOk ? "esit" : "farkli";
-    kutu.className = `fatura-kart-tutar-durum ${tumuOk ? "fatura-kart-tutar-ok" : "fatura-kart-tutar-uyari"}`;
-    kutu.replaceChildren();
-
-    const baslik = document.createElement("p");
-    baslik.className = "fatura-kart-tutar-baslik";
-    baslik.textContent = tumuOk
-      ? `Tutar kontrol — uyumlu${kurusVar ? " (≤1 TL kuruş farkı ilk kaleme yedirilir)" : ""} · ${lines.length} kalem`
-      : `Tutar kontrol — UYUMSUZ (>1 TL fark) · ${lines.length} kalem`;
-    kutu.appendChild(baslik);
-
-    for (const r of satirlarUi) {
-      const p = document.createElement("p");
-      const sinif = r.esit ? "tutar-esit" : r.kurusFarki ? "tutar-esit" : "tutar-farkli";
-      p.className = `fatura-kart-tutar-satir ${sinif}`;
-      const ikon = !r.olcum ? "—" : r.esit ? "✓" : r.kurusFarki ? "≈" : "✗";
-      const faturaStr = r.fatura != null ? analizFormatTRY(r.fatura) : "—";
-      const not = r.kurusFarki ? " (kuruş farkı)" : "";
-      p.textContent = `${ikon} ${r.etiket}: fatura ${faturaStr} ↔ kalemler ${analizFormatTRY(r.kalem)}${not}`;
-      kutu.appendChild(p);
-    }
-  } catch (e) {
-    kutu.hidden = false;
-    kutu.className = "fatura-kart-tutar-durum fatura-kart-tutar-uyari";
-    kutu.textContent = `Tutar kontrol hatası: ${e?.message || e}`;
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
 function gridTikla(e) {
   const btn = e.target.closest("button[data-ac]");
   if (!btn) return;
@@ -11087,11 +11551,19 @@ function gridTikla(e) {
     }
     const eFaturaID = String(card.dataset.efaturaId ?? "").trim();
     if (!mikroIslemOnayiAl("irsaliye", { eFaturaID })) return;
-    void irsaliyeKalemleriArkaPlanda(guid);
+    void irsaliyeKalemleriArkaPlanda(guid).then((sonuc) => {
+      if (sonuc && Array.isArray(sonuc.irsaliyeSatirOzeti)) {
+        irsaliyeFiyatListesiModalGoster({
+          eFaturaID,
+          cariUnvan: String(card.dataset.cariUnvan ?? ""),
+          irsaliyeGuncellenenSatir: sonuc.irsaliyeGuncellenenSatir,
+          irsaliyeSatirOzeti: sonuc.irsaliyeSatirOzeti,
+          islemAdimlari: sonuc.islemAdimlari,
+        });
+      }
+    });
   }
   if (btn.dataset.ac === "fatura-kabul") void tekFaturaOtomatikKabulAkisi(guid);
-  if (btn.dataset.ac === "evrak-olustur") void tekFaturaSadeceEvrakOlustur(guid);
-  if (btn.dataset.ac === "tutar-kontrol") void faturaTutarKontrol(guid);
 }
 
 function gecmisIsoTr(iso) {

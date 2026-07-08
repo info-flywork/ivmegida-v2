@@ -1,0 +1,20 @@
+﻿=== GRID hucre taramasi ===
+[64] ControlType.Window rect=840,814 1410x806 name=Gizliliğinize önem veriyoruz!
+[66] ControlType.Text rect=940,874 1210x78 name=Gizliliğinize önem veriyoruz!
+[68] ControlType.Button rect=1124,1344 402x64 name=Hepsini kabul et
+[70] ControlType.Button rect=1564,1344 402x64 name=Hepsini reddet
+[72] ControlType.Button rect=1344,1446 402x64 name=Ayarlar
+[75] ControlType.Text rect=1982,1562 232x20 name=Cookie Banner powered by 
+[76] ControlType.Hyperlink rect=2214,1558 28x28 name=consentmanager.net
+[77] ControlType.Image rect=2214,1558 28x28 name=consentmanager.net
+[83] ControlType.Text rect=1068,1560 428x36 name=Bizi arkadaşlarına tavsiye et
+[84] ControlType.Edit rect=1068,1638 954x98 name=Adınız Soyadınız
+[123] ControlType.Button rect=860,1486 96x98 name=Yukarı Çık
+[124] ControlType.Button rect=866,1554 40x40 name=Gizlilik ayarları
+[125] ControlType.Image rect=866,1554 40x40 name=Gizlilik ayarları
+[152] ControlType.Pane rect=444,1342 668x64 name=Lisans Durumu ve Size Özel Çözümler
+[156] ControlType.Pane rect=438,1414 680x350 name=ViewPage
+[158] ControlType.Pane rect=918,1414 200x58 name=Değiştir
+=== Secilen hedef ===
+1465,879 pencere-oran
+

@@ -354,17 +354,17 @@ export async function stokKartlariTopluUpsert(
       sto_standartmaliyet, sto_pasif_fl, sto_anagrup_kod, ozet_json
     ) VALUES ?
     ON DUPLICATE KEY UPDATE
-      sto_guid = COALESCE(VALUES(sto_guid), sto_guid),
-      sto_isim = COALESCE(VALUES(sto_isim), sto_isim),
-      sto_kisa_ismi = COALESCE(VALUES(sto_kisa_ismi), sto_kisa_ismi),
-      sto_birim1_ad = COALESCE(VALUES(sto_birim1_ad), sto_birim1_ad),
-      bar_kodu = COALESCE(VALUES(bar_kodu), bar_kodu),
-      sto_perakende_vergi = COALESCE(VALUES(sto_perakende_vergi), sto_perakende_vergi),
-      sto_toptan_vergi = COALESCE(VALUES(sto_toptan_vergi), sto_toptan_vergi),
-      sto_standartmaliyet = COALESCE(VALUES(sto_standartmaliyet), sto_standartmaliyet),
-      sto_pasif_fl = COALESCE(VALUES(sto_pasif_fl), sto_pasif_fl),
-      sto_anagrup_kod = COALESCE(VALUES(sto_anagrup_kod), sto_anagrup_kod),
-      ozet_json = COALESCE(VALUES(ozet_json), ozet_json),
+      sto_guid = VALUES(sto_guid),
+      sto_isim = VALUES(sto_isim),
+      sto_kisa_ismi = VALUES(sto_kisa_ismi),
+      sto_birim1_ad = VALUES(sto_birim1_ad),
+      bar_kodu = VALUES(bar_kodu),
+      sto_perakende_vergi = VALUES(sto_perakende_vergi),
+      sto_toptan_vergi = VALUES(sto_toptan_vergi),
+      sto_standartmaliyet = VALUES(sto_standartmaliyet),
+      sto_pasif_fl = VALUES(sto_pasif_fl),
+      sto_anagrup_kod = VALUES(sto_anagrup_kod),
+      ozet_json = VALUES(ozet_json),
       guncelleme_zaman = CURRENT_TIMESTAMP
   `;
 
@@ -408,4 +408,26 @@ export async function stokKartlariTopluUpsert(
   });
 
   return benzersiz.size;
+}
+
+/**
+ * Firma/yıl için tüm stok kartlarını siler (tam yeniden yazım öncesi).
+ * @param {string} firmaKodu
+ * @param {number} calismaYili
+ */
+export async function stokKartlariTemizle(firmaKodu, calismaYili) {
+  const p = poolAl();
+  if (!p) return;
+  await stokKartDbSemasiniOlustur();
+  const fk = String(firmaKodu ?? "").trim();
+  const cy = Number(calismaYili) || new Date().getFullYear();
+  await p.query(
+    `DELETE FROM stok_kartlari WHERE firma_kodu = ? AND calisma_yili = ?`,
+    [fk, cy],
+  );
+  await stokKartMetaGuncelle(fk, cy, {
+    kayitSayisi: 0,
+    sonTamSenkron: null,
+    sonArtimSenkron: null,
+  });
 }

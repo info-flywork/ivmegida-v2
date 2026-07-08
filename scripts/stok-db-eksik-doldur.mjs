@@ -197,18 +197,18 @@ async function mikroStokTamListeCek(auth, firmaKodu) {
       Sifre: buildPasswordHash(auth.sifre),
     };
     const payload = {
-      IlkTarih: `${cy}-01-01`,
+      IlkTarih: "1900-01-01",
       Index: index,
       Mikro: mikro,
       Size: String(sayfaBoyutu),
-      SonTarih: `${cy}-12-31`,
+      SonTarih: "2099-12-31",
       Sort: "-sto_kod",
       StokKod: "",
       TarihTipi: 2,
     };
 
     process.stdout.write(
-      `\rMikro sayfa ${index + 1} çekiliyor (Index=${index}, Size=${sayfaBoyutu})…`,
+      `\rMikro sayfa ${tur + 1} çekiliyor (Index=${index}, Size=${sayfaBoyutu})…`,
     );
 
     const upstream = await fetch(API_STOK_LISTESI_URL, {
@@ -235,7 +235,8 @@ async function mikroStokTamListeCek(auth, firmaKodu) {
       .map((row) => mikroStokListesiSatirOzet(row))
       .filter((o) => String(o.sto_kod ?? "").trim());
 
-    if (!ozet.length) break;
+    const ham = list.length;
+    if (!ham) break;
 
     for (const o of ozet) {
       const kod = String(o.sto_kod ?? "").trim();
@@ -243,7 +244,7 @@ async function mikroStokTamListeCek(auth, firmaKodu) {
       benzersiz.set(kod, o);
     }
 
-    if (ozet.length < sayfaBoyutu) break;
+    if (ham < sayfaBoyutu) break;
     index += 1;
   }
 
