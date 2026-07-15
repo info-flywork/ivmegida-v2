@@ -1933,6 +1933,59 @@
       .kalem-tablosu .col-xml-guid {
         min-width: 160px;
         max-width: 280px;
+      }
+
+      .kalem-tablosu .kalem-karsilastir-hucre {
+        line-height: 1.35;
+        white-space: nowrap;
+      }
+
+      .kalem-tablosu .kalem-karsilastir-hucre .kk-xml {
+        color: #0f172a;
+      }
+
+      .kalem-tablosu .kalem-karsilastir-hucre .kk-mikro {
+        color: #475569;
+        font-size: 0.92em;
+      }
+
+      .kalem-tablosu .kalem-karsilastir-hucre .kk-delta {
+        font-weight: 700;
+        font-size: 0.9em;
+      }
+
+      .kalem-tablosu .kalem-karsilastir-hucre .kk-delta.farkli {
+        color: #b91c1c;
+      }
+
+      .kalem-tablosu .kalem-karsilastir-hucre .kk-delta.uyumlu {
+        color: #15803d;
+      }
+
+      .kalem-tablosu tr.kalem-satir-farkli td {
+        background: #fef2f2;
+      }
+
+      .kalem-tablosu tr.kalem-satir-eslesmedi td {
+        background: #fff7ed;
+      }
+
+      .kalem-tablosu .kalem-durum-etiket {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .kalem-tablosu .kalem-durum-etiket.farkli {
+        color: #b91c1c;
+      }
+
+      .kalem-tablosu .kalem-durum-etiket.eslesmedi {
+        color: #c2410c;
+      }
+
+      .kalem-tablosu .kalem-durum-etiket.uyumlu {
+        color: #15803d;
+      }
         font-size: 0.68rem;
         line-height: 1.35;
         white-space: pre-wrap;
@@ -3347,7 +3400,7 @@
         aria-labelledby="xml-modal-title"
       >
         <div class="xml-modal-bar">
-          <h2 id="xml-modal-title">Fatura kalemleri</h2>
+          <h2 id="xml-modal-title">Kalem karşılaştırma (XML ↔ Mikro)</h2>
           <button type="button" class="pdf-modal-kapat" id="xml-modal-kapat">
             Kapat
           </button>
@@ -3364,19 +3417,17 @@
             <p id="irsaliye-satir" class="irsaliye-satir" hidden></p>
             <p id="sube-satir" class="irsaliye-satir" hidden></p>
             <div class="kalem-table-wrap">
-              <table class="kalem-tablosu" aria-label="Fatura satırları">
+              <table class="kalem-tablosu" aria-label="Fatura satırları XML ↔ Mikro karşılaştırması">
                 <thead>
                   <tr>
                     <th>Sıra</th>
                     <th class="col-urun">Mal / hizmet</th>
-                    <th>Miktar</th>
-                    <th>Birim</th>
-                    <th>Birim fiyat</th>
-                    <th>Satır tutarı</th>
-                    <th>KDV %</th>
-                    <th>KDV tutarı</th>
-                    <th>Toplam tutar</th>
-                    <th>XML / EBelge kimlikleri</th>
+                    <th>Stok</th>
+                    <th>Miktar<br /><span style="font-weight:500;color:#64748b">XML / Mikro / Δ</span></th>
+                    <th>Birim fiyat<br /><span style="font-weight:500;color:#64748b">XML / Mikro / Δ</span></th>
+                    <th>sth_tutar<br /><span style="font-weight:500;color:#64748b">XML / Mikro / Δ</span></th>
+                    <th>sth_vergi<br /><span style="font-weight:500;color:#64748b">XML / Mikro / Δ</span></th>
+                    <th>Durum</th>
                   </tr>
                 </thead>
                 <tbody id="kalem-tbody"></tbody>
@@ -3785,6 +3836,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202607061545"></script>
+    <script src="./yore-faturalar.js?v=202607111223"></script>
   </body>
 </html>
