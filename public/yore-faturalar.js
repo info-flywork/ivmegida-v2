@@ -1,6 +1,6 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-07-11-xml-kaynak-fiyat-duzelt";
+const YORE_FATURALAR_JS_SURUM = "2026-07-16-modal-css-duzelt";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -7366,6 +7366,15 @@ function irsaliyePaketGuidStokUyumlulukDenetle(
     if (!g) continue;
     const sqlStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, g);
     if (faturaIrsaliyeSqlStokUyumluMu(p.canonStok, p.xmlStok, sqlStok)) continue;
+    // Miktar uyuyorsa doğru satır kabul edilir; sth_stok_kod XML’den yazılacak.
+    const mik = Number(p.miktar) || 0;
+    const mikroMik = sthGuidSqlMiktarOku(sqlSatirlar, g);
+    if (mik > 0 && irsaliyeSatirMiktarZatenDogru(mik, mikroMik)) {
+      islemAdimlari.push(
+        `Satır ${p.i + 1}: sth_Guid stok uyumsuz (Sql «${sqlStok || "—"}» ≠ fatura «${p.xmlStok || p.canonStok || "—"}») ama miktar uyuyor — GUID korunur, sth_stok_kod güncellenecek.`,
+      );
+      continue;
+    }
     kullanilanSthGuid.delete(g);
     p.mikroGuid = "";
     islemAdimlari.push(
@@ -11125,9 +11134,13 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       if (sqlSatirlar.length > 0 && mikroGuid) {
         const sqlStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, mikroGuid);
         if (!faturaIrsaliyeSqlStokUyumluMu(canonStok, xmlStok, sqlStok)) {
-          kullanilanSthGuid.delete(mikroSatirGuidNormalize(mikroGuid));
-          mikroGuid = "";
-          pak.mikroGuid = "";
+          const mikroMik = sthGuidSqlMiktarOku(sqlSatirlar, mikroGuid);
+          // Miktar uyuyorsa yanlış stok kodlu doğru satır olabilir → kodu XML’den düzelt.
+          if (!(miktar > 0 && irsaliyeSatirMiktarZatenDogru(miktar, mikroMik))) {
+            kullanilanSthGuid.delete(mikroSatirGuidNormalize(mikroGuid));
+            mikroGuid = "";
+            pak.mikroGuid = "";
+          }
         }
       }
 
@@ -11329,6 +11342,8 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const mikroMevcutFiyat = sthGuidSqlBirimFiyatOku(sqlSatirlar, mikroGuid);
       const mikroMevcutTutar = sthGuidSqlTutarOku(sqlSatirlar, mikroGuid);
       const mikroMevcutVergi = sthGuidSqlVergiOku(sqlSatirlar, mikroGuid);
+      const mikroMevcutStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, mikroGuid);
+      const hedefStokKod = irsaliyeEklemeStokKodu(canonStok, xmlStok);
       const faturaHedef =
         faturaSatirHedefMap.get(pi) ??
         irsaliyeFaturaSatirDegerleri(k, miktar);
@@ -11355,16 +11370,27 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         vergiHedef == null ||
         (mikroMevcutVergi != null &&
           Math.abs(mikroMevcutVergi - vergiHedef) < 0.01);
-      // Kaynak: e-Fatura XML. Mikro farklıysa miktar+tutar+bf+vergi birlikte yazılır.
-      const xmlDegerGuncellenecek =
+      const stokDogru =
+        !hedefStokKod ||
+        faturaIrsaliyeSqlStokUyumluMu(canonStok, xmlStok, mikroMevcutStok);
+      // Kaynak: e-Fatura XML. Farklıysa tutar/bf/vergi ve sth_stok_kod yazılır.
+      const fiyatAlanGuncelle =
         faturaHedef != null &&
         faturaHedef.tutarHaric > 0 &&
         (!tutarDogru || !fiyatDogru || !vergiDogru);
+      const stokGuncellenecek = Boolean(hedefStokKod) && !stokDogru;
+      const xmlDegerGuncellenecek = fiyatAlanGuncelle || stokGuncellenecek;
 
-      if (miktarDogru && tutarDogru && fiyatDogru && vergiDogru) {
+      if (
+        miktarDogru &&
+        tutarDogru &&
+        fiyatDogru &&
+        vergiDogru &&
+        stokDogru
+      ) {
         atlananZatenDogru++;
         islemAdimlari.push(
-          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}, sth_tutar=${mikroMevcutTutar ?? "—"}, sth_birimfiyat=${mikroMevcutFiyat ?? "—"}, sth_vergi=${mikroMevcutVergi ?? "—"} — XML ile uyumlu; IrsaliyeDuzeltV2 atlandı.`,
+          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}, sth_stok_kod=${mikroMevcutStok || "—"}, sth_tutar=${mikroMevcutTutar ?? "—"}, sth_birimfiyat=${mikroMevcutFiyat ?? "—"}, sth_vergi=${mikroMevcutVergi ?? "—"} — XML ile uyumlu; IrsaliyeDuzeltV2 atlandı.`,
         );
         irsaliyeSatirOzeti.push({
           satirNo: i + 1,
@@ -11382,9 +11408,23 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         continue;
       }
 
-      if (xmlDegerGuncellenecek && faturaHedef) {
+      if (xmlDegerGuncellenecek) {
+        /** @type {string[]} */
+        const parcalar = [];
+        if (stokGuncellenecek) {
+          parcalar.push(
+            `stok «${mikroMevcutStok || "—"}» → «${hedefStokKod}»`,
+          );
+        }
+        if (fiyatAlanGuncelle && faturaHedef) {
+          parcalar.push(
+            `tutar ${mikroMevcutTutar ?? "—"}→${faturaHedef.tutarHaric}`,
+            `bf ${mikroMevcutFiyat ?? "—"}→${faturaHedef.birimFiyat}`,
+            `vergi ${mikroMevcutVergi ?? "—"}→${vergiHedef ?? "—"}`,
+          );
+        }
         islemAdimlari.push(
-          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» XML kaynak düzeltme — Mikro tutar=${mikroMevcutTutar ?? "—"}/bf=${mikroMevcutFiyat ?? "—"}/vergi=${mikroMevcutVergi ?? "—"} → XML tutar=${faturaHedef.tutarHaric}/bf=${faturaHedef.birimFiyat}/vergi=${vergiHedef ?? "—"}.`,
+          `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» XML kaynak düzeltme — ${parcalar.join("; ")}.`,
         );
       }
 
@@ -11394,7 +11434,8 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const satirGuncelle = {
         sth_Guid: mikroGuid,
         sth_miktar: miktar,
-        ...(xmlDegerGuncellenecek && faturaHedef
+        ...(stokGuncellenecek ? { sth_stok_kod: hedefStokKod } : {}),
+        ...(fiyatAlanGuncelle && faturaHedef
           ? {
               sth_tutar: faturaHedef.tutarHaric,
               sth_birimfiyat: faturaHedef.birimFiyat,
@@ -11426,7 +11467,10 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       }
 
       islemAdimlari.push(
-        `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}${xmlDegerGuncellenecek && faturaHedef ? `, sth_tutar=${faturaHedef.tutarHaric}, sth_birimfiyat=${faturaHedef.birimFiyat}${vergiHedef != null ? `, sth_vergi=${vergiHedef}` : ""}` : ""}, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
+        `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}` +
+          `${stokGuncellenecek ? `, sth_stok_kod=${hedefStokKod}` : ""}` +
+          `${fiyatAlanGuncelle && faturaHedef ? `, sth_tutar=${faturaHedef.tutarHaric}, sth_birimfiyat=${faturaHedef.birimFiyat}${vergiHedef != null ? `, sth_vergi=${vergiHedef}` : ""}` : ""}` +
+          `, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
       );
 
       let { resp, son } = await irsaliyeDuzeltTek();
