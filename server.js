@@ -4505,6 +4505,7 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
       }
 
       const STH_NUMERIC = new Set([
+        "sth_satirno",
         "sth_miktar",
         "sth_birimfiyat",
         "sth_tutar",

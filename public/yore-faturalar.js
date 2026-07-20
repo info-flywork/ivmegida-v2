@@ -1,6 +1,6 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-07-16-modal-css-duzelt";
+const YORE_FATURALAR_JS_SURUM = "2026-07-16-irsaliye-eksik-satir-no";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -10913,6 +10913,64 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
     );
 
     /**
+     * Mikro yeni satıra sth_satirno verilmezse 0 atayabiliyor. Aynı evrakta
+     * yinelenen satır numaraları IrsaliyedenFatura'da bir kalemin düşmesine
+     * neden olur; ilk kaydı koruyup yinelenenlere evrak sonundan benzersiz no ver.
+     * @returns {Map<string, number>}
+     */
+    function irsaliyeYinelenenSatirNoDuzeltmePlani() {
+      /** @type {Map<string, Record<string, unknown>[]>} */
+      const evrakSatirlari = new Map();
+      for (const ham of sqlSatirlar) {
+        const rec = /** @type {Record<string, unknown>} */ (ham);
+        const evrakKey = mikroSqlSatirEvrakAnahtari(rec);
+        if (!evrakKey) continue;
+        if (!evrakSatirlari.has(evrakKey)) evrakSatirlari.set(evrakKey, []);
+        evrakSatirlari.get(evrakKey)?.push(rec);
+      }
+
+      /** @type {Map<string, number>} */
+      const plan = new Map();
+      for (const liste of evrakSatirlari.values()) {
+        let maxSatirNo = -1;
+        for (const rec of liste) {
+          const n = Number(rec.sth_satirno ?? rec.STH_SATIRNO);
+          if (Number.isFinite(n)) maxSatirNo = Math.max(maxSatirNo, Math.trunc(n));
+        }
+        const gorulen = new Set();
+        for (const rec of liste) {
+          const guid = mikroSatirGuidNormalize(
+            rec.sth_Guid ?? rec.STH_GUID ?? "",
+          );
+          const n = Number(rec.sth_satirno ?? rec.STH_SATIRNO);
+          if (!guid || !Number.isFinite(n)) continue;
+          const satirNo = Math.trunc(n);
+          if (!gorulen.has(satirNo)) {
+            gorulen.add(satirNo);
+            continue;
+          }
+          maxSatirNo++;
+          plan.set(guid, maxSatirNo);
+        }
+      }
+      return plan;
+    }
+
+    /** @param {string} evrakKey */
+    function irsaliyeEvrakSonrakiSatirNo(evrakKey) {
+      let maxSatirNo = -1;
+      for (const ham of sqlSatirlar) {
+        const rec = /** @type {Record<string, unknown>} */ (ham);
+        if (mikroSqlSatirEvrakAnahtari(rec) !== evrakKey) continue;
+        const n = Number(rec.sth_satirno ?? rec.STH_SATIRNO);
+        if (Number.isFinite(n)) maxSatirNo = Math.max(maxSatirNo, Math.trunc(n));
+      }
+      return maxSatirNo + 1;
+    }
+
+    let satirNoDuzeltmePlani = irsaliyeYinelenenSatirNoDuzeltmePlani();
+
+    /**
      * @param {string} evrakKey
      * @returns {{ seri: string, sira: number } | null}
      */
@@ -11212,6 +11270,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
           const satirGovde = {
             sth_evrakno_seri: hedef.seri,
             sth_evrakno_sira: hedef.sira,
+            sth_satirno: irsaliyeEvrakSonrakiSatirNo(hedef.evrakKey),
             sth_stok_kod: eklemeStokKod,
             sth_miktar: miktar,
             sth_tutar: sthTutar,
@@ -11276,6 +11335,8 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
                   irsaliyeListe,
                   sqlSatirlar,
                 );
+                satirNoDuzeltmePlani =
+                  irsaliyeYinelenenSatirNoDuzeltmePlani();
                 mikroGuid = sthGuidSqlSatirlardanBulEvrakta(
                   sqlSatirlar,
                   eklemeStokKod,
@@ -11343,6 +11404,10 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const mikroMevcutTutar = sthGuidSqlTutarOku(sqlSatirlar, mikroGuid);
       const mikroMevcutVergi = sthGuidSqlVergiOku(sqlSatirlar, mikroGuid);
       const mikroMevcutStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, mikroGuid);
+      const hedefSatirNo = satirNoDuzeltmePlani.get(
+        mikroSatirGuidNormalize(mikroGuid),
+      );
+      const satirNoDogru = hedefSatirNo == null;
       const hedefStokKod = irsaliyeEklemeStokKodu(canonStok, xmlStok);
       const faturaHedef =
         faturaSatirHedefMap.get(pi) ??
@@ -11386,7 +11451,8 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         tutarDogru &&
         fiyatDogru &&
         vergiDogru &&
-        stokDogru
+        stokDogru &&
+        satirNoDogru
       ) {
         atlananZatenDogru++;
         islemAdimlari.push(
@@ -11434,6 +11500,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const satirGuncelle = {
         sth_Guid: mikroGuid,
         sth_miktar: miktar,
+        ...(hedefSatirNo != null ? { sth_satirno: hedefSatirNo } : {}),
         ...(stokGuncellenecek ? { sth_stok_kod: hedefStokKod } : {}),
         ...(fiyatAlanGuncelle && faturaHedef
           ? {
@@ -11468,6 +11535,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
 
       islemAdimlari.push(
         `Satır ${i + 1}/${satirEl.length}: «${canonStok || "—"}» miktar=${miktar}` +
+          `${hedefSatirNo != null ? `, sth_satirno=${hedefSatirNo} (yinelenen satır no düzeltmesi)` : ""}` +
           `${stokGuncellenecek ? `, sth_stok_kod=${hedefStokKod}` : ""}` +
           `${fiyatAlanGuncelle && faturaHedef ? `, sth_tutar=${faturaHedef.tutarHaric}, sth_birimfiyat=${faturaHedef.birimFiyat}${vergiHedef != null ? `, sth_vergi=${vergiHedef}` : ""}` : ""}` +
           `, sth_Guid=${mikroGuid.slice(0, 8)}… → İrsaliyeDuzeltV2.`,
@@ -11638,6 +11706,21 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         await new Promise((resolve) =>
           setTimeout(resolve, IRSALIYE_SYNC_SATIR_BEKLEME_MS),
         );
+      }
+    }
+
+    if (!hataMesaj && atlananSthGuid > 0) {
+      const d0 = atlananGuidDetay[0];
+      hataMesaj =
+        `İrsaliye eksik kaldı: ${atlananSthGuid} fatura kalemi Mikro irsaliyesine eklenemedi.` +
+        (d0
+          ? ` Satır ${d0.satirNo} «${d0.stok}»: ${d0.neden}.`
+          : "") +
+        " Fatura oluşturma/kabul akışı durduruldu.";
+      islemAdimlari.push(`HATA: ${hataMesaj}`);
+      if (durum) {
+        durum.textContent = hataMesaj;
+        durum.classList.add("fatura-kart-irsaliye-durum-hata");
       }
     }
 
