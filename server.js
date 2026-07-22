@@ -38,6 +38,7 @@ import {
   stokKartAcmaEngelliMi,
   stokKartAcmaIsimEngelMesaji,
   stokKartAcmaIsimEngelliMi,
+  stokKoduEslestirmeVaryantlari,
 } from "./stokKartEngel.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -7314,7 +7315,35 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
           const mevcutSet = new Set(
             mevcut.map((m) => String(m.sto_kod ?? "").trim()).filter(Boolean),
           );
-          const eksikKodlar = onKontrolKodlar.filter((k) => !mevcutSet.has(k));
+          /** Kart açılmayan kalemler (palet/sunta + istemci muaf: kasa rulosu vb.) ön kontrolden çıkar. */
+          /** @type {Set<string>} */
+          const muafSet = new Set();
+          const muafHam = body.stokOnKontrolMuafKodlar ?? body.stokKartEngelMuafKodlar;
+          if (Array.isArray(muafHam)) {
+            for (const ham of muafHam) {
+              for (const v of stokKoduEslestirmeVaryantlari(String(ham ?? ""))) {
+                if (v) muafSet.add(v);
+              }
+            }
+          }
+          /**
+           * @param {string} kod
+           */
+          const stokOnKontrolMuafMi = (kod) => {
+            if (stokKartAcmaEngelliMi(kod)) return true;
+            for (const v of stokKoduEslestirmeVaryantlari(kod)) {
+              if (muafSet.has(v)) return true;
+            }
+            return false;
+          };
+          const eksikKodlarHam = onKontrolKodlar.filter((k) => !mevcutSet.has(k));
+          const muafAtlanan = eksikKodlarHam.filter((k) => stokOnKontrolMuafMi(k));
+          const eksikKodlar = eksikKodlarHam.filter((k) => !stokOnKontrolMuafMi(k));
+          if (muafAtlanan.length) {
+            console.warn(
+              `[ivmegida][irsaliyeden-fatura] ÖN KONTROL — kart açılmayan / muaf stok(lar) atlandı (faturalaştırma devam): ${muafAtlanan.join(", ")}`,
+            );
+          }
           if (eksikKodlar.length) {
             const eksikSet = new Set(eksikKodlar);
             const eksikSatirlar = onKontrolSatirlar
@@ -7343,6 +7372,7 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
                   neden: "stok_karti_yok",
                 })),
                 onKontrol: true,
+                onKontrolMuafAtlanan: muafAtlanan,
               },
               mikroJump: {
                 baslatildi: false,

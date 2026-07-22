@@ -1,6 +1,6 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-07-20-eksik-satir-hedef-guid";
+const YORE_FATURALAR_JS_SURUM = "2026-07-22-on-kontrol-muaf-engel";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -2224,6 +2224,9 @@ async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
         mikroIrsaliyeEvrakMap: mikroMap,
         kabulAdimlari,
         irsaliyeSatirOzeti: irOzSatir,
+        stokOnKontrolMuafKodlar: Array.isArray(kabulOzeti.stokOnKontrolMuafKodlar)
+          ? /** @type {string[]} */ (kabulOzeti.stokOnKontrolMuafKodlar)
+          : [],
         topluKabulAkisi,
       });
       const irTesh =
@@ -2603,6 +2606,7 @@ async function tekFaturaTamKabulIsle(uid, opts = {}) {
       islemAdimlari: ir.islemAdimlari,
       irsaliyeSatirOzeti: ir.irsaliyeSatirOzeti,
       stokKartlariEklenen: ir.stokKartlariEklenen,
+      stokOnKontrolMuafKodlar: ir.stokOnKontrolMuafKodlar,
       mikroIrsaliyeEvrakMap: ir.mikroIrsaliyeEvrakMap,
       issueDateIso: ir.issueDateIso,
     };
@@ -3211,6 +3215,9 @@ async function gelenFaturalarMikroKabulEt(guidListe, secenekler = {}) {
           mikroIrsaliyeEvrakMap: mikroMap,
           kabulAdimlari,
           irsaliyeSatirOzeti: irOzSatir,
+          stokOnKontrolMuafKodlar: Array.isArray(kabulOz.stokOnKontrolMuafKodlar)
+            ? /** @type {string[]} */ (kabulOz.stokOnKontrolMuafKodlar)
+            : [],
           topluKabulAkisi: !tek,
         });
         const evOz = iz.evrakOzeti;
@@ -3729,6 +3736,7 @@ async function tekFaturaOtomatikKabulAkisi(guid) {
         islemAdimlari: ir.islemAdimlari,
         irsaliyeSatirOzeti: ir.irsaliyeSatirOzeti,
         stokKartlariEklenen: ir.stokKartlariEklenen,
+        stokOnKontrolMuafKodlar: ir.stokOnKontrolMuafKodlar,
         mikroIrsaliyeEvrakMap: ir.mikroIrsaliyeEvrakMap,
         issueDateIso: ir.issueDateIso,
       },
@@ -3828,6 +3836,7 @@ async function tekFaturaSadeceEvrakOlustur(guid) {
       mikroIrsaliyeEvrakMap: {},
       kabulAdimlari,
       irsaliyeSatirOzeti: [],
+      stokOnKontrolMuafKodlar: [],
       topluKabulAkisi: false,
     });
 
@@ -5983,6 +5992,53 @@ function stokKartAcmaIsimEngelMesaji(stoIsim) {
 }
 
 /**
+ * Ön kontrol muaf setine stok kodu varyantlarını ekler (0133 / 000133 vb.).
+ * @param {Set<string>} hedef
+ * @param {...unknown} hamlar
+ */
+function stokOnKontrolMuafKodaEkle(hedef, ...hamlar) {
+  for (const ham of hamlar) {
+    const t = String(ham ?? "").trim();
+    if (!t || t === "—") continue;
+    for (const v of stokKoduEslestirmeVaryantlari(t)) {
+      if (v) hedef.add(v);
+    }
+  }
+}
+
+/**
+ * Kart açılmayan kalemlerin irsaliye stok kodları (ön kontrol muaf).
+ * @param {string} [uid]
+ * @param {{ urun?: string, stokKodu?: string }[]} [ozeti]
+ * @returns {string[]}
+ */
+function stokOnKontrolMuafKodlariTopla(uid, ozeti) {
+  /** @type {Set<string>} */
+  const set = new Set();
+  if (Array.isArray(ozeti)) {
+    for (const r of ozeti) {
+      const urun = String(r?.urun ?? "").trim();
+      const kod = String(r?.stokKodu ?? "").trim();
+      if (stokKartAcmaIsimEngelliMi(urun) || stokKartAcmaEngelliMi(kod)) {
+        stokOnKontrolMuafKodaEkle(set, kod);
+      }
+    }
+  }
+  const g = String(uid || "").trim();
+  const kalemler = g ? asistanKalemCache.get(g) : null;
+  if (Array.isArray(kalemler)) {
+    for (const k of kalemler) {
+      if (!stokKartAcmaIsimEngelliMi(k?.urun)) continue;
+      const xmlStok =
+        String(k?.stokKodu || "").trim() ||
+        urundenStokKoduYedek(k?.urun);
+      stokOnKontrolMuafKodaEkle(set, xmlStok, k?.stokKodu);
+    }
+  }
+  return [...set];
+}
+
+/**
  * @param {string} aHam
  * @param {string} bHam
  */
@@ -7638,6 +7694,141 @@ function irsaliyeEklemeStokKodu(canonStok, xmlStok) {
  * @param {Set<string>} kullanilanSthGuid
  * @param {string[]} islemAdimlari
  */
+/**
+ * Yanlış stok kodlu Mikro satırını fatura kalemine bağlamak için
+ * miktar + (birim fiyat veya tutar) yakınlığı.
+ * @param {number} faturaMiktar
+ * @param {{ tutarHaric: number, birimFiyat: number } | null} faturaHedef
+ * @param {number | null | undefined} mikroMiktar
+ * @param {number | null | undefined} mikroFiyat
+ * @param {number | null | undefined} mikroTutar
+ */
+function irsaliyeMiktarVeFiyatYakinMi(
+  faturaMiktar,
+  faturaHedef,
+  mikroMiktar,
+  mikroFiyat,
+  mikroTutar,
+) {
+  if (!irsaliyeSatirMiktarZatenDogru(faturaMiktar, mikroMiktar)) return false;
+  if (!faturaHedef) return false;
+  const bfOk =
+    faturaHedef.birimFiyat > 0 &&
+    irsaliyeSatirFiyatZatenDogru(faturaHedef.birimFiyat, mikroFiyat);
+  const tutarOk =
+    faturaHedef.tutarHaric > 0 &&
+    irsaliyeSatirTutarZatenDogru(faturaHedef.tutarHaric, mikroTutar);
+  return bfOk || tutarOk;
+}
+
+/**
+ * Stok kodu farklı ama miktar+fiyat yakın (veya miktar uyan tek rakipsiz orphan)
+ * → GUID ata; sonraki adım sth_stok_kod’u XML’den yazar.
+ * @param {{ i: number, k?: ReturnType<typeof ublSatirOku>, canonStok?: string, xmlStok?: string, miktar?: number, mikroGuid?: string }[]} paketler
+ * @param {unknown[]} sqlSatirlar
+ * @param {Set<string>} kullanilanSthGuid
+ * @param {string[]} islemAdimlari
+ * @returns {number} eşlenen adet
+ */
+function irsaliyeGuidYanlisStokMiktarFiyatEsle(
+  paketler,
+  sqlSatirlar,
+  kullanilanSthGuid,
+  islemAdimlari,
+) {
+  if (!Array.isArray(paketler) || !Array.isArray(sqlSatirlar) || !sqlSatirlar.length)
+    return 0;
+  let eslenen = 0;
+
+  for (const p of paketler) {
+    if (p.mikroGuid) continue;
+    const miktar = Number(p.miktar) || 0;
+    if (!(miktar > 0)) continue;
+    const faturaStok = String(p.canonStok || p.xmlStok || "").trim();
+    if (!faturaStok) continue;
+    if (irsaliyeSqlStokKoduVarMi(sqlSatirlar, p.canonStok || "", p.xmlStok || ""))
+      continue;
+
+    const faturaHedef = p.k
+      ? irsaliyeFaturaSatirDegerleri(p.k, miktar)
+      : null;
+
+    /** @type {{ g: string, sqlStok: string, skor: number, fiyatYakin: boolean }[]} */
+    const adaylar = [];
+    for (const recRaw of sqlSatirlar) {
+      const rec = /** @type {Record<string, unknown>} */ (recRaw);
+      const g = mikroSatirGuidNormalize(rec.sth_Guid ?? rec.STH_GUID ?? "");
+      if (!g || kullanilanSthGuid.has(g)) continue;
+      const sqlStok = String(rec.sth_stok_kod ?? rec.STH_STOK_KOD ?? "").trim();
+      if (!sqlStok) continue;
+      if (faturaIrsaliyeSqlStokUyumluMu(p.canonStok || "", p.xmlStok || "", sqlStok))
+        continue;
+      const mikroMik = Number(rec.sth_miktar ?? rec.STH_MIKTAR);
+      if (!irsaliyeSatirMiktarZatenDogru(miktar, mikroMik)) continue;
+      const mikroBf = Number(rec.sth_birimfiyat ?? rec.STH_BIRIMFIYAT);
+      const mikroTutar = Number(rec.sth_tutar ?? rec.STH_TUTAR);
+      const fiyatYakin = irsaliyeMiktarVeFiyatYakinMi(
+        miktar,
+        faturaHedef,
+        mikroMik,
+        Number.isFinite(mikroBf) ? mikroBf : null,
+        Number.isFinite(mikroTutar) ? mikroTutar : null,
+      );
+      // Aynı Sql stok+miktarı isteyen başka GUID’siz fatura satırı varsa çalma.
+      const rakipVar = paketler.some(
+        (q) =>
+          q !== p &&
+          !q.mikroGuid &&
+          faturaIrsaliyeSqlStokUyumluMu(
+            q.canonStok || "",
+            q.xmlStok || "",
+            sqlStok,
+          ) &&
+          irsaliyeSatirMiktarZatenDogru(Number(q.miktar) || 0, mikroMik),
+      );
+      if (rakipVar) continue;
+      const bfFark =
+        faturaHedef &&
+        faturaHedef.birimFiyat > 0 &&
+        Number.isFinite(mikroBf)
+          ? Math.abs(mikroBf - faturaHedef.birimFiyat)
+          : 999;
+      adaylar.push({
+        g,
+        sqlStok,
+        skor: fiyatYakin ? bfFark : 1000 + bfFark,
+        fiyatYakin,
+      });
+    }
+
+    if (adaylar.length === 0) continue;
+    adaylar.sort((a, b) => a.skor - b.skor);
+    const enIyi = adaylar[0];
+    // Fiyat yakın birden fazla aday varsa tek belirgin değilse dokunma.
+    if (
+      adaylar.filter((a) => a.fiyatYakin).length > 1 &&
+      Math.abs(adaylar[0].skor - adaylar[1].skor) < IRSALIYE_FIYAT_TOLERANS
+    ) {
+      islemAdimlari.push(
+        `Satır ${p.i + 1}: yanlış stok eşlemesi belirsiz (miktar+fiyat birden fazla aday) — atlandı.`,
+      );
+      continue;
+    }
+    // Fiyat uzak orphan: yalnızca tek aday.
+    if (!enIyi.fiyatYakin && adaylar.length !== 1) continue;
+
+    p.mikroGuid = enIyi.g;
+    kullanilanSthGuid.add(enIyi.g);
+    eslenen++;
+    islemAdimlari.push(
+      enIyi.fiyatYakin
+        ? `Satır ${p.i + 1}: stok Sql’de yok; miktar+fiyat yakın («${enIyi.sqlStok}» → «${faturaStok}») GUID ${enIyi.g.slice(0, 8)}… — sth_stok_kod güncellenecek.`
+        : `Satır ${p.i + 1}: stok Sql’de yok; miktar uyan tek orphan Sql «${enIyi.sqlStok}» → «${faturaStok}» GUID ${enIyi.g.slice(0, 8)}… — sth_stok_kod güncellenecek.`,
+    );
+  }
+  return eslenen;
+}
+
 function irsaliyePaketGuidStokUyumlulukDenetle(
   paketler,
   sqlSatirlar,
@@ -7650,12 +7841,24 @@ function irsaliyePaketGuidStokUyumlulukDenetle(
     if (!g) continue;
     const sqlStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, g);
     if (faturaIrsaliyeSqlStokUyumluMu(p.canonStok, p.xmlStok, sqlStok)) continue;
-    // Miktar uyuyorsa doğru satır kabul edilir; sth_stok_kod XML’den yazılacak.
+    // Miktar + fiyat/tutar uyuyorsa doğru satır; sth_stok_kod XML’den yazılacak.
     const mik = Number(p.miktar) || 0;
     const mikroMik = sthGuidSqlMiktarOku(sqlSatirlar, g);
-    if (mik > 0 && irsaliyeSatirMiktarZatenDogru(mik, mikroMik)) {
+    const mikroBf = sthGuidSqlBirimFiyatOku(sqlSatirlar, g);
+    const mikroTutar = sthGuidSqlTutarOku(sqlSatirlar, g);
+    const faturaHedef = p.k ? irsaliyeFaturaSatirDegerleri(p.k, mik) : null;
+    if (
+      mik > 0 &&
+      irsaliyeMiktarVeFiyatYakinMi(
+        mik,
+        faturaHedef,
+        mikroMik,
+        mikroBf,
+        mikroTutar,
+      )
+    ) {
       islemAdimlari.push(
-        `Satır ${p.i + 1}: sth_Guid stok uyumsuz (Sql «${sqlStok || "—"}» ≠ fatura «${p.xmlStok || p.canonStok || "—"}») ama miktar uyuyor — GUID korunur, sth_stok_kod güncellenecek.`,
+        `Satır ${p.i + 1}: sth_Guid stok uyumsuz (Sql «${sqlStok || "—"}» ≠ fatura «${p.xmlStok || p.canonStok || "—"}») ama miktar+fiyat uyuyor — GUID korunur, sth_stok_kod güncellenecek.`,
       );
       continue;
     }
@@ -8669,6 +8872,7 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
     mikroIrsaliyeEvrakMap,
     kabulAdimlari,
     irsaliyeSatirOzeti,
+    stokOnKontrolMuafKodlar: muafCtx = [],
     topluKabulAkisi = false,
   } = ctx;
 
@@ -8678,6 +8882,20 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
   if (cokluIrsaliye) {
     kabulAdimlari.push(
       `${uid.slice(0, 8)}… İrsaliyeden: ${irliste.length} irsaliye tek faturada birleştirilecek (Mikro V17.07A+).`,
+    );
+  }
+
+  /** @type {Set<string>} */
+  const muafSet = new Set();
+  stokOnKontrolMuafKodaEkle(muafSet, ...(Array.isArray(muafCtx) ? muafCtx : []));
+  stokOnKontrolMuafKodaEkle(
+    muafSet,
+    ...stokOnKontrolMuafKodlariTopla(uid, /** @type {{ urun?: string, stokKodu?: string }[]} */ (irsaliyeSatirOzeti || [])),
+  );
+  const stokOnKontrolMuafKodlar = [...muafSet];
+  if (stokOnKontrolMuafKodlar.length) {
+    kabulAdimlari.push(
+      `${uid.slice(0, 8)}… Ön kontrol muaf stok(lar) (kart açılmaz): ${stokOnKontrolMuafKodlar.join(", ")}`,
     );
   }
 
@@ -8691,6 +8909,9 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
     issueDateIso,
     faturaBelgeNo: belgeNo,
     topluKabulAkisi: !!topluKabulAkisi,
+    ...(stokOnKontrolMuafKodlar.length
+      ? { stokOnKontrolMuafKodlar }
+      : {}),
     ...gibTarihAraligiGovdeden(),
     ...(cokluIrsaliye ? { cariIrsaliyeleriBirlestir: true } : {}),
     ...(gibEvrakIr?.seri ? { faturaEvraknoSeri: gibEvrakIr.seri } : {}),
@@ -11147,6 +11368,9 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
   const irsaliyeSatirOzeti = [];
   /** @type {{ kod: string, ad: string, barkod?: string }[]} */
   const stokKartlariEklenen = [];
+  /** Kart açılmayan kalemlerin Mikro sth_stok_kod’ları (ön kontrol muaf). */
+  /** @type {Set<string>} */
+  const stokOnKontrolMuafKodlar = new Set();
   try {
     const r = await fetch(xmlApiUrl(), {
       method: "POST",
@@ -11650,6 +11874,21 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       );
     }
 
+    // Stok kodu Sql’de yok: miktar+fiyat (veya orphan+miktar) ile yanlış kodlu satıra bağla.
+    if (sqlSatirlar.length > 0) {
+      const yanlisStokEs = irsaliyeGuidYanlisStokMiktarFiyatEsle(
+        irsaliyeSatirPaketleri,
+        sqlSatirlar,
+        kullanilanSthGuid,
+        islemAdimlari,
+      );
+      if (yanlisStokEs > 0) {
+        islemAdimlari.push(
+          `Yanlış stok kodu eşlemesi: ${yanlisStokEs} satır miktar+fiyat/orphan ile bağlandı (sth_stok_kod XML’den güncellenecek).`,
+        );
+      }
+    }
+
     // === IRSALIYE_GUID_BOSLUK_DOLDUR: çağrı (geri al: üstteki bloğu silin veya AKTIF=false) ===
     if (IRSALIYE_GUID_BOSLUK_DOLDUR_AKTIF && sqlSatirlar.length > 0) {
       atlananGuidDetay = irsaliyeGuidBoslukDoldur(
@@ -11791,6 +12030,12 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
                 ? stokKartAcmaIsimEngelMesaji(k?.urun)
                 : stokKartAcmaEngelMesaji(acilacakKod)
             }`,
+          );
+          stokOnKontrolMuafKodaEkle(
+            stokOnKontrolMuafKodlar,
+            acilacakKod,
+            canonStok,
+            xmlStok,
           );
         } else {
         if (acilacakKod !== canonStok) {
@@ -12009,6 +12254,19 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       const mikroMevcutTutar = sthGuidSqlTutarOku(sqlSatirlar, mikroGuid);
       const mikroMevcutVergi = sthGuidSqlVergiOku(sqlSatirlar, mikroGuid);
       const mikroMevcutStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, mikroGuid);
+      if (
+        stokKartAcmaIsimEngelliMi(k?.urun) ||
+        stokKartAcmaEngelliMi(canonStok) ||
+        stokKartAcmaEngelliMi(xmlStok) ||
+        stokKartAcmaEngelliMi(mikroMevcutStok)
+      ) {
+        stokOnKontrolMuafKodaEkle(
+          stokOnKontrolMuafKodlar,
+          canonStok,
+          xmlStok,
+          mikroMevcutStok,
+        );
+      }
       const hedefSatirNo = satirNoDuzeltmePlani.get(
         mikroSatirGuidNormalize(mikroGuid),
       );
@@ -12457,6 +12715,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         islemAdimlari,
         irsaliyeSatirOzeti,
         stokKartlariEklenen,
+        stokOnKontrolMuafKodlar: [...stokOnKontrolMuafKodlar],
         irsaliyeNos: irsaliyeListe,
         issueDateIso: issueIsoBelge || undefined,
         mikroIrsaliyeEvrakMap: mikroIrsaliyeEvrakMapOlustur(
@@ -12472,6 +12731,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         islemAdimlari,
         irsaliyeSatirOzeti,
         stokKartlariEklenen,
+        stokOnKontrolMuafKodlar: [...stokOnKontrolMuafKodlar],
       };
     } else {
       irsaliyeDonus = {
@@ -12481,6 +12741,7 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         islemAdimlari,
         irsaliyeSatirOzeti,
         stokKartlariEklenen,
+        stokOnKontrolMuafKodlar: [...stokOnKontrolMuafKodlar],
       };
     }
   } catch (err) {
