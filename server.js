@@ -312,6 +312,21 @@ const API_EBELGE_XML_URL =
 const API_IRSALIYE_DUZELT_URL =
   "http://192.168.1.100:8094/Api/APIMethods/IrsaliyeDuzeltV2";
 
+/** Mikro IrsaliyeKaydetV2 — Mikro’da hiç olmayan irsaliye belgesini oluşturma */
+function mikroIrsaliyeKaydetUrlCoz() {
+  const explicit = String(process.env.API_IRSALIYE_KAYDET_URL ?? "").trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+  try {
+    const u = new URL(API_IRSALIYE_DUZELT_URL);
+    u.pathname = u.pathname.replace(/\/[^/]+$/i, "/IrsaliyeKaydetV2");
+    return u.href.replace(/\/$/, "");
+  } catch {
+    return "http://192.168.1.100:8094/Api/APIMethods/IrsaliyeKaydetV2";
+  }
+}
+
+const API_IRSALIYE_KAYDET_URL = mikroIrsaliyeKaydetUrlCoz();
+
 /** Mikro IrsaliyedenFaturaOlusturmaV2 — çıkış irsaliyesinden giriş faturası oluşturma */
 function mikroIrsaliyedenFaturaOlusturUrlCoz() {
   const explicit = String(process.env.API_IRSALIYEDEN_FATURA_OLUSTUR_URL ?? "").trim();
@@ -673,6 +688,14 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
     /alt\s+hesabı\s+var/i.test(mesaj);
   const hesapKoduUyari = mesaj.match(/(\d+)\s+kodlu\s+hesabın/i);
 
+  /**
+   * Mikro bazen IsError=false / StatusCode=200 ile
+   * «İrsaliye Bulunamadı!, Uygunirsaliye bulunmadı» döner — evrak yok.
+   */
+  const irsaliyeBulunamadi =
+    /irsaliye\s+bulunamad[ıi]/i.test(mesaj) ||
+    /uygun\s*irsaliye\s+bulunmad/i.test(mesaj);
+
   /** «0134 Stok kodu bulunamadı» — Mikro yalnızca ilk eksik kodu yazar. */
   const stokKoduBulunamadi = /stok\s+kodu\s+bulunamadı/i.test(mesaj);
   /** @type {string[]} */
@@ -699,10 +722,16 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
   const mesajdeAcikHata =
     hesapKayitYapilamaz ||
     (hedefNorm.length > 0 && hedefIrsaliyeBasarisiz) ||
-    kismiSatirKayit;
+    kismiSatirKayit ||
+    irsaliyeBulunamadi ||
+    stokKoduBulunamadi;
 
+  /**
+   * klasikOk tek başına yetmez: Mikro «İrsaliye Bulunamadı» için de 200/IsError=false
+   * dönebiliyor. Başarı = açık hata yok VE kaydedilen evrak ≥1 (veya boş başarı yanıtı).
+   */
   const basarili =
-    klasikOk || (evrakOlustu && !mesajdeAcikHata);
+    !mesajdeAcikHata && (evrakOlustu || (klasikOk && !mesaj));
 
   /** @type {string[]} */
   const uyariSatirlari = [];
@@ -730,6 +759,11 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
   }
   for (const ir of irsaliyeFaturalastirilamadi)
     uyariSatirlari.push(`İrsaliye faturalaştırılamadı: ${ir}`);
+  if (irsaliyeBulunamadi) {
+    uyariSatirlari.push(
+      mesaj || "Mikro: irsaliye bulunamadı / uygun irsaliye yok — fatura evrakı oluşmadı.",
+    );
+  }
   if (evrakOlustu && !basarili)
     uyariSatirlari.push(
       `Kısmi kayıt: ${String(evrakKayit)} evrak / ${String(satirKayit)} satır kaydedildi; hedef fatura–irsaliye bağlantısı tamamlanmamış olabilir.`,
@@ -748,6 +782,7 @@ function mikroIrsaliyedenFaturaYanitCoz(apiJson, hedefIrsaliyeNos = []) {
     irsaliyeFaturalastirilamadi,
     hedefIrsaliyeBasarisiz,
     hesapKayitYapilamaz,
+    irsaliyeBulunamadi,
     stokKoduBulunamadi,
     mesajdakiEksikStokKodlari,
     mikroSonucBayragiHatali,
@@ -2701,6 +2736,16 @@ app.post("/api/e-belge-xml", async (req, res) => {
     });
   }
 });
+
+/** Ortam değişkeni yoksa null — Kaydet gibi zorunlu alanlarda varsayılan uydurma. */
+function envIntOrNull(name) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return null;
+  }
+  const n = Number.parseInt(String(raw).trim(), 10);
+  return Number.isFinite(n) ? n : null;
+}
 
 function envInt(name, fallback) {
   const v = Number.parseInt(String(process.env[name] ?? ""), 10);
@@ -4724,6 +4769,289 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
     }
 
     return res.json({ basarili: true, yanit: data });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/**
+ * Mikro’da hiç olmayan irsaliye belgesini oluşturur (IrsaliyeKaydetV2).
+ *
+ * Gövde:
+ * - kullaniciKodu, sifre, calismaYili
+ * - irsaliyeNo: XML matbu no (örn. SBE63-1140699) → sth_evrakno_seri/sira
+ * - satirlar: [{ sth_stok_kod, sth_miktar, sth_tutar, sth_birimfiyat?, sth_vergi?, sth_tarih? }]
+ * - siparisHam / sth_cari_kodu: cari çözümü
+ * - issueDateIso: tarih
+ *
+ * Şartlar: cari zorunlu; giris/cikis depo env veya gövdede zorunlu;
+ * eir_eirs_olrk_gonderilsin her zaman 0 (GİB e-irsaliye gönderilmez).
+ */
+app.post("/api/irsaliye-kaydet", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const sifre = body.sifre ?? "";
+    const cy = Number.parseInt(String(body.calismaYili), 10) || 2026;
+    const firmaKoduIrs =
+      String(body.firmaKodu ?? body.FirmaKodu ?? FIRMA_KODU).trim() ||
+      FIRMA_KODU;
+
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    const irsaliyeNo = String(
+      body.irsaliyeNo ?? body.matbuIrsaliyeNo ?? "",
+    ).trim();
+    const parsed = irsaliyeSeriSiraParse(irsaliyeNo);
+    if (!parsed) {
+      return res.status(400).json({
+        basarili: false,
+        hata:
+          "irsaliyeNo zorunludur ve SERI-SIRA biçiminde olmalıdır (örn. SBE63-1140699).",
+      });
+    }
+
+    const satirlarHam = Array.isArray(body.satirlar) ? body.satirlar : [];
+    if (satirlarHam.length === 0) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "satirlar dizisi zorunludur (en az 1 kalem).",
+      });
+    }
+
+    const siparisHam = String(body.siparisHam ?? "").trim();
+    let cariKod = String(
+      body.sth_cari_kodu ?? body.cariKodu ?? "",
+    ).trim();
+    if (!cariKod) cariKod = irsaliyeCariKoduSiparisten(siparisHam);
+    if (!cariKod) cariKod = irsaliyeCariKoduSiparisten(irsaliyeNo);
+    if (!cariKod) cariKod = envStr("IRSALIYE_STH_CARI_KODU", "");
+    if (!cariKod) {
+      return res.status(400).json({
+        basarili: false,
+        hata:
+          `İrsaliyeKaydet için cari kodu yok (sipariş/irsaliye: «${siparisHam || irsaliyeNo || "—"}»). ` +
+          `IRSALIYE_PREFIX_CARI_JSON, IRSALIYE_STH_CARI_KODU veya gövde sth_cari_kodu tanımlayın.`,
+      });
+    }
+
+    const girisDepo =
+      body.sth_giris_depo_no != null &&
+      Number.isFinite(Number(body.sth_giris_depo_no))
+        ? Math.trunc(Number(body.sth_giris_depo_no))
+        : (envIntOrNull("IRSALIYE_STH_GIRIS_DEPO_NO") ??
+          envInt("IRSALIYE_STH_GIRIS_DEPO_NO", 1));
+    const cikisDepo =
+      body.sth_cikis_depo_no != null &&
+      Number.isFinite(Number(body.sth_cikis_depo_no))
+        ? Math.trunc(Number(body.sth_cikis_depo_no))
+        : (envIntOrNull("IRSALIYE_STH_CIKIS_DEPO_NO") ??
+          envInt("IRSALIYE_STH_CIKIS_DEPO_NO", 1));
+    if (
+      envIntOrNull("IRSALIYE_STH_GIRIS_DEPO_NO") == null &&
+      (body.sth_giris_depo_no == null ||
+        !Number.isFinite(Number(body.sth_giris_depo_no)))
+    ) {
+      console.warn(
+        "[ivmegida][irsaliye-kaydet] IRSALIYE_STH_GIRIS_DEPO_NO tanımlı değil — varsayılan 1 kullanılıyor.",
+      );
+    }
+
+    let zamanSql = String(body.zamanSql || "").trim();
+    let matbuTarihSql = String(body.matbuTarihSql || "").trim();
+    if (!zamanSql || !matbuTarihSql) {
+      const iso = String(body.issueDateIso || "").trim().slice(0, 10);
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+      const gun = ok ? iso : todayYmd();
+      if (!zamanSql) zamanSql = `${gun} 12:00:00.000`;
+      if (!matbuTarihSql) matbuTarihSql = `${gun} 00:00:00.000`;
+    }
+
+    const tarihTr = (() => {
+      const iso = String(body.issueDateIso || "").trim().slice(0, 10);
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+      if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+      return "";
+    })();
+
+    const sablon = irsaliyeVarsayilanSatirSablonu();
+    /** @type {Record<string, unknown>[]} */
+    const satirlar = [];
+    for (let i = 0; i < satirlarHam.length; i++) {
+      const ham = satirlarHam[i];
+      if (!ham || typeof ham !== "object" || Array.isArray(ham)) {
+        return res.status(400).json({
+          basarili: false,
+          hata: `satirlar[${i}] geçersiz nesne.`,
+        });
+      }
+      const stok = String(
+        ham.sth_stok_kod ?? ham.stokKodu ?? "",
+      ).trim();
+      const miktar = Number(
+        String(ham.sth_miktar ?? ham.miktar ?? "")
+          .replace(",", ".")
+          .trim(),
+      );
+      const tutar = Number(
+        String(ham.sth_tutar ?? ham.tutar ?? "")
+          .replace(",", ".")
+          .trim(),
+      );
+      if (!stok) {
+        return res.status(400).json({
+          basarili: false,
+          hata: `satirlar[${i}].sth_stok_kod zorunludur.`,
+        });
+      }
+      if (!Number.isFinite(miktar) || miktar <= 0) {
+        return res.status(400).json({
+          basarili: false,
+          hata: `satirlar[${i}].sth_miktar pozitif olmalıdır.`,
+        });
+      }
+      if (!Number.isFinite(tutar) || tutar < 0) {
+        return res.status(400).json({
+          basarili: false,
+          hata: `satirlar[${i}].sth_tutar geçerli olmalıdır.`,
+        });
+      }
+
+      /** @type {Record<string, unknown>} */
+      const satir = {
+        ...sablon,
+        sth_cari_kodu: cariKod,
+        sth_evrakno_seri: parsed.seri,
+        sth_evrakno_sira: parsed.sira,
+        sth_giris_depo_no: girisDepo,
+        sth_cikis_depo_no: cikisDepo,
+        sth_satirno: i,
+        sth_stok_kod: stok,
+        sth_miktar: miktar,
+        sth_tutar: tutar,
+        renk_beden: [],
+        seriler: "",
+        user_tablo: [],
+      };
+
+      const bf = Number(
+        String(ham.sth_birimfiyat ?? ham.birimFiyat ?? "")
+          .replace(",", ".")
+          .trim(),
+      );
+      if (Number.isFinite(bf) && bf > 0) satir.sth_birimfiyat = bf;
+
+      const vergi = Number(
+        String(ham.sth_vergi ?? ham.vergi ?? "")
+          .replace(",", ".")
+          .trim(),
+      );
+      if (Number.isFinite(vergi) && vergi >= 0) satir.sth_vergi = vergi;
+
+      const vergiPntr = Number(ham.sth_vergi_pntr ?? ham.vergiPntr);
+      if (Number.isFinite(vergiPntr) && vergiPntr > 0) {
+        satir.sth_vergi_pntr = Math.trunc(vergiPntr);
+      }
+
+      const tarihSatir = String(ham.sth_tarih ?? "").trim();
+      if (tarihSatir) satir.sth_tarih = tarihSatir;
+      else if (tarihTr) satir.sth_tarih = tarihTr;
+
+      satirlar.push(satir);
+    }
+
+    let eDet = irsaliyeVarsayilanEIrsaliyeDetay(zamanSql, matbuTarihSql);
+    eDet = {
+      ...eDet,
+      eir_eirs_olrk_gonderilsin: 0,
+      eir_matbu_belgeno: irsaliyeNo,
+      eir_matbu_tarih: matbuTarihSql,
+    };
+    const eOv = body.eIrsaliyeDetaylari;
+    if (eOv && typeof eOv === "object" && !Array.isArray(eOv)) {
+      eDet = { ...eDet, ...eOv, eir_eirs_olrk_gonderilsin: 0 };
+    }
+
+    const mikro = {
+      ApiKey: API_KEY,
+      CalismaYili: cy,
+      FirmaKodu: firmaKoduIrs,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: buildPasswordHash(sifre),
+      SubeNo: Number.parseInt(String(body.subeNo ?? body.SubeNo ?? 0), 10) || 0,
+      evraklar: [
+        {
+          e_irsaliye_detaylari: eDet,
+          satirlar,
+        },
+      ],
+    };
+
+    console.log(
+      `[ivmegida][irsaliye-kaydet] → Mikro IrsaliyeKaydetV2 ${API_IRSALIYE_KAYDET_URL} — ${parsed.seri}-${parsed.sira}, ${satirlar.length} satır, cari=${cariKod}, depo G/Ç=${girisDepo}/${cikisDepo}`,
+    );
+
+    const upstream = await fetch(API_IRSALIYE_KAYDET_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, */*",
+      },
+      body: JSON.stringify({ Mikro: mikro }),
+    });
+
+    const text = await upstream.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({
+        basarili: false,
+        hata: "İrsaliyeKaydet isteği başarısız (HTTP).",
+        yanit: data,
+      });
+    }
+
+    if (!mikroSatirBasarili(data)) {
+      return res.status(200).json({
+        basarili: false,
+        hata:
+          data?.result?.[0]?.ErrorMessage || "İrsaliyeKaydet reddedildi.",
+        yanit: data,
+        irsaliyeNo,
+        seri: parsed.seri,
+        sira: parsed.sira,
+      });
+    }
+
+    return res.json({
+      basarili: true,
+      yanit: data,
+      irsaliyeNo,
+      seri: parsed.seri,
+      sira: parsed.sira,
+      satirAdet: satirlar.length,
+      cariKodu: cariKod,
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({
@@ -7551,14 +7879,17 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
 
     /**
      * Mikro Jump yalnızca evrak TAM oluştuysa açılır. Mikro bazen kısmi kayıtta
-     * (örn. 37/42 satır, «irsaliye faturalaştırılamadı») StatusCode 200 / IsError
-     * false döner ve `ok=true` olur; bu durumda irsaliye gerçekte faturalaşmadığı
-     * için Jump AÇILMAMALI.
+     * veya «İrsaliye Bulunamadı» metninde StatusCode 200 / IsError false döner;
+     * kaydedilen evrak yokken Jump AÇILMAMALI.
      */
     const evrakTamOlustu =
       ok &&
+      irOz.evrakOlustu === true &&
+      Number(irOz.evrakKayit) >= 1 &&
+      Number(irOz.satirKayit) >= 1 &&
       !irOz.kismiSatirKayit &&
       !irOz.stokKoduBulunamadi &&
+      !irOz.irsaliyeBulunamadi &&
       (irOz.irsaliyeFaturalastirilamadi?.length ?? 0) === 0 &&
       !irOz.hedefIrsaliyeBasarisiz;
 
@@ -7593,23 +7924,27 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         );
       }
     } else if (!evrakTamOlustu && !topluKabulAkisi) {
-      const neden = !ok
-        ? "evrak_olusmadi"
-        : irOz.kismiSatirKayit
-          ? "kismi_kayit"
-          : (irOz.irsaliyeFaturalastirilamadi?.length ?? 0) > 0 ||
-              irOz.hedefIrsaliyeBasarisiz
-            ? "irsaliye_faturalastirilamadi"
-            : irOz.stokKoduBulunamadi
-              ? "stok_karti_yok"
-              : "evrak_tam_olusmadi";
+      const neden = irOz.irsaliyeBulunamadi
+        ? "irsaliye_bulunamadi"
+        : !ok || !irOz.evrakOlustu || Number(irOz.evrakKayit) < 1
+          ? "evrak_olusmadi"
+          : irOz.kismiSatirKayit
+            ? "kismi_kayit"
+            : (irOz.irsaliyeFaturalastirilamadi?.length ?? 0) > 0 ||
+                irOz.hedefIrsaliyeBasarisiz
+              ? "irsaliye_faturalastirilamadi"
+              : irOz.stokKoduBulunamadi
+                ? "stok_karti_yok"
+                : "evrak_tam_olusmadi";
       mikroJumpSonuc = { baslatildi: false, atlandi: true, neden };
       const detay =
-        neden === "kismi_kayit"
-          ? ` (kısmi kayıt: ${String(irOz.satirKayit)}/${String(irOz.toplamKayit)} satır)`
-          : neden === "irsaliye_faturalastirilamadi"
-            ? ` (${(irOz.irsaliyeFaturalastirilamadi ?? []).join(", ")} faturalaştırılamadı)`
-            : "";
+        neden === "irsaliye_bulunamadi"
+          ? ` (${String(irOz.mesaj || "İrsaliye Bulunamadı").slice(0, 120)})`
+          : neden === "kismi_kayit"
+            ? ` (kısmi kayıt: ${String(irOz.satirKayit)}/${String(irOz.toplamKayit)} satır)`
+            : neden === "irsaliye_faturalastirilamadi"
+              ? ` (${(irOz.irsaliyeFaturalastirilamadi ?? []).join(", ")} faturalaştırılamadı)`
+              : "";
       console.warn(
         `[ivmegida][irsaliyeden-fatura] Evrak TAM oluşmadı${detay} — Mikro Jump AÇILMADI (neden: ${neden}).`,
       );
@@ -7671,6 +8006,7 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
         evrakSiraKaynak,
         irsaliyeFaturalastirilamadi: irOz.irsaliyeFaturalastirilamadi,
         hesapKayitYapilamaz: irOz.hesapKayitYapilamaz,
+        irsaliyeBulunamadi: irOz.irsaliyeBulunamadi,
         stokKoduBulunamadi: irOz.stokKoduBulunamadi,
         bulunamayanStoklar,
         bulunamayanStokSatirlari,

@@ -2623,9 +2623,45 @@
         font-style: italic;
       }
 
+      .kabul-ozet-adimlar.kabul-ozet-adimlar-sade {
+        list-style: disc;
+        padding-left: 1.25rem;
+        margin: 0.35rem 0 0.75rem;
+      }
+
+      .kabul-ozet-adimlar.kabul-ozet-adimlar-sade li {
+        margin: 0.2rem 0;
+        color: var(--text);
+      }
+
+      .kabul-ozet-adimlar.kabul-ozet-adimlar-teknik {
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+        font-size: 0.72rem;
+        color: #64748b;
+        max-height: 14rem;
+        overflow: auto;
+      }
+
+      .toplu-kabul-detay-kapak {
+        margin: 0.15rem 0 0.35rem;
+        font-size: 0.8125rem;
+      }
+
+      .toplu-kabul-detay-kapak > summary {
+        cursor: pointer;
+        font-weight: 600;
+        color: var(--teal);
+      }
+
       .kabul-ozet-teknik {
         margin-top: 0.25rem;
         font-size: 0.8125rem;
+      }
+
+      .kabul-ozet-teknik > summary {
+        cursor: pointer;
+        color: #64748b;
+        font-weight: 600;
       }
 
       .kabul-ozet-icerik {
@@ -3835,6 +3871,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202607162015"></script>
+    <script src="./yore-faturalar.js?v=202607201800"></script>
   </body>
 </html>
