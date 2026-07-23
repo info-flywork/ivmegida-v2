@@ -1,6 +1,6 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-07-22-on-kontrol-muaf-engel";
+const YORE_FATURALAR_JS_SURUM = "2026-07-23-stok-kod-literal-duzelt";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -7677,6 +7677,20 @@ function faturaIrsaliyeSqlStokUyumluMu(canonStok, xmlStok, sqlStokKod) {
 }
 
 /**
+ * IrsaliyeDuzelt için: sth_stok_kod metni birebir (normalize) aynı mı?
+ * Barkod→sto_kod eşlemesi KULLANILMAZ — aksi halde eski/yeni barkod
+ * aynı ürüne map olunca kod hiç güncellenmez (örn. 0898 → 4445).
+ * @param {string} hedefStokKod
+ * @param {string} sqlStokKod
+ */
+function irsaliyeStokKodLiteralAyniMi(hedefStokKod, sqlStokKod) {
+  const a = String(hedefStokKod ?? "").trim();
+  const b = String(sqlStokKod ?? "").trim();
+  if (!a || !b) return false;
+  return stokKodlariEslesiyor(a, b);
+}
+
+/**
  * İrsaliye satır ekleme / Sql eşlemesi için tercih edilen stok kodu (UBL barkod öncelikli).
  * @param {string} canonStok
  * @param {string} xmlStok
@@ -7722,8 +7736,41 @@ function irsaliyeMiktarVeFiyatYakinMi(
 }
 
 /**
+ * Kullanılmamış Sql satırında aynı stok + miktar var mı? (doğru eşleşme hâlâ mümkün)
+ * @param {unknown[]} sqlSatirlar
+ * @param {string} canonStok
+ * @param {string} xmlStok
+ * @param {number} miktar
+ * @param {Set<string>} kullanilanSthGuid
+ */
+function irsaliyeSqlBosStokMiktarSatiriVarMi(
+  sqlSatirlar,
+  canonStok,
+  xmlStok,
+  miktar,
+  kullanilanSthGuid,
+) {
+  if (!Array.isArray(sqlSatirlar) || !(miktar > 0)) return false;
+  for (const recRaw of sqlSatirlar) {
+    const rec = /** @type {Record<string, unknown>} */ (recRaw);
+    const g = mikroSatirGuidNormalize(rec.sth_Guid ?? rec.STH_GUID ?? "");
+    if (!g || kullanilanSthGuid.has(g)) continue;
+    const kod = String(rec.sth_stok_kod ?? rec.STH_STOK_KOD ?? "").trim();
+    if (!faturaIrsaliyeSqlStokUyumluMu(canonStok, xmlStok, kod)) continue;
+    const mik = Number(rec.sth_miktar ?? rec.STH_MIKTAR);
+    if (irsaliyeSatirMiktarZatenDogru(miktar, mik)) return true;
+  }
+  return false;
+}
+
+/**
  * Stok kodu farklı ama miktar+fiyat yakın (veya miktar uyan tek rakipsiz orphan)
  * → GUID ata; sonraki adım sth_stok_kod’u XML’den yazar.
+ *
+ * Not: Fatura stoğu Sql’de başka satırda (farklı miktarla) olsa bile,
+ * bu satır için boş + miktar uyan aday yoksa yanlış kodlu satıra bağlanır
+ * (örn. 8692971430898 → 8692971434445 barkod değişimi).
+ *
  * @param {{ i: number, k?: ReturnType<typeof ublSatirOku>, canonStok?: string, xmlStok?: string, miktar?: number, mikroGuid?: string }[]} paketler
  * @param {unknown[]} sqlSatirlar
  * @param {Set<string>} kullanilanSthGuid
@@ -7746,14 +7793,24 @@ function irsaliyeGuidYanlisStokMiktarFiyatEsle(
     if (!(miktar > 0)) continue;
     const faturaStok = String(p.canonStok || p.xmlStok || "").trim();
     if (!faturaStok) continue;
-    if (irsaliyeSqlStokKoduVarMi(sqlSatirlar, p.canonStok || "", p.xmlStok || ""))
+    // Doğru stok + miktar hâlâ boşta duruyorsa normal eşleşme kalsın; yanlış koda gitme.
+    if (
+      irsaliyeSqlBosStokMiktarSatiriVarMi(
+        sqlSatirlar,
+        p.canonStok || "",
+        p.xmlStok || "",
+        miktar,
+        kullanilanSthGuid,
+      )
+    ) {
       continue;
+    }
 
     const faturaHedef = p.k
       ? irsaliyeFaturaSatirDegerleri(p.k, miktar)
       : null;
 
-    /** @type {{ g: string, sqlStok: string, skor: number, fiyatYakin: boolean }[]} */
+    /** @type {{ g: string, sqlStok: string, skor: number, fiyatYakin: boolean, orphan: boolean }[]} */
     const adaylar = [];
     for (const recRaw of sqlSatirlar) {
       const rec = /** @type {Record<string, unknown>} */ (recRaw);
@@ -7787,6 +7844,15 @@ function irsaliyeGuidYanlisStokMiktarFiyatEsle(
           irsaliyeSatirMiktarZatenDogru(Number(q.miktar) || 0, mikroMik),
       );
       if (rakipVar) continue;
+      // Sql stok hiçbir fatura kaleminde yoksa orphan (barkod değişimi adayı).
+      const orphan = !paketler.some((q) =>
+        faturaIrsaliyeSqlStokUyumluMu(
+          q.canonStok || "",
+          q.xmlStok || "",
+          sqlStok,
+        ),
+      );
+      if (!fiyatYakin && !orphan) continue;
       const bfFark =
         faturaHedef &&
         faturaHedef.birimFiyat > 0 &&
@@ -7796,8 +7862,9 @@ function irsaliyeGuidYanlisStokMiktarFiyatEsle(
       adaylar.push({
         g,
         sqlStok,
-        skor: fiyatYakin ? bfFark : 1000 + bfFark,
+        skor: fiyatYakin ? bfFark : orphan ? 1000 + bfFark : 5000 + bfFark,
         fiyatYakin,
+        orphan,
       });
     }
 
@@ -7814,16 +7881,20 @@ function irsaliyeGuidYanlisStokMiktarFiyatEsle(
       );
       continue;
     }
-    // Fiyat uzak orphan: yalnızca tek aday.
-    if (!enIyi.fiyatYakin && adaylar.length !== 1) continue;
+    // Fiyat uzak orphan: yalnızca tek orphan aday.
+    if (!enIyi.fiyatYakin) {
+      const orphanAd = adaylar.filter((a) => a.orphan);
+      if (orphanAd.length !== 1) continue;
+      if (enIyi.g !== orphanAd[0].g) continue;
+    }
 
     p.mikroGuid = enIyi.g;
     kullanilanSthGuid.add(enIyi.g);
     eslenen++;
     islemAdimlari.push(
       enIyi.fiyatYakin
-        ? `Satır ${p.i + 1}: stok Sql’de yok; miktar+fiyat yakın («${enIyi.sqlStok}» → «${faturaStok}») GUID ${enIyi.g.slice(0, 8)}… — sth_stok_kod güncellenecek.`
-        : `Satır ${p.i + 1}: stok Sql’de yok; miktar uyan tek orphan Sql «${enIyi.sqlStok}» → «${faturaStok}» GUID ${enIyi.g.slice(0, 8)}… — sth_stok_kod güncellenecek.`,
+        ? `Satır ${p.i + 1}: miktar+fiyat yakın («${enIyi.sqlStok}» → «${faturaStok}») GUID ${enIyi.g.slice(0, 8)}… — sth_stok_kod güncellenecek.`
+        : `Satır ${p.i + 1}: barkod/stok değişimi orphan («${enIyi.sqlStok}» → «${faturaStok}») GUID ${enIyi.g.slice(0, 8)}… — sth_stok_kod güncellenecek.`,
     );
   }
   return eslenen;
@@ -7840,25 +7911,22 @@ function irsaliyePaketGuidStokUyumlulukDenetle(
     const g = mikroSatirGuidNormalize(p.mikroGuid);
     if (!g) continue;
     const sqlStok = sthGuidIleSqlStokKoduOku(sqlSatirlar, g);
-    if (faturaIrsaliyeSqlStokUyumluMu(p.canonStok, p.xmlStok, sqlStok)) continue;
-    // Miktar + fiyat/tutar uyuyorsa doğru satır; sth_stok_kod XML’den yazılacak.
+    if (faturaIrsaliyeSqlStokUyumluMu(p.canonStok, p.xmlStok, sqlStok)) {
+      // Soft eşleşme (barkod→sto_kod) OK; literal farklıysa Duzelt sth_stok_kod yazar.
+      const hedef = irsaliyeEklemeStokKodu(p.canonStok || "", p.xmlStok || "");
+      if (hedef && !irsaliyeStokKodLiteralAyniMi(hedef, sqlStok)) {
+        islemAdimlari.push(
+          `Satır ${p.i + 1}: Sql «${sqlStok}» ↔ fatura «${hedef}» aynı ürün (barkod map) ama kod metni farklı — sth_stok_kod güncellenecek.`,
+        );
+      }
+      continue;
+    }
+    // Soft eşleşme yok: miktar uyuyorsa satırı koru, kodu XML’den yaz.
     const mik = Number(p.miktar) || 0;
     const mikroMik = sthGuidSqlMiktarOku(sqlSatirlar, g);
-    const mikroBf = sthGuidSqlBirimFiyatOku(sqlSatirlar, g);
-    const mikroTutar = sthGuidSqlTutarOku(sqlSatirlar, g);
-    const faturaHedef = p.k ? irsaliyeFaturaSatirDegerleri(p.k, mik) : null;
-    if (
-      mik > 0 &&
-      irsaliyeMiktarVeFiyatYakinMi(
-        mik,
-        faturaHedef,
-        mikroMik,
-        mikroBf,
-        mikroTutar,
-      )
-    ) {
+    if (mik > 0 && irsaliyeSatirMiktarZatenDogru(mik, mikroMik)) {
       islemAdimlari.push(
-        `Satır ${p.i + 1}: sth_Guid stok uyumsuz (Sql «${sqlStok || "—"}» ≠ fatura «${p.xmlStok || p.canonStok || "—"}») ama miktar+fiyat uyuyor — GUID korunur, sth_stok_kod güncellenecek.`,
+        `Satır ${p.i + 1}: sth_Guid stok uyumsuz (Sql «${sqlStok || "—"}» ≠ fatura «${p.xmlStok || p.canonStok || "—"}») ama miktar uyuyor — GUID korunur, sth_stok_kod güncellenecek.`,
       );
       continue;
     }
@@ -11907,6 +11975,18 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         kullanilanSthGuid,
         islemAdimlari,
       );
+      // Uyumluluk GUID sıfırladıysa yeniden yanlış-stok eşlemesi dene.
+      const yanlisStokEs2 = irsaliyeGuidYanlisStokMiktarFiyatEsle(
+        irsaliyeSatirPaketleri,
+        sqlSatirlar,
+        kullanilanSthGuid,
+        islemAdimlari,
+      );
+      if (yanlisStokEs2 > 0) {
+        islemAdimlari.push(
+          `Yanlış stok kodu eşlemesi (2. tur): ${yanlisStokEs2} satır bağlandı.`,
+        );
+      }
       const irsaliyedeOlmayan = irsaliyeSatirPaketleri.filter(
         (p) =>
           p.miktar > 0 &&
@@ -12298,9 +12378,10 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         vergiHedef == null ||
         (mikroMevcutVergi != null &&
           Math.abs(mikroMevcutVergi - vergiHedef) < 0.01);
+      // Literal kod metni — barkod map ile «aynı ürün» olsa bile XML barkodu yazılır.
       const stokDogru =
         !hedefStokKod ||
-        faturaIrsaliyeSqlStokUyumluMu(canonStok, xmlStok, mikroMevcutStok);
+        irsaliyeStokKodLiteralAyniMi(hedefStokKod, mikroMevcutStok);
       // Kaynak: e-Fatura XML. Farklıysa tutar/bf/vergi ve sth_stok_kod yazılır.
       const fiyatAlanGuncelle =
         faturaHedef != null &&
