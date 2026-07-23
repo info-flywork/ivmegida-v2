@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Geçmiş faturalar — İvmegida</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #f0f4f8;
+        --surface: #ffffff;
+        --text: #0f172a;
+        --muted: #64748b;
+        --border: #e2e8f0;
+        --teal: #0f766e;
+        --teal-bright: #14b8a6;
+        --teal-soft: #ccfbf1;
+        --radius: 16px;
+        --radius-sm: 10px;
+        --font: "Plus Jakarta Sans", system-ui, sans-serif;
+        --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        --shadow-lg: 0 20px 50px -12px rgba(15, 23, 42, 0.12);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        font-family: var(--font);
+        color: var(--text);
+        background:
+          radial-gradient(1200px 600px at 10% -10%, #ccfbf1 0%, transparent 55%),
+          radial-gradient(900px 500px at 100% 0%, #e0f2fe 0%, transparent 50%),
+          var(--bg);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .sayfa {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 0.85rem 1rem 1rem;
+        gap: 0.75rem;
+      }
+
+      .ust {
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+
+      .geri {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        color: var(--teal);
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.875rem;
+      }
+
+      .geri:hover {
+        color: #0f5f58;
+      }
+
+      .baslik-blok h1 {
+        margin: 0;
+        font-size: 1.35rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--teal);
+      }
+
+      .baslik-blok p {
+        margin: 0.2rem 0 0;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        max-width: 42rem;
+        line-height: 1.4;
+      }
+
+      .rozet {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 1.35rem;
+        height: 1.35rem;
+        padding: 0 0.35rem;
+        margin-left: 0.35rem;
+        border-radius: 999px;
+        background: #dc2626;
+        color: #fff;
+        font-size: 0.7rem;
+        font-weight: 700;
+        vertical-align: middle;
+      }
+
+      .rozet[hidden] {
+        display: none !important;
+      }
+
+      .araclar {
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.65rem 0.85rem;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow);
+      }
+
+      .araclar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .araclar select {
+        font-family: inherit;
+        font-size: 0.8125rem;
+        padding: 0.35rem 0.55rem;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+      }
+
+      .btn {
+        font-family: inherit;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.4rem 0.85rem;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+        cursor: pointer;
+      }
+
+      .btn:hover {
+        background: #f8fafc;
+      }
+
+      .btn-teal {
+        border-color: transparent;
+        background: var(--teal);
+        color: #fff;
+      }
+
+      .btn-teal:hover {
+        background: #0f5f58;
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      .btn-kucuk {
+        padding: 0.28rem 0.55rem;
+        font-size: 0.75rem;
+      }
+
+      .durum {
+        margin: 0;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        flex: 1 1 auto;
+        min-width: 10rem;
+      }
+
+      .durum.uyari {
+        color: #b91c1c;
+        font-weight: 600;
+      }
+
+      .govde {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: minmax(320px, 1.05fr) minmax(340px, 1.2fr);
+        gap: 0.75rem;
+      }
+
+      .panel {
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .panel-baslik {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.65rem 0.85rem;
+        border-bottom: 1px solid var(--border);
+        background: linear-gradient(180deg, #ecfdf5, #f8fafc);
+      }
+
+      .panel-baslik h2 {
+        margin: 0;
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: var(--teal);
+      }
+
+      .liste-scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8125rem;
+      }
+
+      th,
+      td {
+        padding: 0.45rem 0.65rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: middle;
+      }
+
+      th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: #f8fafc;
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--muted);
+        font-weight: 700;
+      }
+
+      tbody tr {
+        cursor: pointer;
+      }
+
+      tbody tr:hover td {
+        background: #f0fdfa;
+      }
+
+      tbody tr.secili td {
+        background: var(--teal-soft);
+      }
+
+      td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .islem-hucre {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.3rem;
+      }
+
+      .detay-govde {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 0.85rem;
+      }
+
+      .detay-bos {
+        margin: 2rem 1rem;
+        text-align: center;
+        color: var(--muted);
+        font-size: 0.9rem;
+        line-height: 1.5;
+      }
+
+      .detay-bos[hidden],
+      .detay-icerik[hidden],
+      .bolum[hidden] {
+        display: none !important;
+      }
+
+      .ozet-dl {
+        margin: 0 0 0.85rem;
+        display: grid;
+        grid-template-columns: minmax(0, 38%) 1fr;
+        gap: 0.35rem 0.85rem;
+      }
+
+      .ozet-dl dt {
+        margin: 0;
+        font-weight: 700;
+        font-size: 0.78rem;
+        color: var(--teal);
+      }
+
+      .ozet-dl dd {
+        margin: 0;
+        word-break: break-word;
+        font-size: 0.8125rem;
+      }
+
+      .hata {
+        color: #b91c1c;
+        font-weight: 600;
+        margin: 0 0 0.65rem;
+        font-size: 0.875rem;
+      }
+
+      .pdf-durum {
+        margin: 0 0 0.45rem;
+        font-size: 0.8125rem;
+        color: var(--muted);
+      }
+
+      .pdf-durum.hata {
+        color: #b91c1c;
+        font-weight: 600;
+      }
+
+      .pdf-wrap {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+        background: #f8fafc;
+        height: min(62vh, 640px);
+      }
+
+      .pdf-wrap iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: none;
+        background: #fff;
+      }
+
+      .kalem-baslik {
+        margin: 0 0 0.45rem;
+        font-size: 0.91rem;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .bos-huc {
+        color: var(--muted);
+        font-size: 0.8125rem;
+        line-height: 1.45;
+        padding: 1rem 0.65rem !important;
+      }
+
+      @media (max-width: 900px) {
+        .govde {
+          grid-template-columns: 1fr;
+          grid-template-rows: minmax(220px, 38vh) minmax(280px, 1fr);
+        }
+
+        .pdf-wrap {
+          height: min(50vh, 420px);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sayfa">
+      <header class="ust">
+        <div class="baslik-blok">
+          <a class="geri" href="./yore-faturalar.html"
+            ><span aria-hidden="true">←</span> Yöre faturalarına dön</a
+          >
+          <h1>
+            Geçmiş faturalar
+            <span id="bekleyen-rozet" class="rozet" hidden aria-live="polite"></span>
+          </h1>
+          <p>
+            Yerel arşivdeki işlenmiş faturalar. Soldan satır seçin veya PDF /
+            Kalemler ile sağda inceleyin.
+          </p>
+        </div>
+      </header>
+
+      <div class="araclar">
+        <label>
+          Göster
+          <select id="filtre-kabul">
+            <option value="kabul" selected>Yalnızca Mikro kabulü yapılmış</option>
+            <option value="bekliyor">Kabul bekleyenler (arşiv)</option>
+            <option value="hepsi">Tüm işlenenler</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn-teal" id="yenile-btn">Yenile</button>
+        <p id="durum" class="durum" aria-live="polite"></p>
+      </div>
+
+      <div class="govde">
+        <section class="panel" aria-label="Arşiv listesi">
+          <div class="panel-baslik">
+            <h2>Arşiv listesi</h2>
+          </div>
+          <div class="liste-scroll">
+            <table aria-label="Yerel arşivdeki faturalar">
+              <thead>
+                <tr>
+                  <th>e-Fatura no</th>
+                  <th>Tarih</th>
+                  <th>Şube</th>
+                  <th>Kalem</th>
+                  <th>Durum</th>
+                  <th>İşlem</th>
+                </tr>
+              </thead>
+              <tbody id="liste-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Fatura detayı">
+          <div class="panel-baslik">
+            <h2 id="detay-baslik">Detay</h2>
+            <button type="button" class="btn btn-kucuk" id="detay-kapat" hidden>
+              Temizle
+            </button>
+          </div>
+          <div class="detay-govde">
+            <p id="detay-bos" class="detay-bos">
+              Listeden bir fatura seçin veya satırdaki PDF / Kalemler düğmesine
+              basın.
+            </p>
+            <div id="detay-icerik" class="detay-icerik" hidden>
+              <div id="detay-ozet"></div>
+              <div id="pdf-bolum" class="bolum" hidden>
+                <p id="pdf-durum" class="pdf-durum" aria-live="polite"></p>
+                <div class="pdf-wrap">
+                  <iframe id="pdf-cerceve" title="e-Fatura PDF önizleme"></iframe>
+                </div>
+              </div>
+              <div id="kalem-bolum" class="bolum" hidden>
+                <h3 class="kalem-baslik">Fatura kalemleri</h3>
+                <table aria-label="Arşiv fatura kalemleri">
+                  <thead>
+                    <tr>
+                      <th>Sıra</th>
+                      <th>Ürün</th>
+                      <th>Miktar</th>
+                      <th>Birim</th>
+                      <th>Birim fiyat</th>
+                      <th>Tutar</th>
+                    </tr>
+                  </thead>
+                  <tbody id="kalem-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <script src="./gecmis-faturalar.js?v=202607231210"></script>
+  </body>
+</html>

@@ -1,6 +1,6 @@
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-07-23-stok-kod-literal-duzelt";
+const YORE_FATURALAR_JS_SURUM = "2026-07-23-gecmis-ayri-sayfa";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -4017,9 +4017,11 @@ function tarihFormunuDogrula() {
 function cariListeButonunuAyarla() {
   const ok = !!(oturum?.auth && oturum?.v >= 2);
   if (gecmisFaturalarAcBtn) {
-    gecmisFaturalarAcBtn.disabled = !ok;
+    gecmisFaturalarAcBtn.setAttribute("aria-disabled", ok ? "false" : "true");
+    if (ok) gecmisFaturalarAcBtn.removeAttribute("tabindex");
+    else gecmisFaturalarAcBtn.setAttribute("tabindex", "-1");
     gecmisFaturalarAcBtn.title = ok
-      ? "Yerel arşivde işlenmiş faturalar. Kırmızı rakam: Mikro kabulü bekleyen arşiv kaydı sayısı."
+      ? "Yerel arşivde işlenmiş faturalar (ayrı sayfa). Kırmızı rakam: Mikro kabulü bekleyen arşiv kaydı sayısı."
       : "Önce giriş yapıp listeyi bu sayfaya aktarın";
   }
   if (stokListeAcBtn) {
@@ -4972,9 +4974,9 @@ function alimSatimEvragiSatirKurgula(guid) {
 
 /** UN/ECE Rec 20 — e-Faturada sık kullanılan birim kodları → Türkçe kısa ad */
 const BIRIM_ETIKET = {
-  C62: "adet",
-  H87: "adet",
-  NAR: "adet",
+  C62: "ADET",
+  H87: "ADET",
+  NAR: "ADET",
   SET: "takım",
   PK: "paket",
   PA: "paket",
@@ -12916,6 +12918,13 @@ function gecmisDetayPdfTemizle() {
 
 function gecmisDetayPanelSifirla() {
   gecmisDetayPdfTemizle();
+  if (gecmisModal) {
+    gecmisModal.classList.remove(
+      "gecmis-detay-acik",
+      "gecmis-detay-pdf",
+      "gecmis-detay-kalemler",
+    );
+  }
   const baslikMetin = document.getElementById("gecmis-detay-baslik-metin");
   if (baslikMetin) baslikMetin.textContent = "Fatura özeti";
   const pdfBolum = document.getElementById("gecmis-detay-pdf-bolum");
@@ -13176,7 +13185,18 @@ async function gecmisDetayKalemParcasiniYukle(guid, fat) {
  */
 async function gecmisDetayAc(guid, mod) {
   const g = String(guid || "").trim();
-  if (!g || !oturum?.auth || !gecmisDetayOn) return;
+  if (!oturum?.auth) {
+    alert("Önce giriş yapıp listeyi bu sayfaya aktarın.");
+    return;
+  }
+  if (!gecmisDetayOn) {
+    alert("Geçmiş detay paneli bulunamadı. Sayfayı yenileyip tekrar deneyin.");
+    return;
+  }
+  if (!g) {
+    alert("Bu kayıtta GUID yok; PDF/kalemler açılamaz.");
+    return;
+  }
 
   const oz = document.getElementById("gecmis-detay-ozet");
   const pdfBolum = document.getElementById("gecmis-detay-pdf-bolum");
@@ -13193,6 +13213,21 @@ async function gecmisDetayAc(guid, mod) {
   if (kalemBolum) kalemBolum.hidden = mod !== "kalemler";
 
   gecmisDetayOn.hidden = false;
+  if (gecmisModal) {
+    gecmisModal.classList.add("gecmis-detay-acik");
+    gecmisModal.classList.toggle("gecmis-detay-pdf", mod === "pdf");
+    gecmisModal.classList.toggle("gecmis-detay-kalemler", mod === "kalemler");
+  }
+  try {
+    gecmisDetayOn.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch {
+    /* */
+  }
+  if (gecmisDurum) {
+    gecmisDurum.textContent =
+      mod === "pdf" ? "PDF detayı açılıyor…" : "Kalemler detayı açılıyor…";
+    gecmisDurum.classList.remove("cari-modal-durum-uyari");
+  }
 
   const { fat, hata } = await gecmisArsivFaturaKaydiAl(g);
   if (!fat) {
@@ -13208,6 +13243,10 @@ async function gecmisDetayAc(guid, mod) {
       const tbody = document.getElementById("gecmis-detay-kalem-tbody");
       arsivKalemTbodyDoldur(tbody, []);
     }
+    if (gecmisDurum) {
+      gecmisDurum.textContent = hata || "Arşiv kaydı okunamadı.";
+      gecmisDurum.classList.add("cari-modal-durum-uyari");
+    }
     return;
   }
 
@@ -13217,6 +13256,14 @@ async function gecmisDetayAc(guid, mod) {
     await gecmisDetayPdfParcasiniYukle(g);
   } else {
     await gecmisDetayKalemParcasiniYukle(g, fat);
+  }
+  if (gecmisDurum) {
+    const no = String(fat.e_fatura_id || g).trim() || g;
+    gecmisDurum.textContent =
+      mod === "pdf"
+        ? `PDF gösteriliyor: ${no}`
+        : `Kalemler gösteriliyor: ${no}`;
+    gecmisDurum.classList.remove("cari-modal-durum-uyari");
   }
 }
 
@@ -13331,13 +13378,7 @@ function gecmisModalKapat() {
 }
 
 function gecmisModalAc() {
-  if (!gecmisModal) return;
-  if (!oturum?.auth || oturum?.v < 2) {
-    alert("Önce giriş yapıp listeyi bu sayfaya aktarın.");
-    return;
-  }
-  gecmisModal.hidden = false;
-  void gecmisListeYukle();
+  window.location.href = "./gecmis-faturalar.html";
 }
 
 async function gecmisListeYukle() {
@@ -13702,7 +13743,12 @@ if (stokArama) {
   });
 }
 if (gecmisFaturalarAcBtn)
-  gecmisFaturalarAcBtn.addEventListener("click", () => gecmisModalAc());
+  gecmisFaturalarAcBtn.addEventListener("click", (e) => {
+    if (gecmisFaturalarAcBtn.getAttribute("aria-disabled") === "true") {
+      e.preventDefault();
+      alert("Önce giriş yapıp listeyi bu sayfaya aktarın.");
+    }
+  });
 if (gridGorunurleriSecBtn)
   gridGorunurleriSecBtn.addEventListener("click", () =>
     gridGorunurCheckboxlariAyarla(true),

@@ -347,16 +347,19 @@
         transform: translateY(-1px);
       }
 
-      .btn-cari-listesi:disabled {
+      .btn-cari-listesi:disabled,
+      .btn-cari-listesi[aria-disabled="true"] {
         opacity: 0.55;
         cursor: not-allowed;
         transform: none;
+        pointer-events: none;
       }
 
       .btn-cari-listesi.btn-gecmis-faturalar {
         display: inline-flex;
         align-items: center;
         gap: 0.4rem;
+        text-decoration: none;
       }
 
       .gecmis-kabul-bekleyen-rozet {
@@ -3159,11 +3162,11 @@
           >
             Stoklar
           </button>
-          <button
-            type="button"
+          <a
             class="btn-cari-listesi btn-gecmis-faturalar"
             id="gecmis-faturalar-ac-btn"
-            disabled
+            href="./gecmis-faturalar.html"
+            aria-disabled="true"
             title="Önce giriş yapıp listeyi açın"
           >
             Geçmiş faturalar
@@ -3174,7 +3177,7 @@
               aria-live="polite"
               aria-label="Kabul bekleyen arşiv kaydı sayısı"
             ></span>
-          </button>
+          </a>
         </div>
       </div>
 
@@ -3186,8 +3189,10 @@
         <p class="sayfa-kahraman-aciklama">
           Aşağıda yalnızca seçili tedarikçi ünvanına ait e-faturalar listelenir.
           <strong>PDF</strong> görüntüleyebilir,
-          <strong>Kalemler</strong> ile satır detayına bakabilirsiniz. Dönem
-          tarihlerini değiştirip listeyi Mikro üzerinden yeniden çekebilirsiniz.
+          <strong>Kalemler</strong> ile satır detayına bakabilirsiniz. İşlenmiş
+          arşiv için üstteki <strong>Geçmiş faturalar</strong> sayfasını açın.
+          Dönem tarihlerini değiştirip listeyi Mikro üzerinden yeniden
+          çekebilirsiniz.
         </p>
         <div class="ozet-panel">
           <div class="ozet-panel-satir">
@@ -3467,115 +3472,6 @@
                 </thead>
                 <tbody id="kalem-tbody"></tbody>
               </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="gecmis-modal" class="cari-modal" hidden>
-      <div class="cari-modal-backdrop" id="gecmis-modal-backdrop"></div>
-      <div
-        class="cari-modal-panel gecmis-modal-genis"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="gecmis-modal-title"
-      >
-        <div class="cari-modal-bar">
-          <h2 id="gecmis-modal-title">Geçmiş faturalar</h2>
-          <button type="button" class="pdf-modal-kapat" id="gecmis-modal-kapat">
-            Kapat
-          </button>
-        </div>
-        <div class="cari-modal-body">
-          <p class="cari-modal-aciklama">
-            Bu tablo sunucuda <strong>data/fatura-arsiv.db</strong> içinde saklanan
-            işlenmiş faturaları listeler (XML çekildiğinde kalemler ve tam metin
-            birikebilir). Varsayılan: <strong>Mikro kabulü tamamlananlar</strong>;
-            «Kabul bekleyenler» ile henüz kabul zamanı yazılmamış arşiv kayıtlarını,
-            «Tüm işlenenler» ile tamamını görebilirsiniz. Ana sayfadaki
-            <strong>Geçmiş faturalar</strong> düğmesinde kırmızı rakam, bekleyen
-            arşiv sayısıdır. Özet ve içerik için satırdaki <strong>PDF</strong> veya
-            <strong>Kalemler</strong> düğmelerini kullanın. Satır birim fiyatları
-            UBL kalemlerde; Mikro stok kartında <code>sto_satis_fiyat</code> çoğu
-            kurulumda gelmez;
-            <code>sto_standartmaliyet</code> maliyet göstergesi olabilir.
-          </p>
-          <div class="cari-modal-arac gecmis-modal-arac-satir">
-            <label class="gecmis-filtre-etiket">
-              Göster
-              <select id="gecmis-filtre-kabul" class="filtre-select">
-                <option value="kabul" selected>Yalnızca Mikro kabulü yapılmış</option>
-                <option value="bekliyor">Kabul bekleyenler (arşiv)</option>
-                <option value="hepsi">Tüm işlenenler</option>
-              </select>
-            </label>
-            <button type="button" class="btn-cari-modal-ikincil" id="gecmis-modal-yenile">
-              Yenile
-            </button>
-          </div>
-          <p id="gecmis-modal-durum" class="cari-modal-durum" aria-live="polite"></p>
-          <div class="cari-table-wrap gecmis-tablosu-wrap">
-            <table class="cari-tablosu" aria-label="Yerel arşivdeki faturalar">
-              <thead>
-                <tr>
-                  <th>e-Fatura no</th>
-                  <th>Tarih</th>
-                  <th>Şube</th>
-                  <th>Kalem</th>
-                  <th>İrs.</th>
-                  <th>Durum</th>
-                  <th>XML</th>
-                  <th>Kabul zamanı</th>
-                  <th>PDF</th>
-                  <th>Kalemler</th>
-                </tr>
-              </thead>
-              <tbody id="gecmis-modal-tbody"></tbody>
-            </table>
-          </div>
-          <div id="gecmis-detay-panel" class="gecmis-detay-panel" hidden>
-            <div class="gecmis-detay-bar">
-              <span id="gecmis-detay-baslik-metin">Fatura özeti</span>
-              <button type="button" class="btn-cari-modal-ikincil" id="gecmis-detay-kapat">
-                Detayı kapat
-              </button>
-            </div>
-            <div id="gecmis-detay-ozet" class="gecmis-detay-ozet-wrap"></div>
-            <div id="gecmis-detay-pdf-bolum" class="gecmis-detay-alt-bolum">
-              <p
-                id="gecmis-detay-pdf-durum"
-                class="gecmis-detay-pdf-durum"
-                aria-live="polite"
-              ></p>
-              <div class="gecmis-detay-pdf-wrap">
-                <iframe
-                  id="gecmis-detay-pdf-cerceve"
-                  class="gecmis-detay-pdf-iframe"
-                  title="e-Fatura PDF önizleme"
-                ></iframe>
-              </div>
-            </div>
-            <div id="gecmis-detay-kalem-bolum" class="gecmis-detay-alt-bolum">
-            <h3 class="gecmis-detay-kalem-baslik">Fatura kalemleri</h3>
-            <div class="cari-table-wrap gecmis-detay-kalem-wrap">
-              <table
-                class="cari-tablosu gecmis-detay-kalem-tablo"
-                aria-label="Arşiv fatura kalemleri"
-              >
-                <thead>
-                  <tr>
-                    <th>Sıra</th>
-                    <th>Ürün</th>
-                    <th>Miktar</th>
-                    <th>Birim</th>
-                    <th>Birim fiyat</th>
-                    <th>Tutar</th>
-                  </tr>
-                </thead>
-                <tbody id="gecmis-detay-kalem-tbody"></tbody>
-              </table>
-            </div>
             </div>
           </div>
         </div>
@@ -3871,6 +3767,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202607230830"></script>
+    <script src="./yore-faturalar.js?v=202607231200"></script>
   </body>
 </html>

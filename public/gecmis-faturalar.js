@@ -1,0 +1,572 @@
+/**
+ * Geçmiş faturalar — bağımsız sayfa (liste + PDF / kalemler).
+ * Oturum: sessionStorage ivmegida_yore_faturalar (Yöre faturalar sayfasından).
+ */
+const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
+const API_PORT = "3000";
+
+const filtreKabul = document.getElementById("filtre-kabul");
+const yenileBtn = document.getElementById("yenile-btn");
+const durumEl = document.getElementById("durum");
+const listeTbody = document.getElementById("liste-tbody");
+const bekleyenRozet = document.getElementById("bekleyen-rozet");
+const detayBaslik = document.getElementById("detay-baslik");
+const detayKapat = document.getElementById("detay-kapat");
+const detayBos = document.getElementById("detay-bos");
+const detayIcerik = document.getElementById("detay-icerik");
+const detayOzet = document.getElementById("detay-ozet");
+const pdfBolum = document.getElementById("pdf-bolum");
+const kalemBolum = document.getElementById("kalem-bolum");
+const pdfDurum = document.getElementById("pdf-durum");
+const pdfCerceve = /** @type {HTMLIFrameElement | null} */ (
+  document.getElementById("pdf-cerceve")
+);
+const kalemTbody = document.getElementById("kalem-tbody");
+
+/** @type {{ v?: number, auth?: { kullaniciKodu?: string, sifre?: string, calismaYili?: string | number } } | null} */
+let oturum = null;
+/** @type {string | null} */
+let sonPdfUrl = null;
+/** @type {string} */
+let seciliGuid = "";
+
+function apiBaseUrl() {
+  const { protocol, hostname, port } = window.location;
+  if (protocol === "file:") return `http://127.0.0.1:${API_PORT}`;
+  const p = String(port || (protocol === "https:" ? "443" : "80"));
+  if (p === API_PORT) return "";
+  if (hostname === "localhost" || hostname === "127.0.0.1") {
+    return `http://127.0.0.1:${API_PORT}`;
+  }
+  return "";
+}
+
+function apiFetchOrigin() {
+  const b = apiBaseUrl();
+  return b || window.location.origin;
+}
+
+function pdfApiUrl() {
+  const b = apiBaseUrl();
+  return b ? `${b}/api/fatura-pdf` : "/api/fatura-pdf";
+}
+
+function oturumYukle() {
+  try {
+    const raw = sessionStorage.getItem(YORE_SESSION_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    if (!j?.auth?.kullaniciKodu || !(j.v >= 2)) return null;
+    return j;
+  } catch {
+    return null;
+  }
+}
+
+function durumYaz(metin, uyari = false) {
+  if (!durumEl) return;
+  durumEl.textContent = metin || "";
+  durumEl.classList.toggle("uyari", !!uyari);
+}
+
+function isoTr(iso) {
+  const s = String(iso || "").trim();
+  if (!s) return "—";
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s.slice(0, 19).replace("T", " ");
+  return d.toLocaleString("tr-TR");
+}
+
+function paraBirimGoster(tutar, paraKodu) {
+  const ham = String(tutar || "").trim();
+  if (!ham) return "—";
+  const kod = String(paraKodu || "").trim().toUpperCase();
+  const normalize = ham.replace(/\s/g, "").replace(",", ".");
+  const n = Number(normalize);
+  const sayi = Number.isFinite(n)
+    ? n.toLocaleString("tr-TR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4,
+      })
+    : ham;
+  if (!kod) return sayi;
+  if (kod === "TRY" || kod === "TRL") return `${sayi} ₺`;
+  return `${sayi} ${kod}`;
+}
+
+/** UN/ECE Rec 20 — e-Fatura birim kodları → Türkçe kısa ad */
+const BIRIM_ETIKET = {
+  C62: "ADET",
+  H87: "ADET",
+  NAR: "ADET",
+  SET: "takım",
+  PK: "paket",
+  PA: "paket",
+  XPA: "paket",
+  XPK: "paket",
+  XBX: "kutu",
+  BX: "kutu",
+  BG: "torba",
+  SA: "çuval",
+  RO: "rulo",
+  PR: "çift",
+  DZN: "düzine",
+  KGM: "kg",
+  GRM: "g",
+  G: "g",
+  MGM: "mg",
+  TNE: "ton",
+  KTN: "ton",
+  LTR: "lt",
+  L: "lt",
+  MLT: "ml",
+  CLT: "cl",
+  MTR: "m",
+  CMT: "cm",
+  MMT: "mm",
+  KMT: "km",
+  MTK: "m²",
+  MTQ: "m³",
+  CMK: "cm²",
+  MMQ: "mm³",
+  KWH: "kWh",
+  KJO: "kj",
+  DAY: "gün",
+  HUR: "saat",
+};
+
+function birimEtiket(kod) {
+  const ham = String(kod || "").trim();
+  if (!ham) return "—";
+  const upper = ham.toUpperCase();
+  return BIRIM_ETIKET[upper] || ham;
+}
+
+function pdfTemizle() {
+  if (sonPdfUrl) {
+    URL.revokeObjectURL(sonPdfUrl);
+    sonPdfUrl = null;
+  }
+  if (pdfCerceve) pdfCerceve.removeAttribute("src");
+}
+
+function detayTemizle() {
+  pdfTemizle();
+  seciliGuid = "";
+  if (detayBos) detayBos.hidden = false;
+  if (detayIcerik) detayIcerik.hidden = true;
+  if (detayKapat) detayKapat.hidden = true;
+  if (detayBaslik) detayBaslik.textContent = "Detay";
+  if (detayOzet) detayOzet.replaceChildren();
+  if (kalemTbody) kalemTbody.replaceChildren();
+  if (pdfBolum) pdfBolum.hidden = true;
+  if (kalemBolum) kalemBolum.hidden = true;
+  if (pdfDurum) {
+    pdfDurum.textContent = "";
+    pdfDurum.classList.remove("hata");
+  }
+  for (const tr of listeTbody?.querySelectorAll("tr.secili") || []) {
+    tr.classList.remove("secili");
+  }
+}
+
+/**
+ * @param {HTMLElement | null} ozEl
+ * @param {Record<string, unknown>} fat
+ */
+function ozetDoldur(ozEl, fat) {
+  if (!ozEl || !fat) return;
+  ozEl.replaceChildren();
+  const dl = document.createElement("dl");
+  dl.className = "ozet-dl";
+
+  /** @param {string} dt @param {string} dd */
+  function sat(dt, dd) {
+    const dtt = document.createElement("dt");
+    dtt.textContent = dt;
+    const ddt = document.createElement("dd");
+    ddt.textContent = dd;
+    dl.appendChild(dtt);
+    dl.appendChild(ddt);
+  }
+
+  sat("e-Fatura numarası", String(fat.e_fatura_id || "—"));
+  sat("Fatura tarihi", String(fat.issue_date_iso || "—"));
+  sat("Cari ünvan", String(fat.cari_unvan || "—"));
+  sat("Şube", String(fat.sube_adi || "—"));
+  sat("Fatura tipi", String(fat.fatura_tipi || "—"));
+  sat(
+    "Kayıtlı kalem sayısı",
+    String(
+      fat.kalem_sayisi ??
+        (Array.isArray(fat.kalemler) ? fat.kalemler.length : "—"),
+    ),
+  );
+  sat(
+    "İrsaliye güncelleme (Mikro satır)",
+    String(fat.irsaliye_guncelleme_sayisi ?? "0"),
+  );
+  const kb = String(fat.mikro_kabul_zaman || "").trim();
+  sat("Mikro kabul zamanı", kb ? isoTr(kb) : "Henüz yazılmamış");
+  sat(
+    "Durum",
+    kb
+      ? "Kabul tamamlandı (yerel arşiv)"
+      : "Kabul bekliyor veya süreç tamamlanmadı",
+  );
+  sat(
+    "XML yerelde",
+    fat.xml_metin && String(fat.xml_metin).trim() ? "Evet" : "Hayır veya boş",
+  );
+  ozEl.appendChild(dl);
+}
+
+/**
+ * @param {unknown[]} kalemler
+ */
+function kalemTablosuDoldur(kalemler) {
+  if (!kalemTbody) return;
+  kalemTbody.replaceChildren();
+  const arr = Array.isArray(kalemler) ? kalemler : [];
+  if (arr.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.className = "bos-huc";
+    td.textContent =
+      "Bu kayıtta kalem listesi yok. Ana ekrandan faturayı işleyip XML/kalem arşivinin dolmasını sağlayın.";
+    tr.appendChild(td);
+    kalemTbody.appendChild(tr);
+    return;
+  }
+  let si = 0;
+  for (const raw of arr) {
+    const k = /** @type {Record<string, string>} */ (raw || {});
+    si++;
+    const tr = document.createElement("tr");
+    const tdS = document.createElement("td");
+    tdS.textContent = k.id || String(si);
+    const tdU = document.createElement("td");
+    tdU.textContent = k.urun || "—";
+    const tdQ = document.createElement("td");
+    tdQ.className = "num";
+    tdQ.textContent = k.qty || "—";
+    const tdBir = document.createElement("td");
+    tdBir.textContent = birimEtiket(k.birim);
+    const tdBf = document.createElement("td");
+    tdBf.className = "num";
+    tdBf.textContent = paraBirimGoster(k.bFiyat, k.bPara);
+    const tdTut = document.createElement("td");
+    tdTut.className = "num";
+    tdTut.textContent = paraBirimGoster(k.tutar, k.tutarPara);
+    tr.appendChild(tdS);
+    tr.appendChild(tdU);
+    tr.appendChild(tdQ);
+    tr.appendChild(tdBir);
+    tr.appendChild(tdBf);
+    tr.appendChild(tdTut);
+    kalemTbody.appendChild(tr);
+  }
+}
+
+/**
+ * @param {string} guid
+ */
+async function arsivKaydiAl(guid) {
+  const g = String(guid || "").trim();
+  const kk = oturum?.auth?.kullaniciKodu;
+  if (!g || !kk) return { fat: null, hata: "Oturum veya GUID eksik." };
+  try {
+    const u = new URL(
+      `/api/gecmis-faturalar/${encodeURIComponent(g)}`,
+      apiFetchOrigin(),
+    );
+    u.searchParams.set("kullaniciKodu", kk);
+    const r = await fetch(u.href);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.basarili || !j.fatura) {
+      return {
+        fat: null,
+        hata:
+          typeof j.hata === "string" ? j.hata : "Arşiv kaydı okunamadı.",
+      };
+    }
+    return { fat: /** @type {Record<string, unknown>} */ (j.fatura) };
+  } catch (e) {
+    return {
+      fat: null,
+      hata: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
+/**
+ * @param {string} guid
+ */
+async function pdfYukle(guid) {
+  const g = String(guid || "").trim();
+  pdfTemizle();
+  if (pdfDurum) {
+    pdfDurum.textContent = "PDF indiriliyor…";
+    pdfDurum.classList.remove("hata");
+  }
+  if (!oturum?.auth) {
+    if (pdfDurum) {
+      pdfDurum.textContent = "Oturum yok.";
+      pdfDurum.classList.add("hata");
+    }
+    return;
+  }
+  try {
+    const r = await fetch(pdfApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uuid: g,
+        kullaniciKodu: oturum.auth.kullaniciKodu,
+        sifre: oturum.auth.sifre,
+        calismaYili: oturum.auth.calismaYili,
+      }),
+    });
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("application/pdf")) {
+      const blob = await r.blob();
+      sonPdfUrl = URL.createObjectURL(blob);
+      if (pdfCerceve) pdfCerceve.src = sonPdfUrl;
+      if (pdfDurum) {
+        pdfDurum.textContent = "";
+        pdfDurum.classList.remove("hata");
+      }
+      return;
+    }
+    let msg = "PDF alınamadı.";
+    try {
+      const jj = await r.json();
+      msg = jj.hata || jj.message || msg;
+    } catch {
+      /* */
+    }
+    if (pdfDurum) {
+      pdfDurum.textContent = msg;
+      pdfDurum.classList.add("hata");
+    }
+  } catch (e) {
+    if (pdfDurum) {
+      pdfDurum.textContent = e instanceof Error ? e.message : String(e);
+      pdfDurum.classList.add("hata");
+    }
+  }
+}
+
+/**
+ * @param {string} guid
+ * @param {"pdf"|"kalemler"} mod
+ * @param {HTMLTableRowElement | null} [tr]
+ */
+async function detayAc(guid, mod, tr = null) {
+  const g = String(guid || "").trim();
+  if (!g) {
+    durumYaz("Bu kayıtta GUID yok.", true);
+    return;
+  }
+  if (!oturum?.auth) {
+    durumYaz("Önce Yöre faturalar sayfasından giriş yapın.", true);
+    return;
+  }
+
+  seciliGuid = g;
+  for (const row of listeTbody?.querySelectorAll("tr") || []) {
+    row.classList.toggle("secili", row === tr || row.dataset.guid === g);
+  }
+
+  if (detayBos) detayBos.hidden = true;
+  if (detayIcerik) detayIcerik.hidden = false;
+  if (detayKapat) detayKapat.hidden = false;
+  if (detayBaslik)
+    detayBaslik.textContent =
+      mod === "pdf" ? "Detay — PDF" : "Detay — Kalemler";
+  if (pdfBolum) pdfBolum.hidden = mod !== "pdf";
+  if (kalemBolum) kalemBolum.hidden = mod !== "kalemler";
+  if (detayOzet) detayOzet.replaceChildren();
+  if (kalemTbody) kalemTbody.replaceChildren();
+  pdfTemizle();
+
+  durumYaz(mod === "pdf" ? "PDF yükleniyor…" : "Kalemler yükleniyor…");
+
+  const { fat, hata } = await arsivKaydiAl(g);
+  if (!fat) {
+    if (detayOzet) {
+      const p = document.createElement("p");
+      p.className = "hata";
+      p.textContent = hata || "Kayıt okunamadı.";
+      detayOzet.appendChild(p);
+    }
+    durumYaz(hata || "Arşiv kaydı okunamadı.", true);
+    return;
+  }
+
+  ozetDoldur(detayOzet, fat);
+  const no = String(fat.e_fatura_id || g).trim();
+
+  if (mod === "pdf") {
+    await pdfYukle(g);
+    durumYaz(`PDF: ${no}`);
+  } else {
+    kalemTablosuDoldur(
+      Array.isArray(fat.kalemler) ? /** @type {unknown[]} */ (fat.kalemler) : [],
+    );
+    durumYaz(`Kalemler: ${no}`);
+  }
+}
+
+async function bekleyenRozetYenile() {
+  if (!bekleyenRozet || !oturum?.auth?.kullaniciKodu) {
+    if (bekleyenRozet) {
+      bekleyenRozet.hidden = true;
+      bekleyenRozet.textContent = "";
+    }
+    return;
+  }
+  try {
+    const u = new URL("/api/gecmis-faturalar", apiFetchOrigin());
+    u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
+    u.searchParams.set("ozet", "1");
+    const r = await fetch(u.href);
+    const j = await r.json().catch(() => ({}));
+    const num = Number(j?.ozet?.bekleyen);
+    if (!j.basarili || !Number.isFinite(num) || num <= 0) {
+      bekleyenRozet.hidden = true;
+      bekleyenRozet.textContent = "";
+      return;
+    }
+    bekleyenRozet.textContent = num > 99 ? "99+" : String(num);
+    bekleyenRozet.hidden = false;
+  } catch {
+    bekleyenRozet.hidden = true;
+  }
+}
+
+async function listeYukle() {
+  if (!listeTbody) return;
+  if (!oturum?.auth?.kullaniciKodu) {
+    listeTbody.replaceChildren();
+    durumYaz(
+      "Oturum yok. Yöre faturalar sayfasından giriş yapıp buraya dönün.",
+      true,
+    );
+    return;
+  }
+
+  durumYaz("Yükleniyor…");
+  listeTbody.replaceChildren();
+
+  try {
+    const u = new URL("/api/gecmis-faturalar", apiFetchOrigin());
+    u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
+    u.searchParams.set("limit", "200");
+    u.searchParams.set("offset", "0");
+    const filtre = String(filtreKabul?.value ?? "kabul").trim();
+    if (filtre === "kabul") u.searchParams.set("kabulEdilen", "1");
+    else if (filtre === "bekliyor") u.searchParams.set("kabulEdilen", "0");
+
+    const r = await fetch(u.href);
+    const j = await r.json().catch(() => ({}));
+    if (!j.basarili || !Array.isArray(j.faturalar)) {
+      durumYaz(
+        typeof j.hata === "string" ? j.hata : "Liste alınamadı.",
+        true,
+      );
+      void bekleyenRozetYenile();
+      return;
+    }
+
+    const mf =
+      filtre === "kabul"
+        ? "Mikro kabulü tamamlananlar."
+        : filtre === "bekliyor"
+          ? "Kabul bekleyen arşiv kayıtları."
+          : "Tüm işlenen kayıtlar.";
+    durumYaz(`${j.faturalar.length} kayıt. ${mf}`);
+
+    for (const row of j.faturalar) {
+      const guid = String(row.guid || "").trim();
+      const kb = String(row.mikro_kabul_zaman || "").trim();
+      const tr = document.createElement("tr");
+      tr.dataset.guid = guid;
+      if (guid && guid === seciliGuid) tr.classList.add("secili");
+
+      const tdNo = document.createElement("td");
+      tdNo.textContent = row.e_fatura_id || "—";
+      const tdTarih = document.createElement("td");
+      tdTarih.textContent = row.issue_date_iso || "—";
+      const tdSube = document.createElement("td");
+      tdSube.textContent = row.sube_adi || "—";
+      const tdKal = document.createElement("td");
+      tdKal.className = "num";
+      tdKal.textContent = String(row.kalem_sayisi ?? "0");
+      const tdDurum = document.createElement("td");
+      tdDurum.textContent = kb ? "Kabul" : "Bekliyor";
+
+      const tdIslem = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "islem-hucre";
+
+      const btnPdf = document.createElement("button");
+      btnPdf.type = "button";
+      btnPdf.className = "btn btn-kucuk btn-teal";
+      btnPdf.textContent = "PDF";
+      btnPdf.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void detayAc(guid, "pdf", tr);
+      });
+
+      const btnKal = document.createElement("button");
+      btnKal.type = "button";
+      btnKal.className = "btn btn-kucuk";
+      btnKal.textContent = "Kalemler";
+      btnKal.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void detayAc(guid, "kalemler", tr);
+      });
+
+      wrap.appendChild(btnPdf);
+      wrap.appendChild(btnKal);
+      tdIslem.appendChild(wrap);
+
+      tr.addEventListener("click", () => void detayAc(guid, "kalemler", tr));
+
+      tr.appendChild(tdNo);
+      tr.appendChild(tdTarih);
+      tr.appendChild(tdSube);
+      tr.appendChild(tdKal);
+      tr.appendChild(tdDurum);
+      tr.appendChild(tdIslem);
+      listeTbody.appendChild(tr);
+    }
+    void bekleyenRozetYenile();
+  } catch (e) {
+    durumYaz(e instanceof Error ? e.message : String(e), true);
+    void bekleyenRozetYenile();
+  }
+}
+
+function baslat() {
+  oturum = oturumYukle();
+  if (!oturum) {
+    durumYaz(
+      "Oturum yok. Önce Yöre faturalar sayfasından giriş yapın.",
+      true,
+    );
+    if (yenileBtn) yenileBtn.disabled = true;
+    if (filtreKabul) filtreKabul.disabled = true;
+    return;
+  }
+  void listeYukle();
+}
+
+if (yenileBtn) yenileBtn.addEventListener("click", () => void listeYukle());
+if (filtreKabul)
+  filtreKabul.addEventListener("change", () => void listeYukle());
+if (detayKapat) detayKapat.addEventListener("click", () => detayTemizle());
+
+baslat();
