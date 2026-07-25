@@ -4611,9 +4611,13 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
       };
 
       const amac = String(body.amac || "").trim();
-      if (amac === "tutar-duzeltme") {
+      const stokKodGuncelle = Object.prototype.hasOwnProperty.call(
+        row,
+        "sth_stok_kod",
+      );
+      if (amac === "tutar-duzeltme" || stokKodGuncelle) {
         console.log(
-          "\n[ivmegida][tutar-duzeltme] → Mikro IrsaliyeDuzelt isteği:",
+          `\n[ivmegida][irsaliye-duzelt] → Mikro IrsaliyeDuzeltV2${stokKodGuncelle ? ` (sth_stok_kod=${row.sth_stok_kod})` : ""}:`,
           API_IRSALIYE_DUZELT_URL,
         );
         console.log(
@@ -4648,9 +4652,9 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
         data = { raw: text };
       }
 
-      if (amac === "tutar-duzeltme") {
+      if (amac === "tutar-duzeltme" || stokKodGuncelle) {
         console.log(
-          `[ivmegida][tutar-duzeltme] ← Mikro yanıtı (HTTP ${upstream.status}, başarılı=${mikroSatirBasarili(data)}):`,
+          `[ivmegida][irsaliye-duzelt] ← Mikro yanıtı (HTTP ${upstream.status}, başarılı=${mikroSatirBasarili(data)}):`,
         );
         console.log(JSON.stringify(data, null, 2), "\n");
       }
