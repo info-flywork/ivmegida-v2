@@ -2879,7 +2879,8 @@ function irsaliyeVarsayilanSatirSablunu() {
     sth_cins: envStr("IRSALIYE_STH_CINS", "0"),
     sth_evrakno_seri: envStr("IRSALIYE_STH_EVRAKNO_SERI", "A"),
     sth_evrakno_sira: envInt("IRSALIYE_STH_EVRAKNO_SIRA", 1),
-    sth_evraktip: envStr("IRSALIYE_STH_EVRAKTIP", "1"),
+    /** Alış irsaliyesi satır ekleme/düzeltme: Jump toptan alış ile uyum için 13 */
+    sth_evraktip: envStr("IRSALIYE_STH_EVRAKTIP", "13"),
     sth_giris_depo_no: envInt("IRSALIYE_STH_GIRIS_DEPO_NO", 1),
     sth_isk_mas1: envStr("IRSALIYE_STH_ISK_MAS1", "2"),
     sth_isk_mas2: envStr("IRSALIYE_STH_ISK_MAS2", "2"),
@@ -4658,6 +4659,8 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
         });
       }
       row.sth_miktar = miktarSon;
+      // Mevcut satır düzeltmede de alış irsaliyesi tipi (13) zorunlu.
+      row.sth_evraktip = envStr("IRSALIYE_STH_EVRAKTIP", "13");
 
       const mikro = {
         ApiKey: API_KEY || "",
@@ -4758,6 +4761,8 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
 
     const sablon = irsaliyeVarsayilanSatirSablunu();
     let satir = { ...sablon, ...satirIstemci };
+    // Eksik satır eklemede alış irsaliyesi tipi (13); istemci/env dışı değer ezilir.
+    satir.sth_evraktip = envStr("IRSALIYE_STH_EVRAKTIP", "13");
 
     let cariKod = String(satir.sth_cari_kodu ?? "").trim();
     if (!cariKod) {
