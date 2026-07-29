@@ -374,6 +374,27 @@
         color: var(--text);
       }
 
+      .rapor-aksiyonlar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin-bottom: 0.6rem;
+      }
+
+      .rapor-metin {
+        margin: 0;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: #f8fafc;
+        padding: 0.75rem;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 0.8rem;
+        line-height: 1.5;
+        max-height: min(60vh, 620px);
+        overflow: auto;
+      }
+
       .bos-huc {
         color: var(--muted);
         font-size: 0.8125rem;
@@ -482,11 +503,29 @@
                   <tbody id="kalem-tbody"></tbody>
                 </table>
               </div>
+              <div id="rapor-bolum" class="bolum" hidden>
+                <h3 class="kalem-baslik">Kabul raporu</h3>
+                <div class="rapor-aksiyonlar">
+                  <button type="button" class="btn btn-kucuk btn-teal" id="rapor-pdf-indir">
+                    PDF indir
+                  </button>
+                  <a
+                    id="rapor-cdn-link"
+                    class="btn btn-kucuk"
+                    href="#"
+                    target="_blank"
+                    rel="noopener"
+                    hidden
+                    >CDN'de aç</a
+                  >
+                </div>
+                <pre id="rapor-metin" class="rapor-metin">Rapor bulunamadı.</pre>
+              </div>
             </div>
           </div>
         </section>
       </div>
     </div>
-    <script src="./gecmis-faturalar.js?v=202607231210"></script>
+    <script src="./gecmis-faturalar.js?v=202607270940"></script>
   </body>
 </html>

@@ -22,6 +22,12 @@ const pdfCerceve = /** @type {HTMLIFrameElement | null} */ (
   document.getElementById("pdf-cerceve")
 );
 const kalemTbody = document.getElementById("kalem-tbody");
+const raporBolum = document.getElementById("rapor-bolum");
+const raporMetinEl = document.getElementById("rapor-metin");
+const raporPdfBtn = document.getElementById("rapor-pdf-indir");
+const raporCdnLink = /** @type {HTMLAnchorElement | null} */ (
+  document.getElementById("rapor-cdn-link")
+);
 
 /** @type {{ v?: number, auth?: { kullaniciKodu?: string, sifre?: string, calismaYili?: string | number } } | null} */
 let oturum = null;
@@ -29,6 +35,8 @@ let oturum = null;
 let sonPdfUrl = null;
 /** @type {string} */
 let seciliGuid = "";
+/** @type {string} */
+let seciliRaporMetin = "";
 
 function apiBaseUrl() {
   const { protocol, hostname, port } = window.location;
@@ -153,6 +161,7 @@ function pdfTemizle() {
 function detayTemizle() {
   pdfTemizle();
   seciliGuid = "";
+  seciliRaporMetin = "";
   if (detayBos) detayBos.hidden = false;
   if (detayIcerik) detayIcerik.hidden = true;
   if (detayKapat) detayKapat.hidden = true;
@@ -161,12 +170,71 @@ function detayTemizle() {
   if (kalemTbody) kalemTbody.replaceChildren();
   if (pdfBolum) pdfBolum.hidden = true;
   if (kalemBolum) kalemBolum.hidden = true;
+  if (raporBolum) raporBolum.hidden = true;
+  if (raporMetinEl) raporMetinEl.textContent = "Rapor bulunamadı.";
+  if (raporPdfBtn) raporPdfBtn.disabled = true;
+  if (raporCdnLink) {
+    raporCdnLink.hidden = true;
+    raporCdnLink.removeAttribute("href");
+  }
   if (pdfDurum) {
     pdfDurum.textContent = "";
     pdfDurum.classList.remove("hata");
   }
   for (const tr of listeTbody?.querySelectorAll("tr.secili") || []) {
     tr.classList.remove("secili");
+  }
+}
+
+async function raporuPdfIndir() {
+  const metin = String(seciliRaporMetin || "").trim();
+  if (!metin) return;
+  try {
+    const ad = `kabul-raporu-${(seciliGuid || "fatura").slice(0, 12)}.pdf`;
+    const win = window.open("", "_blank", "noopener,noreferrer,width=900,height=800");
+    if (!win) {
+      durumYaz("PDF penceresi engellendi. Tarayıcı izinlerini kontrol edin.", true);
+      return;
+    }
+    const guvenli = metin
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    win.document.write(`<!doctype html><html lang="tr"><head><meta charset="utf-8" /><title>${ad}</title><style>body{font-family:Arial,sans-serif;margin:24px;color:#111}pre{white-space:pre-wrap;word-break:break-word;line-height:1.45;font-size:12px}h1{font-size:18px}</style></head><body><h1>Fatura kabul raporu</h1><pre>${guvenli}</pre><script>setTimeout(()=>window.print(),120);<\/script></body></html>`);
+    win.document.close();
+  } catch (e) {
+    durumYaz(e instanceof Error ? e.message : String(e), true);
+  }
+}
+
+/**
+ * @param {Record<string, unknown>} fat
+ */
+function raporDoldur(fat) {
+  const gd = fat?.genisDetay && typeof fat.genisDetay === "object"
+    ? /** @type {Record<string, unknown>} */ (fat.genisDetay)
+    : {};
+  const rk = gd?.kabulRaporu && typeof gd.kabulRaporu === "object"
+    ? /** @type {Record<string, unknown>} */ (gd.kabulRaporu)
+    : {};
+  const metin = String(rk.metin || "").trim();
+  seciliRaporMetin = metin;
+  if (raporMetinEl) {
+    raporMetinEl.textContent = metin || "Bu kayıt için rapor bulunamadı.";
+  }
+  if (raporPdfBtn) raporPdfBtn.disabled = !metin;
+  const bunny = rk?.bunny && typeof rk.bunny === "object"
+    ? /** @type {Record<string, unknown>} */ (rk.bunny)
+    : {};
+  const htmlUrl = String(bunny.htmlUrl || "").trim();
+  if (raporCdnLink) {
+    if (htmlUrl) {
+      raporCdnLink.href = htmlUrl;
+      raporCdnLink.hidden = false;
+    } else {
+      raporCdnLink.hidden = true;
+      raporCdnLink.removeAttribute("href");
+    }
   }
 }
 
@@ -360,7 +428,7 @@ async function pdfYukle(guid) {
 
 /**
  * @param {string} guid
- * @param {"pdf"|"kalemler"} mod
+ * @param {"pdf"|"kalemler"|"rapor"} mod
  * @param {HTMLTableRowElement | null} [tr]
  */
 async function detayAc(guid, mod, tr = null) {
@@ -383,12 +451,22 @@ async function detayAc(guid, mod, tr = null) {
   if (detayIcerik) detayIcerik.hidden = false;
   if (detayKapat) detayKapat.hidden = false;
   if (detayBaslik)
-    detayBaslik.textContent =
-      mod === "pdf" ? "Detay — PDF" : "Detay — Kalemler";
+    detayBaslik.textContent = mod === "pdf"
+      ? "Detay — PDF"
+      : mod === "rapor"
+        ? "Detay — Rapor"
+        : "Detay — Kalemler";
   if (pdfBolum) pdfBolum.hidden = mod !== "pdf";
   if (kalemBolum) kalemBolum.hidden = mod !== "kalemler";
+  if (raporBolum) raporBolum.hidden = mod !== "rapor";
   if (detayOzet) detayOzet.replaceChildren();
   if (kalemTbody) kalemTbody.replaceChildren();
+  if (raporMetinEl) raporMetinEl.textContent = "Rapor bulunamadı.";
+  if (raporPdfBtn) raporPdfBtn.disabled = true;
+  if (raporCdnLink) {
+    raporCdnLink.hidden = true;
+    raporCdnLink.removeAttribute("href");
+  }
   pdfTemizle();
 
   durumYaz(mod === "pdf" ? "PDF yükleniyor…" : "Kalemler yükleniyor…");
@@ -411,6 +489,9 @@ async function detayAc(guid, mod, tr = null) {
   if (mod === "pdf") {
     await pdfYukle(g);
     durumYaz(`PDF: ${no}`);
+  } else if (mod === "rapor") {
+    raporDoldur(fat);
+    durumYaz(`Rapor: ${no}`);
   } else {
     kalemTablosuDoldur(
       Array.isArray(fat.kalemler) ? /** @type {unknown[]} */ (fat.kalemler) : [],
@@ -529,8 +610,18 @@ async function listeYukle() {
         void detayAc(guid, "kalemler", tr);
       });
 
+      const btnRapor = document.createElement("button");
+      btnRapor.type = "button";
+      btnRapor.className = "btn btn-kucuk";
+      btnRapor.textContent = "Rapor";
+      btnRapor.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void detayAc(guid, "rapor", tr);
+      });
+
       wrap.appendChild(btnPdf);
       wrap.appendChild(btnKal);
+      wrap.appendChild(btnRapor);
       tdIslem.appendChild(wrap);
 
       tr.addEventListener("click", () => void detayAc(guid, "kalemler", tr));
@@ -568,5 +659,6 @@ if (yenileBtn) yenileBtn.addEventListener("click", () => void listeYukle());
 if (filtreKabul)
   filtreKabul.addEventListener("change", () => void listeYukle());
 if (detayKapat) detayKapat.addEventListener("click", () => detayTemizle());
+if (raporPdfBtn) raporPdfBtn.addEventListener("click", () => void raporuPdfIndir());
 
 baslat();

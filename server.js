@@ -114,6 +114,64 @@ const API_GELEN_FATURALAR_URL =
   process.env.API_GELEN_FATURALAR_URL ||
   "http://192.168.1.100:8094/Api/APIMethods/GelenFaturalarV2";
 
+const BUNNY_STORAGE_ZONE = String(
+  process.env.BUNNY_STORAGE_ZONE || "ivme",
+).trim();
+const BUNNY_STORAGE_PASSWORD = String(
+  process.env.BUNNY_STORAGE_PASSWORD ||
+    "0c887754-c82a-4c38-8ba0ffa5b127-a696-4500",
+).trim();
+const BUNNY_STORAGE_REGION = String(
+  process.env.BUNNY_STORAGE_REGION || "",
+).trim();
+const BUNNY_PULL_BASE_URL = String(
+  process.env.BUNNY_PULL_BASE_URL || "https://ivme.b-cdn.net",
+)
+  .trim()
+  .replace(/\/+$/, "");
+
+function bunnyStorageBaseUrl() {
+  const sub = BUNNY_STORAGE_REGION
+    ? `${BUNNY_STORAGE_REGION}.storage.bunnycdn.com`
+    : "storage.bunnycdn.com";
+  return `https://${sub}`;
+}
+
+function bunnyStorageUrl(pathInZone) {
+  const rel = String(pathInZone || "")
+    .replace(/^\/+/, "")
+    .replace(/\\/g, "/");
+  return `${bunnyStorageBaseUrl()}/${encodeURIComponent(BUNNY_STORAGE_ZONE)}/${rel}`;
+}
+
+function bunnyPublicUrl(pathInZone) {
+  const rel = String(pathInZone || "")
+    .replace(/^\/+/, "")
+    .replace(/\\/g, "/");
+  return `${BUNNY_PULL_BASE_URL}/${rel}`;
+}
+
+async function bunnyTextYukle(pathInZone, text, contentType = "text/plain; charset=utf-8") {
+  if (!BUNNY_STORAGE_ZONE || !BUNNY_STORAGE_PASSWORD) {
+    throw new Error(
+      "Bunny CDN ayarı eksik. BUNNY_STORAGE_ZONE ve BUNNY_STORAGE_PASSWORD tanımlayın.",
+    );
+  }
+  const body = typeof text === "string" ? text : String(text ?? "");
+  const r = await fetch(bunnyStorageUrl(pathInZone), {
+    method: "PUT",
+    headers: {
+      AccessKey: BUNNY_STORAGE_PASSWORD,
+      "Content-Type": contentType,
+    },
+    body,
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => "");
+    throw new Error(`Bunny yükleme hatası (${r.status}): ${String(t || r.statusText).slice(0, 260)}`);
+  }
+}
+
 /** Mikro GelenFaturalarKabulV2 — güncellenen gelen faturayı kabul (EBelge UUID listesi) */
 function mikroGelenFaturalarKabulUrlCoz() {
   const explicit = String(process.env.API_GELEN_FATURALAR_KABUL_URL ?? "").trim();
@@ -8189,6 +8247,117 @@ app.post("/api/fatura-arsiv", async (req, res) => {
     res.status(500).json({
       basarili: false,
       hata: err.message || "Arşiv kaydı başarısız.",
+    });
+  }
+});
+
+/**
+ * Kabul özeti raporunu Bunny CDN'e kaydeder ve arşive işler.
+ * Gövde: kullaniciKodu, guid, eFaturaID, raporMetin, raporBaslik?, raporHtml?
+ */
+app.post("/api/kabul-rapor-kaydet", async (req, res) => {
+  try {
+    const b = req.body || {};
+    const kk = String(b.kullaniciKodu ?? b.kullanici_kodu ?? "").trim();
+    const guid = String(b.guid ?? "").trim();
+    const eFaturaID = String(b.eFaturaID ?? b.e_fatura_id ?? "").trim();
+    console.log(
+      `[ivmegida][kabul-rapor] istek: guid=${guid.slice(0, 8)}… eFatura=${eFaturaID || "—"} kullanici=${kk || "—"}`,
+    );
+    const raporBaslik = String(b.raporBaslik ?? "Fatura kabul raporu").trim();
+    const raporMetin = String(b.raporMetin ?? "").trim();
+    if (!kk || !guid) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "kullaniciKodu ve guid zorunludur.",
+      });
+    }
+    if (!raporMetin) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "raporMetin boş olamaz.",
+      });
+    }
+
+    const now = new Date();
+    const y = String(now.getUTCFullYear());
+    const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(now.getUTCDate()).padStart(2, "0");
+    const zamanDamga = now.toISOString().replace(/[:.]/g, "-");
+    const guidKisa = guid.slice(0, 12);
+    const efNo = (eFaturaID || guidKisa)
+      .replace(/[^\w.-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 50) || guidKisa;
+    const kok = `kabul-raporlari/${kk}/${y}/${m}/${d}/${efNo}-${guidKisa}-${zamanDamga}`;
+    const txtPath = `${kok}.txt`;
+    const htmlPath = `${kok}.html`;
+
+    const guvenliRapor = raporMetin.replace(/\r\n/g, "\n");
+    const htmlGovde = String(b.raporHtml ?? "").trim() || `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${raporBaslik}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 24px; color: #111827; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    .meta { color: #4b5563; font-size: 13px; margin-bottom: 16px; }
+    pre { white-space: pre-wrap; word-break: break-word; line-height: 1.45; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; }
+  </style>
+</head>
+<body>
+  <h1>${raporBaslik}</h1>
+  <div class="meta">GUID: ${guid} · e-Fatura: ${eFaturaID || "—"} · Oluşturma: ${now.toISOString()}</div>
+  <pre>${guvenliRapor
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")}</pre>
+</body>
+</html>`;
+
+    await bunnyTextYukle(txtPath, guvenliRapor, "text/plain; charset=utf-8");
+    await bunnyTextYukle(htmlPath, htmlGovde, "text/html; charset=utf-8");
+
+    const rapor = {
+      tur: "kabul_ozeti",
+      baslik: raporBaslik,
+      guid,
+      eFaturaID,
+      olusturma_zaman: now.toISOString(),
+      bunny: {
+        txtPath,
+        htmlPath,
+        txtUrl: bunnyPublicUrl(txtPath),
+        htmlUrl: bunnyPublicUrl(htmlPath),
+      },
+      metin: guvenliRapor,
+    };
+
+    arsivUpsert({
+      kullanici_kodu: kk,
+      guid,
+      e_fatura_id: eFaturaID,
+      genis_detay_patch: {
+        kabulRaporu: rapor,
+      },
+    });
+
+    console.log(
+      `[ivmegida][kabul-rapor] kaydedildi: guid=${guid.slice(0, 8)}… html=${rapor.bunny.htmlUrl}`,
+    );
+
+    return res.json({
+      basarili: true,
+      rapor,
+    });
+  } catch (err) {
+    console.error("[ivmegida][kabul-rapor-kaydet]", err);
+    return res.status(500).json({
+      basarili: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
     });
   }
 });
