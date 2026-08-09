@@ -1019,6 +1019,75 @@ function kabulRaporAsamaMetni(asama, bosMetin) {
 }
 
 /**
+ * İrsaliye işlem adımlarından kullanıcıya gösterilecek detay satırlarını çıkarır.
+ * @param {unknown[]} adimlarHam
+ */
+function kabulRaporDetaylariCikar(adimlarHam) {
+  const adimlar = (Array.isArray(adimlarHam) ? adimlarHam : [])
+    .map((x) => String(x ?? "").trim())
+    .filter(Boolean);
+
+  /** @type {{ satirNo: number, urunStok: string, alanlar: string }[]} */
+  const guncelleme = [];
+  /** @type {Set<string>} */
+  const guncellemeSet = new Set();
+
+  /** @type {{ satirNo: number, evrak: string, stok: string, miktar: string, satirNoMikro: string, tutar: string, birimFiyat: string, vergi: string, tarih: string }[]} */
+  const ekleme = [];
+  /** @type {Set<string>} */
+  const eklemeSet = new Set();
+
+  for (const a of adimlar) {
+    let m = a.match(
+      /^Satır\s+(\d+)\/\d+:\s*«([^»]*)»\s*XML kaynak düzeltme\s*—\s*(.+)\.$/i,
+    );
+    if (m) {
+      const sn = Number(m[1]) || 0;
+      const urunStok = String(m[2] || "").trim() || "—";
+      const alanlar = String(m[3] || "").trim();
+      const anahtar = `${sn}|${urunStok}|${alanlar}`;
+      if (!guncellemeSet.has(anahtar) && alanlar) {
+        guncellemeSet.add(anahtar);
+        guncelleme.push({ satirNo: sn, urunStok, alanlar });
+      }
+      continue;
+    }
+
+    m = a.match(
+      /^\[Eksik satır\]\s*Satır\s+(\d+):\s*eklendi\s*—\s*evrak=([^,]+),\s*sth_satirno=([^,]+),\s*sth_stok_kod=([^,]+),\s*sth_miktar=([^,]+),\s*sth_tutar=([^,]+),\s*sth_birimfiyat=([^,]+),\s*sth_vergi=([^,]+),\s*sth_tarih=([^,]+),\s*yeni sth_Guid=/i,
+    );
+    if (m) {
+      const sn = Number(m[1]) || 0;
+      const evrak = String(m[2] || "").trim();
+      const satirNoMikro = String(m[3] || "").trim();
+      const stok = String(m[4] || "").trim();
+      const miktar = String(m[5] || "").trim();
+      const tutar = String(m[6] || "").trim();
+      const birimFiyat = String(m[7] || "").trim();
+      const vergi = String(m[8] || "").trim();
+      const tarih = String(m[9] || "").trim();
+      const anahtar = `${sn}|${evrak}|${satirNoMikro}|${stok}|${miktar}|${tutar}|${birimFiyat}|${vergi}|${tarih}`;
+      if (!eklemeSet.has(anahtar)) {
+        eklemeSet.add(anahtar);
+        ekleme.push({
+          satirNo: sn,
+          evrak,
+          stok,
+          miktar,
+          satirNoMikro,
+          tutar,
+          birimFiyat,
+          vergi,
+          tarih,
+        });
+      }
+    }
+  }
+
+  return { guncelleme, ekleme };
+}
+
+/**
  * Kullanıcıya yönelik kabul raporu metni (teknik API/SQL satırı yok).
  * @param {Record<string, unknown>} sonuc
  */
@@ -1052,6 +1121,8 @@ function kabulRaporMetniOlustur(sonuc) {
   const irSay =
     Number(sonuc?.irsaliyeGuncellenenSatir ?? oz.irsaliyeGuncellenenSatir ?? 0) ||
     0;
+  const adimlar = Array.isArray(sonuc?.islemAdimlari) ? sonuc.islemAdimlari : [];
+  const detaylar = kabulRaporDetaylariCikar(adimlar);
 
   const irGuncellenen = irSatirlar.filter(
     (r) => String(r.irsaliyeDurum || "") === "guncellendi",
@@ -1141,6 +1212,30 @@ function kabulRaporMetniOlustur(sonuc) {
     }
   }
 
+  if (detaylar.guncelleme.length > 0) {
+    satirlar.push("", "GÜNCELLEME DETAYI (ÖNCE → SONRA)");
+    for (const d of detaylar.guncelleme.slice(0, 60)) {
+      satirlar.push(
+        `- Satır ${d.satirNo} (${d.urunStok}): ${d.alanlar}`,
+      );
+    }
+    if (detaylar.guncelleme.length > 60) {
+      satirlar.push(`- … ve ${detaylar.guncelleme.length - 60} güncelleme daha`);
+    }
+  }
+
+  if (detaylar.ekleme.length > 0) {
+    satirlar.push("", "EKLENEN KALEMLER (TÜM ALANLAR)");
+    for (const d of detaylar.ekleme.slice(0, 60)) {
+      satirlar.push(
+        `- Satır ${d.satirNo}: evrak=${d.evrak}, sth_satirno=${d.satirNoMikro}, sth_stok_kod=${d.stok}, sth_miktar=${d.miktar}, sth_tutar=${d.tutar}, sth_birimfiyat=${d.birimFiyat}, sth_vergi=${d.vergi}, sth_tarih=${d.tarih}`,
+      );
+    }
+    if (detaylar.ekleme.length > 60) {
+      satirlar.push(`- … ve ${detaylar.ekleme.length - 60} eklenen kalem daha`);
+    }
+  }
+
   satirlar.push("", "YENİ AÇILAN STOK KARTLARI");
   if (stokListe.length > 0) {
     for (const s of stokListe) {
@@ -1155,9 +1250,7 @@ function kabulRaporMetniOlustur(sonuc) {
     satirlar.push("- Bu işlemde yeni stok kartı açılmadı.");
   }
 
-  const { ozet } = islemAdimlariniKullaniciOzetineCevir(
-    Array.isArray(sonuc?.islemAdimlari) ? sonuc.islemAdimlari : [],
-  );
+  const { ozet } = islemAdimlariniKullaniciOzetineCevir(adimlar);
   if (ozet.length > 0) {
     satirlar.push("", "KISA ÖZET");
     for (const x of ozet) satirlar.push(`- ${x}`);
@@ -1379,7 +1472,7 @@ function islemAdimlariniKullaniciOzetineCevir(adimlarHam) {
       continue;
     }
 
-    if (/satır eklendi ve yeni sth_Guid/i.test(a)) {
+    if (/satır eklendi ve yeni sth_Guid|^\[Eksik satır\].*:\s*eklendi\s*—/i.test(a)) {
       eksikSatirEklenen++;
       continue;
     }
@@ -12713,7 +12806,10 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
               : {}),
           };
           islemAdimlari.push(
-            `[Eksik satır] Satır ${i + 1}: ${hedef.seri}-${hedef.sira} evrağına satır ekleme denemesi (${eklemeStokKod}, miktar=${miktar}).`,
+            `[Eksik satır] Satır ${i + 1}: ${hedef.seri}-${hedef.sira} evrağına satır ekleme denemesi (` +
+            `sth_satirno=${satirGovde.sth_satirno}, sth_stok_kod=${eklemeStokKod}, sth_miktar=${miktar}, ` +
+            `sth_tutar=${satirGovde.sth_tutar}, sth_birimfiyat=${satirGovde.sth_birimfiyat ?? "—"}, ` +
+            `sth_vergi=${satirGovde.sth_vergi ?? "—"}, sth_tarih=${satirGovde.sth_tarih ?? "—"}).`,
           );
           try {
             const rEk = await fetch(irsaliyeApiUrl(), {
@@ -12793,7 +12889,11 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
                 pak.mikroGuid = mikroGuid;
                 eklemeBasarili = true;
                 islemAdimlari.push(
-                  `[Eksik satır] Satır ${i + 1}: satır eklendi ve yeni sth_Guid çözüldü (${mikroGuid.slice(0, 8)}…).`,
+                  `[Eksik satır] Satır ${i + 1}: eklendi — evrak=${hedef.seri}-${hedef.sira}, ` +
+                  `sth_satirno=${satirGovde.sth_satirno}, sth_stok_kod=${eklemeStokKod}, sth_miktar=${miktar}, ` +
+                  `sth_tutar=${satirGovde.sth_tutar}, sth_birimfiyat=${satirGovde.sth_birimfiyat ?? "—"}, ` +
+                  `sth_vergi=${satirGovde.sth_vergi ?? "—"}, sth_tarih=${satirGovde.sth_tarih ?? "—"}, ` +
+                  `yeni sth_Guid=${mikroGuid.slice(0, 8)}….`,
                 );
               } else {
                 islemAdimlari.push(
