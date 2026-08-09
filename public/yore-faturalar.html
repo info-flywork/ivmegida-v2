@@ -596,6 +596,51 @@
         box-shadow: 0 2px 10px -8px rgba(15, 23, 42, 0.2);
       }
 
+      .btn-mikro-toplu-yazdir {
+        border-color: rgba(30, 64, 175, 0.45);
+        background: linear-gradient(
+          165deg,
+          #60a5fa 0%,
+          #3b82f6 45%,
+          #2563eb 100%
+        );
+        box-shadow:
+          0 6px 22px -10px rgba(37, 99, 235, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.22) inset;
+      }
+
+      .btn-mikro-toplu-yazdir:hover:not(:disabled) {
+        box-shadow:
+          0 12px 34px -14px rgba(37, 99, 235, 0.62),
+          0 0 0 1px rgba(255, 255, 255, 0.28) inset;
+      }
+
+      .btn-mikro-toplu-yazdir:focus-visible {
+        box-shadow:
+          0 0 0 3px rgba(59, 130, 246, 0.45),
+          0 6px 22px -10px rgba(37, 99, 235, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.28) inset;
+      }
+
+      .btn-mikro-toplu-yazdir-ikincil {
+        border-color: rgba(51, 65, 85, 0.42);
+        background: linear-gradient(
+          165deg,
+          #94a3b8 0%,
+          #64748b 45%,
+          #475569 100%
+        );
+        box-shadow:
+          0 6px 22px -10px rgba(71, 85, 105, 0.5),
+          0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+      }
+
+      .btn-mikro-toplu-yazdir-ikincil:hover:not(:disabled) {
+        box-shadow:
+          0 12px 34px -14px rgba(71, 85, 105, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.26) inset;
+      }
+
       .filtre-arac {
         position: relative;
         margin-bottom: 1.15rem;
@@ -3347,6 +3392,26 @@
               <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">⏭</span>
               Tümünü otomatik kabul
             </button>
+            <button
+              type="button"
+              class="btn-mikro-toplu-onay btn-mikro-toplu-yazdir"
+              id="grid-secilenleri-yazdir"
+              disabled
+              title="İşaretli faturaların PDF’lerini sırayla yazıcıya gönderir (kabul yok)"
+            >
+              <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">🖨</span>
+              Seçilenlerin faturasını yazdır
+            </button>
+            <button
+              type="button"
+              class="btn-mikro-toplu-onay btn-mikro-toplu-yazdir btn-mikro-toplu-yazdir-ikincil"
+              id="grid-tumunu-yazdir"
+              disabled
+              title="Görünür listedeki tüm faturaların PDF’lerini sırayla yazıcıya gönderir (kabul yok)"
+            >
+              <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">🖨</span>
+              Tümünün faturasını yazdır
+            </button>
           </div>
         </div>
         <div
@@ -3970,6 +4035,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202607271040"></script>
+    <script src="./yore-faturalar.js?v=202608091700"></script>
   </body>
 </html>

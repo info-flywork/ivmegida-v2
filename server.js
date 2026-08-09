@@ -4964,7 +4964,7 @@ app.post("/api/irsaliye-kaydet", async (req, res) => {
       return "";
     })();
 
-    const sablon = irsaliyeVarsayilanSatirSablonu();
+    const sablon = irsaliyeVarsayilanSatirSablunu();
     /** @type {Record<string, unknown>[]} */
     const satirlar = [];
     for (let i = 0; i < satirlarHam.length; i++) {
