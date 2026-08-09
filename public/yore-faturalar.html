@@ -2292,6 +2292,76 @@
         max-width: 34rem;
       }
 
+      #irsaliye-kaydet-onay-modal .cari-modal-panel {
+        max-width: 52rem;
+      }
+
+      .irsaliye-kaydet-onay-form {
+        display: grid;
+        gap: 0.65rem 0.85rem;
+        margin-top: 0.5rem;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .irsaliye-kaydet-onay-form label {
+        display: grid;
+        gap: 0.25rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #334155;
+      }
+
+      .irsaliye-kaydet-onay-form label.span-2 {
+        grid-column: 1 / -1;
+      }
+
+      .irsaliye-kaydet-onay-form input,
+      .irsaliye-kaydet-onay-form select {
+        font: inherit;
+        padding: 0.45rem 0.55rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        background: #fff;
+      }
+
+      .irsaliye-kaydet-satir-wrap {
+        margin-top: 0.75rem;
+        max-height: 16rem;
+        overflow: auto;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+      }
+
+      .irsaliye-kaydet-satir-tablo {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.78rem;
+      }
+
+      .irsaliye-kaydet-satir-tablo th,
+      .irsaliye-kaydet-satir-tablo td {
+        padding: 0.35rem 0.4rem;
+        border-bottom: 1px solid #e2e8f0;
+        text-align: left;
+      }
+
+      .irsaliye-kaydet-satir-tablo th {
+        position: sticky;
+        top: 0;
+        background: #f8fafc;
+        font-weight: 700;
+        color: #475569;
+      }
+
+      .irsaliye-kaydet-satir-tablo input {
+        width: 100%;
+        min-width: 4rem;
+        font: inherit;
+        padding: 0.25rem 0.35rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 4px;
+      }
+
       .stok-kaydet-onay-form {
         display: grid;
         gap: 0.65rem 0.85rem;
@@ -3637,10 +3707,41 @@
             </label>
             <datalist id="stok-kaydet-birim-list">
               <option value="ADET"></option>
-              <option value="KG"></option>
-              <option value="LT"></option>
-              <option value="PKT"></option>
-              <option value="KOLI"></option>
+              <option value="AY"></option>
+              <option value="CM"></option>
+              <option value="CM2"></option>
+              <option value="CM3"></option>
+              <option value="ÇUVAL"></option>
+              <option value="DAKİKA"></option>
+              <option value="DM"></option>
+              <option value="DM2"></option>
+              <option value="DM3"></option>
+              <option value="DÖNÜM"></option>
+              <option value="FİLE"></option>
+              <option value="GRAM"></option>
+              <option value="GÜN"></option>
+              <option value="HAFTA"></option>
+              <option value="KAMYON"></option>
+              <option value="KİLOGRAM"></option>
+              <option value="KM"></option>
+              <option value="KOLİ"></option>
+              <option value="KONTEYNIR"></option>
+              <option value="LİTRE"></option>
+              <option value="M2"></option>
+              <option value="M3"></option>
+              <option value="MİLİGRAM"></option>
+              <option value="MM"></option>
+              <option value="MM2"></option>
+              <option value="MM3"></option>
+              <option value="MT"></option>
+              <option value="PAKET"></option>
+              <option value="PALET"></option>
+              <option value="POŞET"></option>
+              <option value="SAAT"></option>
+              <option value="SANDIK"></option>
+              <option value="SANİYE"></option>
+              <option value="TON"></option>
+              <option value="YIL"></option>
             </datalist>
             <label>
               Ana grup (sto_anagrup_kod)
@@ -3692,6 +3793,108 @@
               İptal
             </button>
             <button type="button" class="btn-stok-kaydet-onayla" id="stok-kaydet-onay-onayla">
+              Onayla ve kaydet
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="irsaliye-kaydet-onay-modal" class="cari-modal" hidden>
+      <div class="cari-modal-backdrop" id="irsaliye-kaydet-onay-backdrop"></div>
+      <div
+        class="cari-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="irsaliye-kaydet-onay-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="irsaliye-kaydet-onay-title">İrsaliye kaydı (IrsaliyeKaydetV2)</h2>
+          <button
+            type="button"
+            class="pdf-modal-kapat"
+            id="irsaliye-kaydet-onay-kapat"
+          >
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <p id="irsaliye-kaydet-onay-baglam" class="cari-modal-aciklama"></p>
+          <form
+            id="irsaliye-kaydet-onay-form"
+            class="irsaliye-kaydet-onay-form"
+            autocomplete="off"
+          >
+            <label>
+              İrsaliye no (SERİ-SIRA)
+              <input type="text" id="irsaliye-kaydet-onay-no" required />
+            </label>
+            <label>
+              Cari kodu (sth_cari_kodu)
+              <input type="text" id="irsaliye-kaydet-onay-cari" required />
+            </label>
+            <label>
+              Giriş depo (sth_giris_depo_no)
+              <select id="irsaliye-kaydet-onay-giris-depo" required></select>
+            </label>
+            <label>
+              Çıkış depo (sth_cikis_depo_no)
+              <input
+                type="number"
+                id="irsaliye-kaydet-onay-cikis-depo"
+                min="0"
+                step="1"
+              />
+            </label>
+            <label>
+              Evrak tipi
+              <select id="irsaliye-kaydet-onay-evraktip" required></select>
+            </label>
+            <label>
+              Hareket tipi
+              <select id="irsaliye-kaydet-onay-tip" required></select>
+            </label>
+            <label>
+              Normal / İade
+              <select id="irsaliye-kaydet-onay-iade" required></select>
+            </label>
+            <label>
+              Hareket cinsi
+              <select id="irsaliye-kaydet-onay-cins" required></select>
+            </label>
+            <label class="span-2">
+              Sipariş / referans (cari çözüm yedek)
+              <input type="text" id="irsaliye-kaydet-onay-siparis" />
+            </label>
+          </form>
+          <div class="irsaliye-kaydet-satir-wrap">
+            <table class="irsaliye-kaydet-satir-tablo">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Stok</th>
+                  <th>Miktar</th>
+                  <th>Tutar</th>
+                  <th>Birim fiyat</th>
+                  <th>Vergi</th>
+                </tr>
+              </thead>
+              <tbody id="irsaliye-kaydet-onay-tbody"></tbody>
+            </table>
+          </div>
+          <div class="stok-kaydet-onay-arac">
+            <button
+              type="button"
+              class="btn-stok-kaydet-iptal"
+              id="irsaliye-kaydet-onay-iptal"
+            >
+              İptal
+            </button>
+            <button
+              type="button"
+              class="btn-stok-kaydet-onayla"
+              id="irsaliye-kaydet-onay-onayla"
+            >
               Onayla ve kaydet
             </button>
           </div>

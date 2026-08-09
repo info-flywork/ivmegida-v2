@@ -2887,7 +2887,8 @@ function irsaliyeVarsayilanSatirSablunu() {
     sth_iskonto1: 0,
     sth_iskonto2: 0,
     sth_normal_iade: envStr("IRSALIYE_STH_NORMAL_IADE", "0"),
-    sth_tip: envStr("IRSALIYE_STH_TIP", "1"),
+    /** Alış irsaliyesi: tip 0 (giriş); Duzelt/Kaydet ile aynı */
+    sth_tip: envStr("IRSALIYE_STH_TIP", "0"),
     sth_vergisiz_fl: envInt("IRSALIYE_STH_VERGISIZ_FL", 0),
     sth_yetkili_uid: "",
     user_tablo: [],
@@ -4659,8 +4660,11 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
         });
       }
       row.sth_miktar = miktarSon;
-      // Mevcut satır düzeltmede de alış irsaliyesi tipi (13) zorunlu.
+      // Mevcut satır düzeltmede alış irsaliyesi alanları zorunlu.
       row.sth_evraktip = envStr("IRSALIYE_STH_EVRAKTIP", "13");
+      row.sth_tip = envStr("IRSALIYE_STH_TIP", "0");
+      row.sth_normal_iade = envStr("IRSALIYE_STH_NORMAL_IADE", "0");
+      row.sth_cins = envStr("IRSALIYE_STH_CINS", "0");
 
       const mikro = {
         ApiKey: API_KEY || "",
@@ -4761,8 +4765,11 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
 
     const sablon = irsaliyeVarsayilanSatirSablunu();
     let satir = { ...sablon, ...satirIstemci };
-    // Eksik satır eklemede alış irsaliyesi tipi (13); istemci/env dışı değer ezilir.
+    // Eksik satır eklemede alış irsaliyesi alanları (Kaydet ile aynı).
     satir.sth_evraktip = envStr("IRSALIYE_STH_EVRAKTIP", "13");
+    satir.sth_tip = envStr("IRSALIYE_STH_TIP", "0");
+    satir.sth_normal_iade = envStr("IRSALIYE_STH_NORMAL_IADE", "0");
+    satir.sth_cins = envStr("IRSALIYE_STH_CINS", "0");
 
     let cariKod = String(satir.sth_cari_kodu ?? "").trim();
     if (!cariKod) {
@@ -5012,6 +5019,11 @@ app.post("/api/irsaliye-kaydet", async (req, res) => {
         sth_stok_kod: stok,
         sth_miktar: miktar,
         sth_tutar: tutar,
+        // IrsaliyeDuzeltV2 ile aynı; istemci onayı gövdeyle ezebilir
+        sth_evraktip: String(body.sth_evraktip ?? envStr("IRSALIYE_STH_EVRAKTIP", "13")),
+        sth_tip: String(body.sth_tip ?? envStr("IRSALIYE_STH_TIP", "0")),
+        sth_normal_iade: String(body.sth_normal_iade ?? envStr("IRSALIYE_STH_NORMAL_IADE", "0")),
+        sth_cins: String(body.sth_cins ?? envStr("IRSALIYE_STH_CINS", "0")),
         renk_beden: [],
         seriler: "",
         user_tablo: [],
@@ -5192,17 +5204,44 @@ function stokAnagrupEtiketiKuraldan(stoIsim) {
   return hit ? hit.kodEtiket : null;
 }
 
-/** Mikro sto_birim1_ad — uygulama tarafında kabul edilen kısa birim etiketleri (AI + StokKaydet doğrulaması). */
+/** Mikro sto_birim1_ad — «Kayıt seçimi» birim İSMİ listesi (AI + StokKaydet doğrulaması). */
 const STOK_BIRIM1_AD_IZINLI = new Set([
   "ADET",
-  "KG",
-  "GR",
-  "LT",
-  "ML",
-  "PAKET",
+  "AY",
+  "CM",
+  "CM2",
+  "CM3",
+  "ÇUVAL",
+  "DAKİKA",
+  "DM",
+  "DM2",
+  "DM3",
+  "DÖNÜM",
+  "FİLE",
+  "GRAM",
+  "GÜN",
+  "HAFTA",
+  "KAMYON",
+  "KİLOGRAM",
+  "KM",
   "KOLİ",
-  "ŞİŞE",
-  "KUTU",
+  "KONTEYNIR",
+  "LİTRE",
+  "M2",
+  "M3",
+  "MİLİGRAM",
+  "MM",
+  "MM2",
+  "MM3",
+  "MT",
+  "PAKET",
+  "PALET",
+  "POŞET",
+  "SAAT",
+  "SANDIK",
+  "SANİYE",
+  "TON",
+  "YIL",
 ]);
 
 /**
@@ -5217,33 +5256,36 @@ function stokBirim1AdIzinliyeIndir(norm) {
 
   /** @type {Record<string, string>} */
   const kanon = {
-    KILOGRAM: "KG",
-    KİLOGRAM: "KG",
-    KLG: "KG",
-    GRAM: "GR",
-    G: "GR",
-    GR: "GR",
-    LİTRE: "LT",
-    LITRE: "LT",
-    L: "LT",
-    MİLİLİTRE: "ML",
-    MILILITRE: "ML",
-    MLT: "ML",
+    KG: "KİLOGRAM",
+    KGM: "KİLOGRAM",
+    KILOGRAM: "KİLOGRAM",
+    KİLOGRAM: "KİLOGRAM",
+    KLG: "KİLOGRAM",
+    GR: "GRAM",
+    GRM: "GRAM",
+    G: "GRAM",
+    GRAM: "GRAM",
+    MG: "MİLİGRAM",
+    MİLİGRAM: "MİLİGRAM",
+    MILIGRAM: "MİLİGRAM",
+    LT: "LİTRE",
+    LTR: "LİTRE",
+    L: "LİTRE",
+    LITRE: "LİTRE",
+    LİTRE: "LİTRE",
+    PK: "PAKET",
+    PKT: "PAKET",
     PAKETİ: "PAKET",
     PCKET: "PAKET",
-    PK: "PAKET",
     KOLI: "KOLİ",
     KOLİ: "KOLİ",
     COLI: "KOLİ",
     COLİ: "KOLİ",
-    SIŞE: "ŞİŞE",
-    ŞIŞE: "ŞİŞE",
-    SISE: "ŞİŞE",
     PCS: "ADET",
     PIECE: "ADET",
+    PIECES: "ADET",
     ADEDI: "ADET",
-    KT: "KUTU",
-    KÜTÜ: "KUTU",
+    AD: "ADET",
   };
   const t = kanon[s];
   if (t && STOK_BIRIM1_AD_IZINLI.has(t)) return t;
@@ -5284,21 +5326,18 @@ function ublBirimKoduIzinliBirimeMap(ham) {
     PIECE: "ADET",
     PIECES: "ADET",
     PCS: "ADET",
-    // Ağırlık
-    KGM: "KG",
-    KG: "KG",
-    KILOGRAM: "KG",
-    "KİLOGRAM": "KG",
-    GRM: "GR",
-    GR: "GR",
-    GRAM: "GR",
-    // Hacim
-    LTR: "LT",
-    LT: "LT",
-    "LİTRE": "LT",
-    LITRE: "LT",
-    MLT: "ML",
-    ML: "ML",
+    // Ağırlık / hacim
+    KGM: "KİLOGRAM",
+    KG: "KİLOGRAM",
+    KILOGRAM: "KİLOGRAM",
+    KİLOGRAM: "KİLOGRAM",
+    GRM: "GRAM",
+    GR: "GRAM",
+    GRAM: "GRAM",
+    LTR: "LİTRE",
+    LT: "LİTRE",
+    LİTRE: "LİTRE",
+    LITRE: "LİTRE",
   };
   const t = map[s];
   return t && STOK_BIRIM1_AD_IZINLI.has(t) ? t : "";
@@ -8771,9 +8810,9 @@ app.post("/api/stok-alan-ai-oneri", async (req, res) => {
       "Sen Türkiye’de kullanılan Mikro tabanlı envanter/Stok kartı alanlarını seçiyorsun.",
       'Yanıtı YALNIZCA tek JSON nesnesi olarak ver — başına/sonuna serbest metin ekleme. Şema: {"sto_birim1_ad":"...","sto_anagrup_kod":"..."}',
       `sto_birim1_ad: SADECE şu etiketlerden TAM olarak biri (büyük harf, boşluksuz): ${stokBirim1AdIzinliListeMetni()}.`,
-      "sto_birim1_ad KRİTİK KURAL: Birimi ÖNCELİKLE UBL fatura birim koduna göre seç (C62/NIU/PCE/EA/H87/Adet → ADET; KGM → KG; GRM → GR; LTR → LT; MLT → ML).",
+      `sto_birim1_ad KRİTİK KURAL: Birimi ÖNCELİKLE UBL fatura birim koduna göre seç (C62/NIU/PCE/EA/H87/Adet → ADET; KGM → KİLOGRAM; GRM → GRAM; LTR → LİTRE).`,
       "Ürün adındaki ağırlık/hacim ifadeleri (örn. «500GR», «1KG», «250ML», «1LT») AMBALAJ/PAKET içeriğini belirtir; bunlar SATIŞ BİRİMİ DEĞİLDİR. Bu tür paketli/ambalajlı ürünler adetle satılır → sto_birim1_ad = ADET.",
-      "GR/KG/LT/ML birimini SADECE ürün gerçekten dökme/tartılarak (ambalajsız) satılıyorsa seç. Ürün adında paket gramajı varsa bu bir pakettir → ADET.",
+      "GRAM/KİLOGRAM/LİTRE birimini SADECE ürün gerçekten dökme/tartılarak (ambalajsız) satılıyorsa seç. Ürün adında paket gramajı varsa bu bir pakettir → ADET.",
       ublBirimMap
         ? `Bu satır için faturanın birim kodu kesin olarak «${ublBirim}» → sto_birim1_ad = ${ublBirimMap} olmalı.`
         : "",
