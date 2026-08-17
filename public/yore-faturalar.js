@@ -4,7 +4,7 @@ const YORE_XML_OZET_SESSION_KEY = "ivmegida_yore_xml_kart_ozet";
 /** Günlük stok senkronunun bugün denendiği (YYYY-MM-DD). */
 const STOK_GUNLUK_DENENDI_KEY = "ivmegida_stok_gunluk_denendi";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-08-09-yazdir-ayri-buton";
+const YORE_FATURALAR_JS_SURUM = "2026-08-09-marka-secim";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -15280,6 +15280,7 @@ async function listeyiTarihleYenile() {
         calismaYili: oturum.auth.calismaYili,
         ilkTarih: tarihIlk.value,
         sonTarih: tarihSon.value,
+        filtreCariUnvan: String(oturum.filtreCariUnvan || "").trim(),
       }),
     });
     const j = await r.json();
@@ -15381,6 +15382,19 @@ function yukle() {
   }
 
   if (!raw) {
+    let authVar = false;
+    try {
+      const a = sessionStorage.getItem("ivmegida_auth");
+      authVar = !!(a && JSON.parse(a)?.auth?.kullaniciKodu);
+    } catch {
+      authVar = false;
+    }
+    if (authVar) {
+      window.location.assign(
+        new URL("markalar.html", window.location.href).href,
+      );
+      return;
+    }
     stokListeOzetiTamponunuSifirla();
     grid.replaceChildren();
     grid.hidden = true;
@@ -15389,7 +15403,7 @@ function yukle() {
     filtrePanelGoster(false);
     tarihKontrolleriniAktif(false);
     emptyMsg.textContent =
-      "Oturum verisi yok. Önce giriş yapıp listeyi bu sayfaya aktarın.";
+      "Oturum verisi yok. Önce giriş yapıp marka seçin.";
     sayacMetniAyarla(0, 0);
     if (metaFiltre) metaFiltre.textContent = "—";
     cariListeButonunuAyarla();

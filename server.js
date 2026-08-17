@@ -649,6 +649,100 @@ const YORE_CARI_UNVAN =
   process.env.YORE_CARI_UNVAN ||
   "Yöre Süt Ürünleri Gıda ve İnşaat Pazarlama Sanayi Ticaret A.Ş.";
 
+/** Arifoğlu — fatura listesinde eşleşmezse kullanılacak ünvan (opsiyonel .env) */
+const ARIFOLU_CARI_UNVAN = String(
+  process.env.ARIFOLU_CARI_UNVAN || "",
+).trim();
+
+/**
+ * Markalar ekranında gösterilecek izinli markalar.
+ * `esles`: gelen fatura cariUnvan’ı (normalize) ile eşleşme.
+ */
+const MARKALAR_KATALOG = [
+  {
+    id: "yore",
+    etiket: "Yöre Süt",
+    varsayilanCariUnvan: YORE_CARI_UNVAN,
+    /** @param {string} n normalize edilmiş ünvan */
+    esles(n) {
+      return (
+        n === markaUnvanNormalize(YORE_CARI_UNVAN) ||
+        n.includes("yore sut")
+      );
+    },
+  },
+  {
+    id: "arifoglu",
+    etiket: "Arifoğlu",
+    varsayilanCariUnvan: ARIFOLU_CARI_UNVAN,
+    /** @param {string} n */
+    esles(n) {
+      if (!n) return false;
+      if (n.includes("arifoglu")) return true;
+      if (/arif\s*o\s*g\s*lu/.test(n)) return true;
+      /* «Arif Oğlu», «ARİFOĞLU BAHARAT» vb. */
+      if (n.includes("arif") && n.includes("oglu")) return true;
+      return false;
+    },
+  },
+];
+
+/** @param {string} s */
+function markaUnvanNormalize(s) {
+  return String(s || "")
+    .trim()
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Filtre metninden katalog markasını bulur (etiket, id, ünvan veya anahtar kelime).
+ * @param {string} filtreHam
+ */
+function markaKatalogundanBul(filtreHam) {
+  const f = String(filtreHam || "").trim();
+  if (!f) return null;
+  const n = markaUnvanNormalize(f);
+  for (const kat of MARKALAR_KATALOG) {
+    if (kat.id === f) return kat;
+    if (markaUnvanNormalize(kat.etiket) === n) return kat;
+    if (
+      kat.varsayilanCariUnvan &&
+      markaUnvanNormalize(kat.varsayilanCariUnvan) === n
+    ) {
+      return kat;
+    }
+    if (kat.esles(n)) return kat;
+  }
+  return null;
+}
+
+/**
+ * Fatura cari ünvanı seçilen marka filtresine uyuyor mu?
+ * Tam eşleşme + katalog (Yöre / Arifoğlu) anahtar kelime eşleşmesi.
+ * @param {string} cariUnvan
+ * @param {string} filtreCariUnvan
+ */
+function faturaFiltreCariUyuyorMu(cariUnvan, filtreCariUnvan) {
+  const filtre = String(filtreCariUnvan || "").trim();
+  if (!filtre) return true;
+  const u = String(cariUnvan || "").trim();
+  if (u === filtre) return true;
+  const kat = markaKatalogundanBul(filtre);
+  if (kat) return kat.esles(markaUnvanNormalize(u));
+  const fn = markaUnvanNormalize(filtre);
+  const un = markaUnvanNormalize(u);
+  return un === fn || (fn.length >= 6 && un.includes(fn));
+}
+
 function md5Hex(text) {
   return crypto.createHash("md5").update(text, "utf8").digest("hex");
 }
@@ -695,6 +789,11 @@ function mikroSatirBasarili(apiJson) {
   if (r.IsError === true) return false;
   if (r.StatusCode != null && Number(r.StatusCode) !== 200) return false;
   return true;
+}
+
+/** GelenFaturalarV2 boş sayfada IsError + bu metni döner; gerçek hata değil. */
+function mikroListeBosMesajiMi(msg) {
+  return /listelenecek\s+veri\s+bulunamad[ıi]/i.test(String(msg || "").trim());
 }
 
 /**
@@ -8476,22 +8575,14 @@ app.get("/api/gecmis-faturalar/:guid", (req, res) => {
 });
 
 /**
- * Mikro giriş + gelen faturalar; Yöre carisine göre süzülmüş liste döner.
+ * Mikro APILogin — yalnızca kimlik doğrulama.
  */
-async function mikroYoreFaturaListesi(p) {
+async function mikroSadeceGiris(p) {
   const kullaniciKodu = String(p.kullaniciKodu ?? "");
   const sifre = p.sifre ?? "";
   const calismaYili = p.calismaYili ?? "2026";
-  const {
-    ilkTarih,
-    sonTarih,
-    gibFaturaNo = "",
-    vkNo = "",
-    index = 0,
-    size = 100,
-    firmaNo = 0,
-    subeNo = 0,
-  } = p;
+  const firmaNo = Number(p.firmaNo) || 0;
+  const subeNo = Number(p.subeNo) || 0;
 
   const loginBody = {
     FirmaKodu: FIRMA_KODU,
@@ -8499,8 +8590,8 @@ async function mikroYoreFaturaListesi(p) {
     ApiKey: API_KEY,
     KullaniciKodu: kullaniciKodu,
     Sifre: buildPasswordHash(sifre),
-    FirmaNo: Number(firmaNo) || 0,
-    SubeNo: Number(subeNo) || 0,
+    FirmaNo: firmaNo,
+    SubeNo: subeNo,
   };
 
   const girisUpstream = await fetch(API_LOGIN_URL, {
@@ -8545,111 +8636,260 @@ async function mikroYoreFaturaListesi(p) {
     };
   }
 
+  return {
+    basarili: true,
+    girisOk: true,
+    girisIstek,
+  };
+}
+
+/**
+ * Gelen fatura satırlarından benzersiz cari ünvan (marka) listesi.
+ * @param {Record<string, unknown>[]} tumListe
+ */
+function markalariListedenCikar(tumListe) {
+  /** @type {Map<string, { cariUnvan: string, adet: number, vergiKimlikNo: string }>} */
+  const map = new Map();
+  for (const x of tumListe || []) {
+    const u = String(x?.cariUnvan ?? "").trim();
+    if (!u) continue;
+    const cur = map.get(u) || {
+      cariUnvan: u,
+      adet: 0,
+      vergiKimlikNo: "",
+    };
+    cur.adet += 1;
+    if (!cur.vergiKimlikNo) {
+      cur.vergiKimlikNo = String(x?.vergiKimlikNo ?? "").trim();
+    }
+    map.set(u, cur);
+  }
+  const ham = [...map.values()].sort(
+    (a, b) =>
+      b.adet - a.adet ||
+      a.cariUnvan.localeCompare(b.cariUnvan, "tr", { sensitivity: "base" }),
+  );
+  return markalariKatalogaGoreFiltrele(ham);
+}
+
+/**
+ * Yalnızca katalogdaki markaları döner (Yöre Süt, Arifoğlu).
+ * @param {{ cariUnvan: string, adet: number, vergiKimlikNo?: string }[]} ham
+ */
+function markalariKatalogaGoreFiltrele(ham) {
+  /** @type {{ id: string, etiket: string, cariUnvan: string, adet: number, vergiKimlikNo: string }[]} */
+  const out = [];
+  for (const kat of MARKALAR_KATALOG) {
+    const eslesen = (ham || []).filter((m) =>
+      kat.esles(markaUnvanNormalize(m.cariUnvan)),
+    );
+    if (eslesen.length === 0) {
+      if (kat.id === "arifoglu") {
+        const benzer = (ham || [])
+          .filter((m) =>
+            /arif|oglu|oğlu|oğlü/i.test(String(m.cariUnvan || "")),
+          )
+          .slice(0, 8)
+          .map((m) => `${m.cariUnvan} (${m.adet})`);
+        console.warn(
+          "[ivmegida][markalar] Arifoğlu eşleşmedi. Benzer ünvanlar:",
+          benzer.length ? benzer.join(" | ") : "(yok)",
+          "| Toplam cari:",
+          (ham || []).length,
+        );
+      }
+      const varsayilan = String(kat.varsayilanCariUnvan || "").trim();
+      out.push({
+        id: kat.id,
+        etiket: kat.etiket,
+        /* Filtre katalog eslesmesi ile çalışır; etiket de kabul edilir */
+        cariUnvan: varsayilan || kat.etiket,
+        adet: 0,
+        vergiKimlikNo: "",
+      });
+      continue;
+    }
+    const adet = eslesen.reduce((s, m) => s + (Number(m.adet) || 0), 0);
+    const enIyi = [...eslesen].sort(
+      (a, b) => (Number(b.adet) || 0) - (Number(a.adet) || 0),
+    )[0];
+    out.push({
+      id: kat.id,
+      etiket: kat.etiket,
+      cariUnvan: String(enIyi.cariUnvan || "").trim(),
+      adet,
+      vergiKimlikNo: String(enIyi.vergiKimlikNo || "").trim(),
+    });
+  }
+  return out;
+}
+
+/**
+ * Mikro giriş + gelen faturalar; isteğe bağlı cari ünvan filtresi.
+ * `filtreCariUnvan` boşsa tüm liste (marka çıkarımı için); doluysa o markanın faturaları.
+ */
+async function mikroYoreFaturaListesi(p) {
+  const kullaniciKodu = String(p.kullaniciKodu ?? "");
+  const sifre = p.sifre ?? "";
+  const calismaYili = p.calismaYili ?? "2026";
+  const {
+    ilkTarih,
+    sonTarih,
+    gibFaturaNo = "",
+    vkNo = "",
+    index = 0,
+    size = 100,
+    firmaNo = 0,
+    subeNo = 0,
+  } = p;
+  const filtreCariUnvan = String(p.filtreCariUnvan ?? "").trim();
+
+  const giris = await mikroSadeceGiris({
+    kullaniciKodu,
+    sifre,
+    calismaYili,
+    firmaNo,
+    subeNo,
+  });
+  if (!giris.basarili) return giris;
+
   const cy = Number.parseInt(String(calismaYili), 10) || 2026;
   const ilk = (ilkTarih && String(ilkTarih).trim()) || `${cy}-01-02`;
   const son = (sonTarih && String(sonTarih).trim()) || todayYmd();
   const sifreHash = buildPasswordHash(sifre);
+  /** Mikro GelenFaturalarV2: Size ≤ 250 */
+  const sayfaBoyutu = Math.min(Math.max(Number(size) || 100, 1), 250);
+  const baslangicIndex = Math.max(0, Number(index) || 0);
+  const tumSayfalariCek = p.tumSayfalariCek !== false;
+  const maxSayfa = Math.min(Math.max(Number(p.maxSayfa) || 40, 1), 80);
 
-  const mikro = {
-    ApiKey: API_KEY,
-    CalismaYili: cy,
-    FirmaKodu: FIRMA_KODU,
-    KullaniciKodu: kullaniciKodu,
-    Sifre: sifreHash,
-    IlkTarih: ilk,
-    SonTarih: son,
-    GIBFaturaNo: String(gibFaturaNo || ""),
-    VKNo: String(vkNo || ""),
-    Index: Number(index) || 0,
-    Size: Math.min(Number(size) || 100, 500),
-  };
+  /** @type {Record<string, unknown>[]} */
+  let tumListe = [];
+  /** @type {Record<string, unknown> | null} */
+  let sonFaturaIstek = null;
+  /** @type {unknown} */
+  let sonFaturaYanit = null;
 
-  const faturaUpstream = await fetch(API_GELEN_FATURALAR_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify({ Mikro: mikro }),
-  });
-
-  const faturaText = await faturaUpstream.text();
-  let faturaData;
-  try {
-    faturaData = JSON.parse(faturaText);
-  } catch {
-    faturaData = { raw: faturaText };
-  }
-
-  const { ApiKey: _fk, ...faturaIstek } = mikro;
-
-  if (!faturaUpstream.ok) {
-    return {
-      basarili: false,
-      girisOk: true,
-      hata: "Gelen faturalar isteği başarısız (HTTP).",
-      girisIstek,
-      faturaIstek,
-      faturaYanit: faturaData,
+  for (let sayfa = 0; sayfa < (tumSayfalariCek ? maxSayfa : 1); sayfa++) {
+    const sayfaIndex = tumSayfalariCek ? sayfa : baslangicIndex;
+    const mikro = {
+      ApiKey: API_KEY,
+      CalismaYili: cy,
+      FirmaKodu: FIRMA_KODU,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: sifreHash,
+      IlkTarih: ilk,
+      SonTarih: son,
+      GIBFaturaNo: String(gibFaturaNo || ""),
+      VKNo: String(vkNo || ""),
+      Index: sayfaIndex,
+      Size: sayfaBoyutu,
     };
-  }
 
-  if (!mikroSatirBasarili(faturaData)) {
+    const faturaUpstream = await fetch(API_GELEN_FATURALAR_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ Mikro: mikro }),
+    });
+
+    const faturaText = await faturaUpstream.text();
+    let faturaData;
+    try {
+      faturaData = JSON.parse(faturaText);
+    } catch {
+      faturaData = { raw: faturaText };
+    }
+
+    const { ApiKey: _fk, ...faturaIstek } = mikro;
+    sonFaturaIstek = faturaIstek;
+    sonFaturaYanit = faturaData;
+    const girisIstek = giris.girisIstek;
+
+    if (!faturaUpstream.ok) {
+      return {
+        basarili: false,
+        girisOk: true,
+        hata: "Gelen faturalar isteği başarısız (HTTP).",
+        girisIstek,
+        faturaIstek,
+        faturaYanit: faturaData,
+      };
+    }
+
+    const parca = mikroListeyiAyikla(faturaData);
     const msg =
       faturaData?.result?.[0]?.ErrorMessage || "Fatura listesi alınamadı.";
-    return {
-      basarili: false,
-      girisOk: true,
-      hata: msg,
-      girisIstek,
-      faturaIstek,
-      faturaYanit: faturaData,
-    };
+    if (!mikroSatirBasarili(faturaData)) {
+      if (mikroListeBosMesajiMi(msg) || parca.length === 0) {
+        console.warn(
+          `[ivmegida][gelen-faturalar] boş sayfa (Index=${sayfaIndex}): ${String(msg).slice(0, 120)} — ${tumListe.length} kayıt korunuyor.`,
+        );
+        break;
+      }
+      return {
+        basarili: false,
+        girisOk: true,
+        hata: msg,
+        girisIstek,
+        faturaIstek,
+        faturaYanit: faturaData,
+      };
+    }
+
+    tumListe = tumListe.concat(parca);
+    if (!tumSayfalariCek || parca.length < sayfaBoyutu) break;
   }
 
-  const tumListe = mikroListeyiAyikla(faturaData);
-  const yore = tumListe.filter((x) => x.cariUnvan === YORE_CARI_UNVAN);
-  const yoreFaturalari = yore
-    .map((x) => ({
-      guid: String(x.guid ?? x.Guid ?? "").trim(),
-      faturaTipi: x.faturaTipi ?? "",
-      eFaturaID: x.eFaturaID ?? "",
-      faturaTuru: x.faturaTuru ?? "",
-      faturaDurumKodu: String(x.faturaDurumKodu ?? ""),
-      vergiKimlikNo: x.vergiKimlikNo ?? "",
-      cariUnvan: x.cariUnvan ?? "",
-    }));
+  const girisIstek = giris.girisIstek;
+  const secilen = filtreCariUnvan
+    ? tumListe.filter((x) =>
+        faturaFiltreCariUyuyorMu(
+          String(x.cariUnvan ?? ""),
+          filtreCariUnvan,
+        ),
+      )
+    : tumListe;
+  const yoreFaturalari = secilen.map((x) => ({
+    guid: String(x.guid ?? x.Guid ?? "").trim(),
+    faturaTipi: x.faturaTipi ?? "",
+    eFaturaID: x.eFaturaID ?? "",
+    faturaTuru: x.faturaTuru ?? "",
+    faturaDurumKodu: String(x.faturaDurumKodu ?? ""),
+    vergiKimlikNo: x.vergiKimlikNo ?? "",
+    cariUnvan: x.cariUnvan ?? "",
+  }));
+  const markalar = markalariListedenCikar(tumListe);
   return {
     basarili: true,
     girisOk: true,
-    filtreCariUnvan: YORE_CARI_UNVAN,
+    filtreCariUnvan: filtreCariUnvan || "",
     tarihAraligi: { ilk, son },
     toplamGelen: tumListe.length,
     yoreAdet: yoreFaturalari.length,
     yoreFaturalari,
+    markalar,
     girisIstek,
-    faturaIstek,
+    faturaIstek: sonFaturaIstek,
+    faturaYanit: sonFaturaYanit,
   };
 }
 
 app.post("/api/login", async (req, res) => {
   try {
     const body = req.body || {};
-    const sonuc = await mikroYoreFaturaListesi({
+    const sonuc = await mikroSadeceGiris({
       kullaniciKodu: body.kullaniciKodu ?? "SRV",
       sifre: body.sifre ?? "",
       calismaYili: body.calismaYili ?? "2026",
-      ilkTarih: body.ilkTarih,
-      sonTarih: body.sonTarih,
-      gibFaturaNo: body.gibFaturaNo,
-      vkNo: body.vkNo,
-      index: body.index,
-      size: body.size,
       firmaNo: body.firmaNo,
       subeNo: body.subeNo,
     });
     const veriTabani = String(body.veriTabani ?? "");
-    return res.status(200).json({ ...sonuc, veriTabani });
+    const { girisIstek: _gi, girisYanit: _gy, ...ozet } = sonuc;
+    return res.status(200).json({ ...ozet, veriTabani });
   } catch (err) {
     console.error(err);
     res.status(500).json({
@@ -8659,7 +8899,64 @@ app.post("/api/login", async (req, res) => {
   }
 });
 
-/** Oturumdaki kimlik bilgisiyle tarih aralığını değiştirip Yöre listesini yeniler */
+/**
+ * Tarih aralığındaki gelen faturalardan marka (cari ünvan) listesi.
+ */
+app.post("/api/markalar", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (body.sifre === undefined || body.sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    const sonuc = await mikroYoreFaturaListesi({
+      kullaniciKodu,
+      sifre: body.sifre,
+      calismaYili: body.calismaYili ?? "2026",
+      ilkTarih: body.ilkTarih,
+      sonTarih: body.sonTarih,
+      size: body.size ?? 250,
+      index: body.index ?? 0,
+      firmaNo: body.firmaNo,
+      subeNo: body.subeNo,
+      filtreCariUnvan: "",
+    });
+
+    if (!sonuc.basarili) {
+      return res.status(200).json({
+        basarili: false,
+        hata: sonuc.hata || "Marka listesi alınamadı.",
+        girisOk: sonuc.girisOk,
+      });
+    }
+
+    return res.json({
+      basarili: true,
+      tarihAraligi: sonuc.tarihAraligi,
+      toplamGelen: sonuc.toplamGelen,
+      markalar: sonuc.markalar || [],
+      varsayilanCariUnvan: YORE_CARI_UNVAN,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/** Oturumdaki kimlik bilgisiyle tarih aralığını değiştirip marka faturalarını yeniler */
 app.post("/api/yore-faturalar", async (req, res) => {
   try {
     const {
@@ -8668,6 +8965,7 @@ app.post("/api/yore-faturalar", async (req, res) => {
       calismaYili = "2026",
       ilkTarih,
       sonTarih,
+      filtreCariUnvan,
     } = req.body || {};
 
     if (!String(kullaniciKodu || "").trim()) {
@@ -8697,12 +8995,17 @@ app.post("/api/yore-faturalar", async (req, res) => {
       });
     }
 
+    const filtre =
+      String(filtreCariUnvan || "").trim() || YORE_CARI_UNVAN;
+
     const sonuc = await mikroYoreFaturaListesi({
       kullaniciKodu,
       sifre,
       calismaYili,
       ilkTarih: ilk,
       sonTarih: son,
+      filtreCariUnvan: filtre,
+      size: 250,
     });
 
     if (!sonuc.basarili) {
@@ -8713,7 +9016,7 @@ app.post("/api/yore-faturalar", async (req, res) => {
       });
     }
 
-    const { girisIstek: _gi, faturaIstek: _fi, ...ozet } = sonuc;
+    const { girisIstek: _gi, faturaIstek: _fi, markalar: _m, ...ozet } = sonuc;
     return res.json({ basarili: true, ...ozet });
   } catch (err) {
     console.error(err);

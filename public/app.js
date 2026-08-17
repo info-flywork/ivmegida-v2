@@ -4,6 +4,7 @@ const submitBtn = document.getElementById("submit-btn");
 
 const API_PORT = "3000";
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
+const AUTH_SESSION_KEY = "ivmegida_auth";
 
 function apiBaseUrl() {
   const { protocol, hostname, port } = window.location;
@@ -22,14 +23,14 @@ function loginUrl() {
   return `${base}/api/login`;
 }
 
-function yoreListesiSayfasi() {
-  return new URL("yore-faturalar.html", window.location.href).href;
+function markalarSayfasi() {
+  return new URL("markalar.html", window.location.href).href;
 }
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   out.hidden = false;
-  out.textContent = "Giriş ve fatura listesi alınıyor…";
+  out.textContent = "Giriş yapılıyor…";
   out.classList.remove("err");
   submitBtn.disabled = true;
 
@@ -51,40 +52,36 @@ form.addEventListener("submit", async (e) => {
 
     const girisBasarili = data?.girisOk === true || data?.basarili === true;
     if (girisBasarili) {
-      const rows = data.yoreFaturalari || [];
-      const kayit = {
-        v: 2,
-        filtreCariUnvan: data.filtreCariUnvan || "",
-        tarihAraligi: data.tarihAraligi || {},
-        yoreAdet: rows.length,
-        listeBilgiMesaji:
-          rows.length === 0 && typeof data.hata === "string"
-            ? data.hata
-            : "",
-        auth: {
-          kullaniciKodu: payload.kullaniciKodu,
-          sifre: payload.sifre,
-          calismaYili: payload.calismaYili,
-        },
-        kalemler: rows.map((x) => ({
-          guid: x.guid ?? "",
-          faturaTipi: x.faturaTipi ?? "",
-          eFaturaID: x.eFaturaID ?? "",
-          cariUnvan: x.cariUnvan ?? "",
-        })),
+      const auth = {
+        kullaniciKodu: payload.kullaniciKodu,
+        sifre: payload.sifre,
+        calismaYili: payload.calismaYili,
       };
       try {
-        sessionStorage.setItem(YORE_SESSION_KEY, JSON.stringify(kayit));
+        sessionStorage.setItem(
+          AUTH_SESSION_KEY,
+          JSON.stringify({
+            v: 1,
+            auth,
+            veriTabani: payload.veriTabani,
+          }),
+        );
+        /* Eski fatura oturumunu temizle — marka yeniden seçilecek */
+        sessionStorage.removeItem(YORE_SESSION_KEY);
+        sessionStorage.removeItem("ivmegida_yore_xml_kart_ozet");
       } catch (_) {
         out.classList.add("err");
         out.textContent =
-          "Liste tarayıcıya yazılamadı (depolama dolu veya kapalı).";
+          "Oturum tarayıcıya yazılamadı (depolama dolu veya kapalı).";
         return;
       }
-      window.location.assign(yoreListesiSayfasi());
+      window.location.assign(markalarSayfasi());
     } else {
       out.classList.add("err");
-      out.textContent = JSON.stringify(data, null, 2);
+      out.textContent =
+        typeof data?.hata === "string" && data.hata
+          ? data.hata
+          : JSON.stringify(data, null, 2);
     }
   } catch (err) {
     out.classList.add("err");
