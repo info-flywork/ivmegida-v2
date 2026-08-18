@@ -161,6 +161,20 @@ const getStmt = db.prepare(`
 SELECT * FROM fatura_arsiv WHERE kullanici_kodu = ? AND guid = ?
 `);
 
+const listeKabulEdilenTarihStmt = db.prepare(`
+SELECT guid, e_fatura_id, cari_unvan, fatura_tipi, issue_date_iso, sube_adi,
+       kalem_sayisi, kalemler_json, irsaliye_json, siparis_json, legal_monetary_json,
+       kaynak, irsaliye_guncelleme_sayisi, irsaliye_guncelleme_zaman, mikro_kabul_zaman,
+       olusturma_zaman, guncelleme_zaman, genis_detay_json
+FROM fatura_arsiv
+WHERE kullanici_kodu = ?
+  AND mikro_kabul_zaman IS NOT NULL
+  AND TRIM(CAST(mikro_kabul_zaman AS TEXT)) != ''
+  AND mikro_kabul_zaman >= ?
+  AND mikro_kabul_zaman < ?
+ORDER BY mikro_kabul_zaman ASC, e_fatura_id ASC
+`);
+
 const patchMetaStmt = db.prepare(`
 UPDATE fatura_arsiv SET irsaliye_guncelleme_sayisi = ?, irsaliye_guncelleme_zaman = ?, mikro_kabul_zaman = ?, guncelleme_zaman = ?
 WHERE kullanici_kodu = ? AND guid = ?
@@ -442,8 +456,10 @@ export function arsivSayimMikroKabul(kullaniciKodu) {
  * @param {string} kullaniciKodu
  * @param {string} guid
  */
-export function arsivGet(kullaniciKodu, guid) {
-  const row = getStmt.get(String(kullaniciKodu ?? "").trim(), String(guid ?? "").trim());
+/**
+ * @param {Record<string, unknown>} row
+ */
+function arsivSatiriNesneye(row) {
   if (!row) return null;
   /** @type {Record<string, unknown>} */
   const o = { ...row };
@@ -478,6 +494,31 @@ export function arsivGet(kullaniciKodu, guid) {
   delete o.legal_monetary_json;
   delete o.genis_detay_json;
   return o;
+}
+
+/**
+ * @param {string} kullaniciKodu
+ * @param {string} guid
+ */
+export function arsivGet(kullaniciKodu, guid) {
+  const row = getStmt.get(String(kullaniciKodu ?? "").trim(), String(guid ?? "").trim());
+  if (!row) return null;
+  return arsivSatiriNesneye(row);
+}
+
+/**
+ * Mikro kabul zamanı verilen UTC aralığındaki faturalar (XML gövdesi hariç).
+ * @param {string} kullaniciKodu
+ * @param {string} baslangicIso
+ * @param {string} bitisIso
+ */
+export function arsivListeKabulEdilenTarih(kullaniciKodu, baslangicIso, bitisIso) {
+  const kk = String(kullaniciKodu ?? "").trim();
+  const bas = String(baslangicIso ?? "").trim();
+  const bit = String(bitisIso ?? "").trim();
+  if (!kk || !bas || !bit) return [];
+  const rows = listeKabulEdilenTarihStmt.all(kk, bas, bit);
+  return rows.map((r) => arsivSatiriNesneye(r)).filter(Boolean);
 }
 
 /**

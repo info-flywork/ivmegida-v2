@@ -179,6 +179,16 @@
         cursor: not-allowed;
       }
 
+      .araclar input[type="date"] {
+        font-family: inherit;
+        font-size: 0.8125rem;
+        padding: 0.32rem 0.5rem;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+      }
+
       .btn-kucuk {
         padding: 0.28rem 0.55rem;
         font-size: 0.75rem;
@@ -427,7 +437,8 @@
           </h1>
           <p>
             Yerel arşivdeki işlenmiş faturalar. Soldan satır seçin veya PDF /
-            Kalemler ile sağda inceleyin.
+            Kalemler ile sağda inceleyin. Kabul edilen faturalar için gün gün
+            Excel raporu indirebilirsiniz.
           </p>
         </div>
       </header>
@@ -442,6 +453,13 @@
           </select>
         </label>
         <button type="button" class="btn btn-teal" id="yenile-btn">Yenile</button>
+        <label>
+          Rapor günü
+          <input type="date" id="rapor-gun" />
+        </label>
+        <button type="button" class="btn btn-teal" id="gunluk-excel-btn">
+          Günün Excel raporunu indir
+        </button>
         <p id="durum" class="durum" aria-live="polite"></p>
       </div>
 
@@ -526,6 +544,6 @@
         </section>
       </div>
     </div>
-    <script src="./gecmis-faturalar.js?v=202607270940"></script>
+    <script src="./gecmis-faturalar.js?v=202608171000"></script>
   </body>
 </html>

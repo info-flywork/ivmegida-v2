@@ -28,6 +28,12 @@ const raporPdfBtn = document.getElementById("rapor-pdf-indir");
 const raporCdnLink = /** @type {HTMLAnchorElement | null} */ (
   document.getElementById("rapor-cdn-link")
 );
+const raporGunEl = /** @type {HTMLInputElement | null} */ (
+  document.getElementById("rapor-gun")
+);
+const gunlukExcelBtn = /** @type {HTMLButtonElement | null} */ (
+  document.getElementById("gunluk-excel-btn")
+);
 
 /** @type {{ v?: number, auth?: { kullaniciKodu?: string, sifre?: string, calismaYili?: string | number } } | null} */
 let oturum = null;
@@ -635,14 +641,104 @@ async function listeYukle() {
       listeTbody.appendChild(tr);
     }
     void bekleyenRozetYenile();
+    void gunlukExcelOzetYenile();
   } catch (e) {
     durumYaz(e instanceof Error ? e.message : String(e), true);
     void bekleyenRozetYenile();
   }
 }
 
+function istanbulBugunYmd() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Istanbul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function raporGunDegeri() {
+  const v = String(raporGunEl?.value || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : istanbulBugunYmd();
+}
+
+async function gunlukExcelOzetYenile() {
+  if (!oturum?.auth?.kullaniciKodu || !gunlukExcelBtn) return;
+  try {
+    const u = new URL("/api/gunluk-kabul-excel", apiFetchOrigin());
+    u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
+    u.searchParams.set("tarih", raporGunDegeri());
+    u.searchParams.set("ozet", "1");
+    const r = await fetch(u.href);
+    const j = await r.json().catch(() => ({}));
+    const n = Number(j?.faturaSayisi);
+    const tarih = String(j?.tarih || raporGunDegeri());
+    if (j.basarili && Number.isFinite(n)) {
+      gunlukExcelBtn.title = `${tarih}: ${n} kabul edilen fatura`;
+    }
+  } catch {
+    /* sessiz */
+  }
+}
+
+async function gunlukExcelIndir() {
+  if (!oturum?.auth?.kullaniciKodu) {
+    durumYaz("Önce Yöre faturalar sayfasından giriş yapın.", true);
+    return;
+  }
+  const tarih = raporGunDegeri();
+  if (gunlukExcelBtn) gunlukExcelBtn.disabled = true;
+  durumYaz(`${tarih} kabul raporu hazırlanıyor…`);
+  try {
+    const u = new URL("/api/gunluk-kabul-excel", apiFetchOrigin());
+    u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
+    u.searchParams.set("tarih", tarih);
+    const r = await fetch(u.href);
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    if (
+      !r.ok ||
+      (!ct.includes("spreadsheetml") &&
+        !ct.includes("octet-stream") &&
+        !ct.includes("excel"))
+    ) {
+      let msg = "Excel alınamadı.";
+      try {
+        const j = await r.json();
+        if (typeof j.hata === "string" && j.hata) msg = j.hata;
+      } catch {
+        /* */
+      }
+      durumYaz(msg, true);
+      return;
+    }
+    const blob = await r.blob();
+    const ad =
+      r.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ||
+      `gunluk-kabul-raporu-${tarih}.xlsx`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = ad;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    const say = r.headers.get("x-fatura-sayisi");
+    durumYaz(
+      say != null
+        ? `${tarih} Excel indirildi (${say} fatura).`
+        : `${tarih} Excel indirildi.`,
+    );
+  } catch (e) {
+    durumYaz(e instanceof Error ? e.message : String(e), true);
+  } finally {
+    if (gunlukExcelBtn) gunlukExcelBtn.disabled = false;
+  }
+}
+
 function baslat() {
   oturum = oturumYukle();
+  if (raporGunEl && !raporGunEl.value) raporGunEl.value = istanbulBugunYmd();
   if (!oturum) {
     durumYaz(
       "Oturum yok. Önce Yöre faturalar sayfasından giriş yapın.",
@@ -650,6 +746,8 @@ function baslat() {
     );
     if (yenileBtn) yenileBtn.disabled = true;
     if (filtreKabul) filtreKabul.disabled = true;
+    if (gunlukExcelBtn) gunlukExcelBtn.disabled = true;
+    if (raporGunEl) raporGunEl.disabled = true;
     return;
   }
   void listeYukle();
@@ -660,5 +758,9 @@ if (filtreKabul)
   filtreKabul.addEventListener("change", () => void listeYukle());
 if (detayKapat) detayKapat.addEventListener("click", () => detayTemizle());
 if (raporPdfBtn) raporPdfBtn.addEventListener("click", () => void raporuPdfIndir());
+if (gunlukExcelBtn)
+  gunlukExcelBtn.addEventListener("click", () => void gunlukExcelIndir());
+if (raporGunEl)
+  raporGunEl.addEventListener("change", () => void gunlukExcelOzetYenile());
 
 baslat();

@@ -15,7 +15,15 @@ import {
   arsivSayimMikroKabul,
   arsivUpsert,
   kabulEvrakKaydet,
+  arsivListeKabulEdilenTarih,
 } from "./faturaArsivDb.mjs";
+import {
+  gunlukExcelBunnyYolu,
+  gunlukExcelDosyaAdi,
+  gunlukKabulExcelBuffer,
+  istanbulGunUtcAralik,
+  istanbulYmd,
+} from "./gunlukKabulRaporu.mjs";
 import {
   stokKartDbAktifMi,
   stokKartDbYapilandirildiMi,
@@ -170,6 +178,69 @@ async function bunnyTextYukle(pathInZone, text, contentType = "text/plain; chars
     const t = await r.text().catch(() => "");
     throw new Error(`Bunny yükleme hatası (${r.status}): ${String(t || r.statusText).slice(0, 260)}`);
   }
+}
+
+async function bunnyBufferYukle(pathInZone, buffer, contentType) {
+  if (!BUNNY_STORAGE_ZONE || !BUNNY_STORAGE_PASSWORD) {
+    throw new Error(
+      "Bunny CDN ayarı eksik. BUNNY_STORAGE_ZONE ve BUNNY_STORAGE_PASSWORD tanımlayın.",
+    );
+  }
+  const r = await fetch(bunnyStorageUrl(pathInZone), {
+    method: "PUT",
+    headers: {
+      AccessKey: BUNNY_STORAGE_PASSWORD,
+      "Content-Type": contentType,
+    },
+    body: buffer,
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => "");
+    throw new Error(`Bunny yükleme hatası (${r.status}): ${String(t || r.statusText).slice(0, 260)}`);
+  }
+}
+
+/**
+ * Belirtilen İstanbul günündeki kabul edilen faturalardan Excel üretir.
+ * @param {string} kullaniciKodu
+ * @param {string} [tarihYmd]
+ */
+async function gunlukKabulExcelUret(kullaniciKodu, tarihYmd) {
+  const kk = String(kullaniciKodu ?? "").trim();
+  const ymd = String(tarihYmd ?? "").trim() || istanbulYmd();
+  const { startIso, endIso } = istanbulGunUtcAralik(ymd);
+  const faturalar = arsivListeKabulEdilenTarih(kk, startIso, endIso);
+  const buffer = await gunlukKabulExcelBuffer({
+    tarihYmd: ymd,
+    kullaniciKodu: kk,
+    faturalar,
+  });
+  return { ymd, faturaSayisi: faturalar.length, buffer };
+}
+
+/**
+ * Günlük Excel'i Bunny'ye yazar; CDN ayarı yoksa sessizce atlar.
+ * @param {string} kullaniciKodu
+ * @param {string} [tarihYmd]
+ */
+async function gunlukKabulExcelBunnyGuncelle(kullaniciKodu, tarihYmd) {
+  if (!BUNNY_STORAGE_ZONE || !BUNNY_STORAGE_PASSWORD) return null;
+  const { ymd, faturaSayisi, buffer } = await gunlukKabulExcelUret(
+    kullaniciKodu,
+    tarihYmd,
+  );
+  const yol = gunlukExcelBunnyYolu(kullaniciKodu, ymd);
+  await bunnyBufferYukle(
+    yol,
+    buffer,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  );
+  return {
+    ymd,
+    faturaSayisi,
+    path: yol,
+    url: bunnyPublicUrl(yol),
+  };
 }
 
 /** Mikro GelenFaturalarKabulV2 — güncellenen gelen faturayı kabul (EBelge UUID listesi) */
@@ -8464,6 +8535,12 @@ app.post("/api/kabul-rapor-kaydet", async (req, res) => {
     await bunnyTextYukle(txtPath, guvenliRapor, "text/plain; charset=utf-8");
     await bunnyTextYukle(htmlPath, htmlGovde, "text/html; charset=utf-8");
 
+    const raporYapiHam = b.raporYapi ?? b.yapi ?? null;
+    const raporYapi =
+      raporYapiHam && typeof raporYapiHam === "object" && !Array.isArray(raporYapiHam)
+        ? raporYapiHam
+        : null;
+
     const rapor = {
       tur: "kabul_ozeti",
       baslik: raporBaslik,
@@ -8477,6 +8554,7 @@ app.post("/api/kabul-rapor-kaydet", async (req, res) => {
         htmlUrl: bunnyPublicUrl(htmlPath),
       },
       metin: guvenliRapor,
+      ...(raporYapi ? { yapi: raporYapi } : {}),
     };
 
     arsivUpsert({
@@ -8488,16 +8566,80 @@ app.post("/api/kabul-rapor-kaydet", async (req, res) => {
       },
     });
 
+    let gunlukExcel = null;
+    try {
+      gunlukExcel = await gunlukKabulExcelBunnyGuncelle(kk, istanbulYmd(now));
+    } catch (excelErr) {
+      console.warn(
+        "[ivmegida][kabul-rapor] günlük excel:",
+        excelErr instanceof Error ? excelErr.message : String(excelErr ?? ""),
+      );
+    }
+
     console.log(
-      `[ivmegida][kabul-rapor] kaydedildi: guid=${guid.slice(0, 8)}… html=${rapor.bunny.htmlUrl}`,
+      `[ivmegida][kabul-rapor] kaydedildi: guid=${guid.slice(0, 8)}… html=${rapor.bunny.htmlUrl}` +
+        (gunlukExcel?.url ? ` gunluk=${gunlukExcel.url}` : ""),
     );
 
     return res.json({
       basarili: true,
       rapor,
+      gunlukExcel,
     });
   } catch (err) {
     console.error("[ivmegida][kabul-rapor-kaydet]", err);
+    return res.status(500).json({
+      basarili: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
+    });
+  }
+});
+
+/**
+ * Gün içinde kabul edilen faturaların Excel raporu.
+ * Query: kullaniciKodu, tarih=YYYY-MM-DD (İstanbul), ozet=1 (yalnızca sayı).
+ */
+app.get("/api/gunluk-kabul-excel", async (req, res) => {
+  try {
+    const kk = String(req.query.kullaniciKodu ?? "").trim();
+    if (!kk) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "kullaniciKodu sorgu parametresi zorunludur.",
+      });
+    }
+    const tarihHam = String(req.query.tarih ?? "").trim();
+    const ymd = tarihHam || istanbulYmd();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "tarih YYYY-MM-DD olmalı.",
+      });
+    }
+    const { startIso, endIso } = istanbulGunUtcAralik(ymd);
+    const faturalar = arsivListeKabulEdilenTarih(kk, startIso, endIso);
+    if (String(req.query.ozet ?? "").trim() === "1") {
+      return res.json({
+        basarili: true,
+        tarih: ymd,
+        faturaSayisi: faturalar.length,
+      });
+    }
+    const buffer = await gunlukKabulExcelBuffer({
+      tarihYmd: ymd,
+      kullaniciKodu: kk,
+      faturalar,
+    });
+    const ad = gunlukExcelDosyaAdi(ymd);
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader("Content-Disposition", `attachment; filename="${ad}"`);
+    res.setHeader("X-Fatura-Sayisi", String(faturalar.length));
+    return res.send(buffer);
+  } catch (err) {
+    console.error("[ivmegida][gunluk-kabul-excel]", err);
     return res.status(500).json({
       basarili: false,
       hata: err instanceof Error ? err.message : String(err ?? ""),

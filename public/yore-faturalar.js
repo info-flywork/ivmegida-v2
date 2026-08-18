@@ -4,7 +4,7 @@ const YORE_XML_OZET_SESSION_KEY = "ivmegida_yore_xml_kart_ozet";
 /** Günlük stok senkronunun bugün denendiği (YYYY-MM-DD). */
 const STOK_GUNLUK_DENENDI_KEY = "ivmegida_stok_gunluk_denendi";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-08-09-marka-secim";
+const YORE_FATURALAR_JS_SURUM = "2026-08-17-gunluk-excel";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -1562,28 +1562,120 @@ function kabulRaporDetaylariCikar(adimlarHam) {
     .map((x) => String(x ?? "").trim())
     .filter(Boolean);
 
-  /** @type {{ satirNo: number, urunStok: string, alanlar: string }[]} */
-  const guncelleme = [];
-  /** @type {Set<string>} */
-  const guncellemeSet = new Set();
+  /** @type {Map<number, {
+   *   satirNo: number,
+   *   urunStok: string,
+   *   alanlar: string,
+   *   stokEski: string,
+   *   stokYeni: string,
+   *   miktarEski: string,
+   *   miktarYeni: string,
+   *   tutarEski: string,
+   *   tutarYeni: string,
+   *   birimFiyatEski: string,
+   *   birimFiyatYeni: string,
+   *   vergiEski: string,
+   *   vergiYeni: string,
+   * }>} */
+  const guncMap = new Map();
 
   /** @type {{ satirNo: number, evrak: string, stok: string, miktar: string, satirNoMikro: string, tutar: string, birimFiyat: string, vergi: string, tarih: string }[]} */
   const ekleme = [];
   /** @type {Set<string>} */
   const eklemeSet = new Set();
 
+  /**
+   * @param {number} sn
+   */
+  function guncAl(sn) {
+    const cur = guncMap.get(sn) || {
+      satirNo: sn,
+      urunStok: "",
+      alanlar: "",
+      stokEski: "",
+      stokYeni: "",
+      miktarEski: "",
+      miktarYeni: "",
+      tutarEski: "",
+      tutarYeni: "",
+      birimFiyatEski: "",
+      birimFiyatYeni: "",
+      vergiEski: "",
+      vergiYeni: "",
+    };
+    guncMap.set(sn, cur);
+    return cur;
+  }
+
   for (const a of adimlar) {
     let m = a.match(
+      /^Satır\s+(\d+)\s+karşılaştırma:\s*stok Xml«([^»]*)»\/Mikro«([^»]*)»=([^;]+);\s*miktar\s+([^/]+)\/([^=]+)=([^;]+);\s*tutar\s+([^/]+)\/([^=]+)=([^;]+);\s*bf\s+([^/]+)\/([^=]+)=([^;]+);\s*vergi\s+([^/]+)\/([^=]+)=([^;.]+)/i,
+    );
+    if (m) {
+      const sn = Number(m[1]) || 0;
+      const stokFark = /fark/i.test(m[4]);
+      const miktarFark = /fark/i.test(m[7]);
+      const tutarFark = /fark/i.test(m[10]);
+      const bfFark = /fark/i.test(m[13]);
+      const vergiFark = /fark/i.test(m[16]);
+      if (stokFark || miktarFark || tutarFark || bfFark || vergiFark) {
+        const cur = guncAl(sn);
+        if (stokFark) {
+          cur.stokEski = String(m[3] || "").trim() || cur.stokEski;
+          cur.stokYeni = String(m[2] || "").trim() || cur.stokYeni;
+        }
+        if (miktarFark) {
+          cur.miktarEski = String(m[6] || "").trim() || cur.miktarEski;
+          cur.miktarYeni = String(m[5] || "").trim() || cur.miktarYeni;
+        }
+        if (tutarFark) {
+          cur.tutarEski = String(m[9] || "").trim() || cur.tutarEski;
+          cur.tutarYeni = String(m[8] || "").trim() || cur.tutarYeni;
+        }
+        if (bfFark) {
+          cur.birimFiyatEski = String(m[12] || "").trim() || cur.birimFiyatEski;
+          cur.birimFiyatYeni = String(m[11] || "").trim() || cur.birimFiyatYeni;
+        }
+        if (vergiFark) {
+          cur.vergiEski = String(m[15] || "").trim() || cur.vergiEski;
+          cur.vergiYeni = String(m[14] || "").trim() || cur.vergiYeni;
+        }
+      }
+      continue;
+    }
+
+    m = a.match(
       /^Satır\s+(\d+)\/\d+:\s*«([^»]*)»\s*XML kaynak düzeltme\s*—\s*(.+)\.$/i,
     );
     if (m) {
       const sn = Number(m[1]) || 0;
       const urunStok = String(m[2] || "").trim() || "—";
       const alanlar = String(m[3] || "").trim();
-      const anahtar = `${sn}|${urunStok}|${alanlar}`;
-      if (!guncellemeSet.has(anahtar) && alanlar) {
-        guncellemeSet.add(anahtar);
-        guncelleme.push({ satirNo: sn, urunStok, alanlar });
+      const cur = guncAl(sn);
+      if (!cur.urunStok) cur.urunStok = urunStok;
+      if (!cur.stokYeni) cur.stokYeni = urunStok;
+      if (alanlar) {
+        cur.alanlar = [cur.alanlar, alanlar].filter(Boolean).join("; ");
+        const st = alanlar.match(/stok\s*«([^»]*)»\s*→\s*«([^»]*)»/i);
+        if (st) {
+          cur.stokEski = String(st[1] || "").trim() || cur.stokEski;
+          cur.stokYeni = String(st[2] || "").trim() || cur.stokYeni;
+        }
+        const tut = alanlar.match(/tutar\s+([^\s→;]+)\s*→\s*([^\s;]+)/i);
+        if (tut) {
+          cur.tutarEski = String(tut[1] || "").trim() || cur.tutarEski;
+          cur.tutarYeni = String(tut[2] || "").trim() || cur.tutarYeni;
+        }
+        const bf = alanlar.match(/\bbf\s+([^\s→;]+)\s*→\s*([^\s;]+)/i);
+        if (bf) {
+          cur.birimFiyatEski = String(bf[1] || "").trim() || cur.birimFiyatEski;
+          cur.birimFiyatYeni = String(bf[2] || "").trim() || cur.birimFiyatYeni;
+        }
+        const vg = alanlar.match(/vergi\s+([^\s→;]+)\s*→\s*([^\s;]+)/i);
+        if (vg) {
+          cur.vergiEski = String(vg[1] || "").trim() || cur.vergiEski;
+          cur.vergiYeni = String(vg[2] || "").trim() || cur.vergiYeni;
+        }
       }
       continue;
     }
@@ -1619,7 +1711,127 @@ function kabulRaporDetaylariCikar(adimlarHam) {
     }
   }
 
+  const guncelleme = [...guncMap.values()].filter(
+    (g) =>
+      g.alanlar ||
+      g.stokEski ||
+      g.miktarEski ||
+      g.tutarEski ||
+      g.birimFiyatEski ||
+      g.vergiEski,
+  );
   return { guncelleme, ekleme };
+}
+
+/**
+ * Günlük Excel için yapısal kabul özeti.
+ * @param {Record<string, unknown>} sonuc
+ */
+function kabulRaporYapisiOlustur(sonuc) {
+  const oz =
+    sonuc?.kabulOzeti && typeof sonuc.kabulOzeti === "object"
+      ? /** @type {Record<string, unknown>} */ (sonuc.kabulOzeti)
+      : {};
+  const as =
+    sonuc?.asamalar && typeof sonuc.asamalar === "object"
+      ? /** @type {Record<string, { durum?: string, mesaj?: string }>} */ (
+        sonuc.asamalar
+      )
+      : {};
+  const adimlar = Array.isArray(sonuc?.islemAdimlari) ? sonuc.islemAdimlari : [];
+  const detaylar = kabulRaporDetaylariCikar(adimlar);
+  const irSatirlar = Array.isArray(sonuc?.irsaliyeSatirOzeti)
+    ? /** @type {Record<string, unknown>[]} */ (sonuc.irsaliyeSatirOzeti)
+    : Array.isArray(oz.irsaliyeSatirOzeti)
+      ? /** @type {Record<string, unknown>[]} */ (oz.irsaliyeSatirOzeti)
+      : [];
+  const stokListe = Array.isArray(sonuc?.stokKartlariEklenen)
+    ? sonuc.stokKartlariEklenen
+    : Array.isArray(oz.stokKartlariEklenen)
+      ? oz.stokKartlariEklenen
+      : [];
+
+  /** @type {Map<number, Record<string, unknown>>} */
+  const guncMap = new Map();
+  for (const d of detaylar.guncelleme) {
+    guncMap.set(d.satirNo, { ...d, urun: d.urunStok });
+  }
+  for (const r of irSatirlar) {
+    const durum = String(r.irsaliyeDurum || "");
+    if (durum !== "guncellendi" && durum !== "stok_guncellendi") continue;
+    const sn = Number(r.satirNo) || 0;
+    const cur = guncMap.get(sn) || { satirNo: sn };
+    if (!cur.urun) cur.urun = String(r.urun || "").trim();
+    if (!cur.stokYeni) cur.stokYeni = String(r.stokKodu || "").trim();
+    if (!cur.stokEski) cur.stokEski = String(r.mikroStokKodu || "").trim();
+    if (cur.miktarYeni == null || cur.miktarYeni === "") {
+      cur.miktarYeni = r.miktar != null ? String(r.miktar) : "";
+    }
+    if (cur.miktarEski == null || cur.miktarEski === "") {
+      cur.miktarEski = r.mikroMiktar != null ? String(r.mikroMiktar) : "";
+    }
+    if (cur.tutarYeni == null || cur.tutarYeni === "") {
+      cur.tutarYeni = r.faturaTutarHaric != null ? String(r.faturaTutarHaric) : "";
+    }
+    if (cur.tutarEski == null || cur.tutarEski === "") {
+      cur.tutarEski = r.mikroTutar != null ? String(r.mikroTutar) : "";
+    }
+    if (cur.birimFiyatYeni == null || cur.birimFiyatYeni === "") {
+      cur.birimFiyatYeni =
+        r.faturaBirimFiyat != null ? String(r.faturaBirimFiyat) : "";
+    }
+    if (cur.birimFiyatEski == null || cur.birimFiyatEski === "") {
+      cur.birimFiyatEski =
+        r.mikroBirimFiyat != null ? String(r.mikroBirimFiyat) : "";
+    }
+    if (cur.vergiYeni == null || cur.vergiYeni === "") {
+      cur.vergiYeni = r.faturaVergi != null ? String(r.faturaVergi) : "";
+    }
+    if (cur.vergiEski == null || cur.vergiEski === "") {
+      cur.vergiEski = r.mikroVergi != null ? String(r.mikroVergi) : "";
+    }
+    guncMap.set(sn, cur);
+  }
+
+  const urunBySatir = new Map();
+  for (const r of irSatirlar) {
+    const sn = Number(r.satirNo) || 0;
+    if (sn && r.urun) urunBySatir.set(sn, String(r.urun).trim());
+  }
+  const eklenenSatirlar = detaylar.ekleme.map((e) => ({
+    ...e,
+    urun: urunBySatir.get(e.satirNo) || "",
+  }));
+
+  const fve = sonuc?.faturaVeEvrak || oz.faturaVeEvrak;
+  const mikroIc = sonuc?.mikroIcEvrak || oz.mikroIcEvrak;
+  const guid = String(sonuc?.guid || "").trim();
+
+  return {
+    faturaNo: String(sonuc?.eFaturaID || "").trim(),
+    guid,
+    cari: String(sonuc?.cariUnvan || "").trim(),
+    sube: String(sonuc?.subeAdi || "").trim(),
+    faturaTipi: String(sonuc?.faturaTipi || "").trim(),
+    kabulZamani: new Date().toISOString(),
+    irsaliyeNolar: irsaliyeNoListesiXmlden(guid),
+    evrak:
+      fve && typeof fve === "object" && !Array.isArray(fve) ? fve : null,
+    mikroIcEvrak:
+      mikroIc && typeof mikroIc === "object" && !Array.isArray(mikroIc)
+        ? mikroIc
+        : null,
+    asamalar: {
+      irsaliye: as.irsaliye || null,
+      evrak: as.evrak || null,
+      gibKabul: as.gibKabul || null,
+    },
+    guncellenenSatirlar: [...guncMap.values()],
+    eklenenSatirlar,
+    yeniStokKartlari: stokListe,
+    islemAdimlari: adimlar,
+    irsaliyeSatirOzeti: irSatirlar,
+  };
 }
 
 /**
@@ -1660,17 +1872,22 @@ function kabulRaporMetniOlustur(sonuc) {
   const detaylar = kabulRaporDetaylariCikar(adimlar);
 
   const irGuncellenen = irSatirlar.filter(
-    (r) => String(r.irsaliyeDurum || "") === "guncellendi",
+    (r) => {
+      const d = String(r.irsaliyeDurum || "");
+      return d === "guncellendi" || d === "stok_guncellendi";
+    },
   );
   const irZatenDogru = irSatirlar.filter(
     (r) => String(r.irsaliyeDurum || "") === "zaten_dogru",
   );
+  const irNolar = irsaliyeNoListesiXmlden(String(sonuc?.guid || "").trim());
 
   /** @type {string[]} */
   const satirlar = [
     "FATURA KABUL RAPORU",
     `Tarih: ${tarih}`,
     `e-Fatura no: ${String(sonuc?.eFaturaID || "").trim() || "—"}`,
+    `İrsaliye no: ${irNolar.length ? irNolar.join(", ") : "—"}`,
     `Cari: ${String(sonuc?.cariUnvan || "").trim() || "—"}`,
     `Şube: ${String(sonuc?.subeAdi || "").trim() || "—"}`,
     `Fatura tipi: ${String(sonuc?.faturaTipi || "").trim() || "—"}`,
@@ -1809,6 +2026,7 @@ async function kabulRaporunuKaliciKaydet(sonuc) {
       `[ivmegida][kabul-rapor] başlatıldı: ${String(sonuc.guid).slice(0, 8)}… / ${String(sonuc.eFaturaID || "—")}`,
     );
     const raporMetin = kabulRaporMetniOlustur(sonuc);
+    const raporYapi = kabulRaporYapisiOlustur(sonuc);
     const r = await fetch(kabulRaporKaydetApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1818,6 +2036,7 @@ async function kabulRaporunuKaliciKaydet(sonuc) {
         eFaturaID: sonuc.eFaturaID,
         raporBaslik: `Fatura kabul raporu — ${sonuc.eFaturaID || sonuc.guid}`,
         raporMetin,
+        raporYapi,
       }),
     });
     if (!r.ok) {
@@ -14043,6 +14262,11 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
           mikroBirimFiyat: mikroMevcutFiyat ?? null,
           faturaBirimFiyat: faturaHedef?.birimFiyat ?? null,
           faturaTutarHaric: faturaHedef?.tutarHaric ?? null,
+          mikroStokKodu: mikroMevcutStok || "",
+          mikroMiktar: mikroMevcutMiktar ?? null,
+          mikroTutar: mikroMevcutTutar ?? null,
+          mikroVergi: mikroMevcutVergi ?? null,
+          faturaVergi: vergiHedef ?? null,
           ...(mikroGuid ? { sth_Guid: mikroGuid } : {}),
         });
         basari++;
@@ -14273,12 +14497,14 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         urun: String(k.urun || "").trim() || "—",
         kdvYuzde: satirKdvYuzdeCoz(k, 1),
         irsaliyeDurum: stokGuncellenecek ? "stok_guncellendi" : "guncellendi",
-        mikroBirimFiyat:
-          xmlDegerGuncellenecek && faturaHedef
-            ? faturaHedef.birimFiyat
-            : (mikroMevcutFiyat ?? null),
+        mikroBirimFiyat: mikroMevcutFiyat ?? null,
         faturaBirimFiyat: faturaHedef?.birimFiyat ?? null,
         faturaTutarHaric: faturaHedef?.tutarHaric ?? null,
+        mikroStokKodu: mikroMevcutStok || "",
+        mikroMiktar: mikroMevcutMiktar ?? null,
+        mikroTutar: mikroMevcutTutar ?? null,
+        mikroVergi: mikroMevcutVergi ?? null,
+        faturaVergi: vergiHedef ?? null,
         ...(mikroGuid ? { sth_Guid: mikroGuid } : {}),
       });
 
