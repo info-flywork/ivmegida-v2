@@ -641,6 +641,84 @@
           0 0 0 1px rgba(255, 255, 255, 0.26) inset;
       }
 
+      .btn-mikro-jump-yeniden {
+        background: linear-gradient(180deg, #fff7ed, #ffedd5);
+        border-color: #fb923c;
+        color: #9a3412;
+      }
+
+      .btn-mikro-jump-yeniden:hover:not(:disabled) {
+        background: linear-gradient(180deg, #ffedd5, #fed7aa);
+        border-color: #f97316;
+        color: #7c2d12;
+      }
+
+      .btn-mikro-jump-yeniden:focus-visible {
+        outline: 2px solid #ea580c;
+        outline-offset: 2px;
+      }
+
+      #jump-baglama-yeniden-modal .cari-modal-panel {
+        width: min(96vw, 560px);
+        height: auto;
+        max-height: min(88vh, 640px);
+      }
+
+      .jump-yeniden-liste {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 0.35rem;
+        overflow: auto;
+        max-height: min(48vh, 360px);
+      }
+
+      .jump-yeniden-satir {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0.55rem;
+        align-items: start;
+        padding: 0.55rem 0.65rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: #fff;
+      }
+
+      .jump-yeniden-satir:has(input:checked) {
+        border-color: #fdba74;
+        background: #fff7ed;
+      }
+
+      .jump-yeniden-satir input {
+        margin-top: 0.15rem;
+      }
+
+      .jump-yeniden-no {
+        font-weight: 700;
+        font-size: 0.875rem;
+        word-break: break-all;
+      }
+
+      .jump-yeniden-meta {
+        margin: 0.15rem 0 0;
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+
+      .jump-yeniden-arac {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        justify-content: flex-end;
+        margin-top: 0.85rem;
+      }
+
+      .jump-yeniden-arac .btn-cari-modal-ikincil,
+      .jump-yeniden-arac .btn-stok-kaydet-onayla {
+        min-width: 7rem;
+      }
+
       .filtre-arac {
         position: relative;
         margin-bottom: 1.15rem;
@@ -2093,6 +2171,35 @@
         color: var(--teal);
       }
 
+      .cari-modal-bar-aksiyonlar {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-shrink: 0;
+      }
+
+      #kabul-ozet-rapor-indir {
+        padding: 0.45rem 1rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid #0f766e;
+        background: #0f766e;
+        color: #fff;
+        font-family: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      #kabul-ozet-rapor-indir:hover:not(:disabled) {
+        background: #0d9488;
+        border-color: #0d9488;
+      }
+
+      #kabul-ozet-rapor-indir:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
       .cari-modal-body {
         flex: 1;
         min-height: 0;
@@ -2917,6 +3024,230 @@
         font-size: 0.76rem;
       }
 
+      #stok-kaydet-onay-modal,
+      #irsaliye-kaydet-onay-modal {
+        z-index: 1060;
+      }
+
+      /* Kabul işlemi ilerleme + UI kilidi */
+      #kabul-ilerleme-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 1050;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+      }
+
+      #kabul-ilerleme-overlay[hidden] {
+        display: none !important;
+      }
+
+      .kabul-ilerleme-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.62);
+        backdrop-filter: blur(5px);
+      }
+
+      .kabul-ilerleme-panel {
+        position: relative;
+        z-index: 1;
+        width: min(96vw, 520px);
+        max-height: min(88vh, 640px);
+        display: flex;
+        flex-direction: column;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-lg);
+        overflow: hidden;
+      }
+
+      .kabul-ilerleme-baslik {
+        margin: 0;
+        padding: 0.9rem 1rem 0.35rem;
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: var(--teal);
+      }
+
+      .kabul-ilerleme-alt {
+        margin: 0;
+        padding: 0 1rem 0.75rem;
+        font-size: 0.82rem;
+        color: var(--muted);
+        line-height: 1.4;
+      }
+
+      .kabul-ilerleme-bar-wrap {
+        margin: 0 1rem 0.85rem;
+        height: 0.55rem;
+        border-radius: 999px;
+        background: #e2e8f0;
+        overflow: hidden;
+      }
+
+      .kabul-ilerleme-bar {
+        height: 100%;
+        width: 0%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #0f766e, #14b8a6);
+        transition: width 0.25s ease;
+      }
+
+      .kabul-ilerleme-aktif {
+        margin: 0 1rem 0.75rem;
+        padding: 0.7rem 0.8rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid #99f6e4;
+        background: #f0fdfa;
+      }
+
+      .kabul-ilerleme-aktif-no {
+        margin: 0 0 0.45rem;
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: var(--text);
+        word-break: break-word;
+      }
+
+      .kabul-ilerleme-asamalar {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 0.28rem;
+      }
+
+      .kabul-ilerleme-asamalar li {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.8rem;
+        color: #64748b;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="aktif"] {
+        color: #0f766e;
+        font-weight: 700;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="tamam"] {
+        color: #15803d;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="hata"] {
+        color: #b91c1c;
+        font-weight: 700;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="atlandi"] {
+        color: #94a3b8;
+      }
+
+      .kabul-ilerleme-asama-nokta {
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 999px;
+        background: #cbd5e1;
+        flex-shrink: 0;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="aktif"] .kabul-ilerleme-asama-nokta {
+        background: #14b8a6;
+        box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.25);
+        animation: kabul-ilerleme-nabiz 1.1s ease infinite;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="tamam"] .kabul-ilerleme-asama-nokta {
+        background: #16a34a;
+      }
+
+      .kabul-ilerleme-asamalar li[data-durum="hata"] .kabul-ilerleme-asama-nokta {
+        background: #dc2626;
+      }
+
+      @keyframes kabul-ilerleme-nabiz {
+        0%,
+        100% {
+          box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.2);
+        }
+        50% {
+          box-shadow: 0 0 0 5px rgba(20, 184, 166, 0.12);
+        }
+      }
+
+      .kabul-ilerleme-liste-baslik {
+        margin: 0;
+        padding: 0.55rem 1rem 0.35rem;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+        border-top: 1px solid var(--border);
+      }
+
+      .kabul-ilerleme-liste {
+        margin: 0;
+        padding: 0 0.65rem 0.85rem;
+        list-style: none;
+        overflow: auto;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .kabul-ilerleme-liste li {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 0.45rem;
+        align-items: baseline;
+        padding: 0.4rem 0.4rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.8rem;
+      }
+
+      .kabul-ilerleme-liste li[data-durum="aktif"] {
+        background: #ecfdf5;
+      }
+
+      .kabul-ilerleme-liste li[data-durum="tamam"] {
+        color: #166534;
+      }
+
+      .kabul-ilerleme-liste li[data-durum="hata"] {
+        color: #991b1b;
+        background: #fef2f2;
+      }
+
+      .kabul-ilerleme-liste li[data-durum="ertelendi"] {
+        color: #92400e;
+      }
+
+      .kabul-ilerleme-liste-sira {
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+        font-weight: 600;
+        font-size: 0.72rem;
+      }
+
+      .kabul-ilerleme-liste-no {
+        font-weight: 600;
+        word-break: break-word;
+      }
+
+      .kabul-ilerleme-liste-durum {
+        font-size: 0.72rem;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      body.kabul-islem-kilitli {
+        overflow: hidden;
+      }
+
       /* İvme sohbet paneli */
       .asistan-fab {
         position: fixed;
@@ -3411,6 +3742,16 @@
             >
               <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">🖨</span>
               Tümünün faturasını yazdır
+            </button>
+            <button
+              type="button"
+              class="btn-mikro-toplu-onay btn-mikro-jump-yeniden"
+              id="grid-jump-baglama-yeniden"
+              disabled
+              title="Son kabul edilen faturalar için Mikro Jump bağlama akışını yeniden başlatır"
+            >
+              <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">↻</span>
+              Jump bağlamayı yeniden başlat
             </button>
           </div>
         </div>
@@ -3967,6 +4308,103 @@
       </div>
     </div>
 
+    <div id="jump-baglama-yeniden-modal" class="cari-modal" hidden>
+      <div
+        class="cari-modal-backdrop"
+        id="jump-baglama-yeniden-backdrop"
+      ></div>
+      <div
+        class="cari-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="jump-baglama-yeniden-title"
+      >
+        <div class="cari-modal-bar">
+          <h2 id="jump-baglama-yeniden-title">Jump bağlamayı yeniden başlat</h2>
+          <button
+            type="button"
+            class="pdf-modal-kapat"
+            id="jump-baglama-yeniden-kapat"
+          >
+            Kapat
+          </button>
+        </div>
+        <div class="cari-modal-body">
+          <p class="cari-modal-aciklama">
+            Son kabul edilen faturalar aşağıda. Hepsi seçili gelir; istemediğinizi
+            kaldırın. Onayda Mikro Jump açıksa kapatılır ve bağlama
+            (<code>360025</code> filtre + Alt+B) baştan başlar.
+          </p>
+          <ul
+            class="jump-yeniden-liste"
+            id="jump-baglama-yeniden-liste"
+          ></ul>
+          <p
+            class="cari-modal-durum"
+            id="jump-baglama-yeniden-durum"
+            hidden
+          ></p>
+          <div class="jump-yeniden-arac">
+            <button
+              type="button"
+              class="btn-cari-modal-ikincil"
+              id="jump-baglama-yeniden-iptal"
+            >
+              İptal
+            </button>
+            <button
+              type="button"
+              class="btn-stok-kaydet-onayla"
+              id="jump-baglama-yeniden-onayla"
+            >
+              Tamam — bağlamayı başlat
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="kabul-ilerleme-overlay"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="kabul-ilerleme-baslik"
+      aria-live="polite"
+    >
+      <div class="kabul-ilerleme-backdrop" aria-hidden="true"></div>
+      <div class="kabul-ilerleme-panel">
+        <h2 class="kabul-ilerleme-baslik" id="kabul-ilerleme-baslik">
+          Fatura kabulü işleniyor
+        </h2>
+        <p class="kabul-ilerleme-alt" id="kabul-ilerleme-alt">
+          Lütfen bekleyin; diğer işlemler bu sırada kilitlenir.
+        </p>
+        <div class="kabul-ilerleme-bar-wrap" aria-hidden="true">
+          <div class="kabul-ilerleme-bar" id="kabul-ilerleme-bar"></div>
+        </div>
+        <div class="kabul-ilerleme-aktif" id="kabul-ilerleme-aktif">
+          <p class="kabul-ilerleme-aktif-no" id="kabul-ilerleme-aktif-no">—</p>
+          <ul class="kabul-ilerleme-asamalar" id="kabul-ilerleme-asamalar">
+            <li data-asama="irsaliye" data-durum="beklemede">
+              <span class="kabul-ilerleme-asama-nokta" aria-hidden="true"></span>
+              <span>İrsaliye senkronu</span>
+            </li>
+            <li data-asama="evrak" data-durum="beklemede">
+              <span class="kabul-ilerleme-asama-nokta" aria-hidden="true"></span>
+              <span>Evrak oluşturma</span>
+            </li>
+            <li data-asama="gib" data-durum="beklemede">
+              <span class="kabul-ilerleme-asama-nokta" aria-hidden="true"></span>
+              <span>GİB kabul</span>
+            </li>
+          </ul>
+        </div>
+        <p class="kabul-ilerleme-liste-baslik">Faturalar</p>
+        <ul class="kabul-ilerleme-liste" id="kabul-ilerleme-liste"></ul>
+      </div>
+    </div>
+
     <div id="kabul-ozet-modal" class="cari-modal" hidden>
       <div class="cari-modal-backdrop" id="kabul-ozet-backdrop"></div>
       <div
@@ -3977,9 +4415,19 @@
       >
         <div class="cari-modal-bar">
           <h2 id="kabul-ozet-title">Fatura kabul tamamlandı</h2>
-          <button type="button" class="pdf-modal-kapat" id="kabul-ozet-kapat">
-            Kapat
-          </button>
+          <div class="cari-modal-bar-aksiyonlar">
+            <button
+              type="button"
+              id="kabul-ozet-rapor-indir"
+              hidden
+              title="Bu oturumda kabul edilen faturaların Excel raporunu indir"
+            >
+              Raporu İndir
+            </button>
+            <button type="button" class="pdf-modal-kapat" id="kabul-ozet-kapat">
+              Kapat
+            </button>
+          </div>
         </div>
         <div class="cari-modal-body">
           <div id="kabul-ozet-icerik" class="kabul-ozet-icerik"></div>
@@ -4035,6 +4483,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202608171000"></script>
+    <script src="./yore-faturalar.js?v=202608191551"></script>
   </body>
 </html>

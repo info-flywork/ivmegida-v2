@@ -89,7 +89,7 @@ function markalariCiz() {
     if (emptyEl) {
       emptyEl.textContent = markaListe.length
         ? "Aramaya uyan marka yok."
-        : "Bu tarih aralığında gelen fatura yok. Yöre Süt / Arifoğlu kartları yine de listelenmeli; sayfayı yenileyin.";
+        : "Marka listesi yüklenemedi. Sayfayı yenileyin.";
     }
     return;
   }
@@ -124,9 +124,14 @@ function markalariCiz() {
 
     const meta = document.createElement("span");
     meta.className = "marka-kart-meta";
-    const parcalar = [`${m.adet} fatura`];
-    if (m.vergiKimlikNo) parcalar.push(`VKN ${m.vergiKimlikNo}`);
-    meta.textContent = parcalar.join(" · ");
+    const adet = Number(m.adet);
+    if (Number.isFinite(adet) && adet > 0) {
+      const parcalar = [`${adet} fatura`];
+      if (m.vergiKimlikNo) parcalar.push(`VKN ${m.vergiKimlikNo}`);
+      meta.textContent = parcalar.join(" · ");
+    } else {
+      meta.textContent = "Seçince faturalar yüklenecek";
+    }
 
     govde.appendChild(ad);
     govde.appendChild(tam);
@@ -166,14 +171,11 @@ async function markalariYukle() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         kullaniciKodu: oturumAuth.auth.kullaniciKodu,
-        sifre: oturumAuth.auth.sifre,
         calismaYili: oturumAuth.auth.calismaYili,
         ilkTarih: ilk,
         sonTarih: son,
-        size: 250,
       }),
     });
-    const ct = (r.headers.get("content-type") || "").toLowerCase();
     const ham = await r.text();
     let j = {};
     try {
@@ -199,7 +201,7 @@ async function markalariYukle() {
     varsayilanCariUnvan = String(j.varsayilanCariUnvan || "").trim();
     if (metaEl) {
       const ar = j.tarihAraligi || {};
-      metaEl.textContent = `${markaListe.length} marka · ${j.toplamGelen ?? 0} gelen fatura · ${ar.ilk || ilk} → ${ar.son || son}`;
+      metaEl.textContent = `${markaListe.length} marka · ${ar.ilk || ilk} → ${ar.son || son}`;
     }
     durumYaz("");
     markalariCiz();

@@ -5,7 +5,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import os from "os";
-import { spawn } from "node:child_process";
+import { spawn, execSync } from "node:child_process";
 import { fileURLToPath } from "url";
 import {
   arsivGet,
@@ -16,6 +16,7 @@ import {
   arsivUpsert,
   kabulEvrakKaydet,
   arsivListeKabulEdilenTarih,
+  arsivListeGuidler,
 } from "./faturaArsivDb.mjs";
 import {
   gunlukExcelBunnyYolu,
@@ -548,8 +549,47 @@ function mikroJumpTopluBaglamaGoreviYaz(gorevId, faturalar) {
 }
 
 /**
+ * Mikro Jump sürecini zorla kapat (yeniden bağlama öncesi).
+ * @param {string} [processName]
+ * @returns {{ kapandi: boolean, onceCalisiyordu: boolean, hata?: string }}
+ */
+function mikroJumpSureciniKapat(processName) {
+  const ad = String(
+    processName || process.env.MIKRO_JUMP_PROCESS_NAME || "MikroJump",
+  )
+    .replace(/\.exe$/i, "")
+    .trim() || "MikroJump";
+  const adEsc = ad.replace(/'/g, "''");
+  try {
+    const once = execSync(
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue) { 'VAR' } else { 'YOK' }"`,
+      { encoding: "utf8", windowsHide: true },
+    ).trim();
+    const onceCalisiyordu = once === "VAR";
+    if (!onceCalisiyordu) {
+      return { kapandi: true, onceCalisiyordu: false };
+    }
+    execSync(
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "Stop-Process -Name '${adEsc}' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; if (Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue) { 'VAR' } else { 'YOK' }"`,
+      { encoding: "utf8", windowsHide: true },
+    );
+    const sonra = execSync(
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue) { 'VAR' } else { 'YOK' }"`,
+      { encoding: "utf8", windowsHide: true },
+    ).trim();
+    return { kapandi: sonra === "YOK", onceCalisiyordu: true };
+  } catch (err) {
+    return {
+      kapandi: false,
+      onceCalisiyordu: true,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
+    };
+  }
+}
+
+/**
  * Mikro Jump otomasyonunu arka planda başlat (fire-and-forget).
- * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string, paralel?: boolean, topluBaglama?: boolean, gorevId?: string }} [gorev]
+ * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string, paralel?: boolean, topluBaglama?: boolean, sadeceFiltre?: boolean, force?: boolean, gorevId?: string }} [gorev]
  * @returns {{ baslatildi: boolean, pid?: number, hata?: string, gorevId?: string }}
  */
 function mikroJumpAkisiniBaslat(gorev = {}) {
@@ -562,7 +602,11 @@ function mikroJumpAkisiniBaslat(gorev = {}) {
     const args = [scriptPath];
     const paralel = gorev.paralel === true;
     const topluBaglama = gorev.topluBaglama === true;
+    const sadeceFiltre = gorev.sadeceFiltre === true;
+    const force = gorev.force === true;
     const gorevId = String(gorev.gorevId ?? "").trim();
+    if (force) args.push("--force");
+    if (sadeceFiltre) args.push("--sadece-filtre");
     if (topluBaglama) {
       args.push("--toplu-baglama");
       if (gorevId) args.push("--gorev-id", gorevId);
@@ -7307,6 +7351,41 @@ app.post("/api/mikro-jump-toplu-baglama", (req, res) => {
       });
     }
 
+    const yenidenBaslat = body.yenidenBaslat === true;
+    const sadeceFiltre =
+      body.sadeceFiltre === true || yenidenBaslat === true;
+    /** @type {{ kapandi: boolean, onceCalisiyordu: boolean, hata?: string } | null} */
+    let kapatSonuc = null;
+    if (yenidenBaslat) {
+      kapatSonuc = mikroJumpSureciniKapat();
+      console.log(
+        `[ivmegida][mikro-jump-toplu] Yeniden bağlama: Mikro Jump ${
+          kapatSonuc.onceCalisiyordu
+            ? kapatSonuc.kapandi
+              ? "kapatıldı"
+              : "kapatılamadı"
+            : "zaten kapalıydı"
+        }.`,
+      );
+      if (kapatSonuc.onceCalisiyordu && !kapatSonuc.kapandi) {
+        return res.status(500).json({
+          basarili: false,
+          hata:
+            kapatSonuc.hata ||
+            "Mikro Jump kapatılamadı; bağlama yeniden başlatılmadı.",
+          mikroKapatma: kapatSonuc,
+        });
+      }
+      try {
+        execSync(
+          `powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Sleep -Milliseconds 1500"`,
+          { windowsHide: true },
+        );
+      } catch {
+        /* */
+      }
+    }
+
     const gorevId = crypto.randomUUID();
     const yazildi = mikroJumpTopluBaglamaGoreviYaz(gorevId, faturalar);
     if (!yazildi) {
@@ -7316,14 +7395,24 @@ app.post("/api/mikro-jump-toplu-baglama", (req, res) => {
       });
     }
 
+    /**
+     * Yeniden başlatmada kullanıcı testi gibi yalnızca bağlama:
+     * Jump kapalıysa önce --force ile açılıp giriş yapılır (sadece-filtre Jump ister).
+     * Bu yüzden yenidenBaslat → tam açılış + toplu bağlama.
+     * sadeceFiltre (yenidenBaslat yok) → açık Jump üzerinde filtre/bağlama.
+     */
     const mikroJump = mikroJumpAkisiniBaslat({
       topluBaglama: true,
       gorevId,
+      force: yenidenBaslat === true,
+      sadeceFiltre: sadeceFiltre && !yenidenBaslat,
     });
 
     if (mikroJump.baslatildi) {
       console.log(
-        `[ivmegida][mikro-jump-toplu] Bağlama başlatıldı (pid=${String(mikroJump.pid ?? "?")}, gorev=${gorevId}, adet=${faturalar.length}).`,
+        `[ivmegida][mikro-jump-toplu] Bağlama başlatıldı (pid=${String(mikroJump.pid ?? "?")}, gorev=${gorevId}, adet=${faturalar.length}` +
+          `${yenidenBaslat ? ", yeniden=1" : ""}` +
+          `${sadeceFiltre && !yenidenBaslat ? ", sadeceFiltre=1" : ""}).`,
       );
     } else {
       console.warn(
@@ -7337,6 +7426,8 @@ app.post("/api/mikro-jump-toplu-baglama", (req, res) => {
       gorevId,
       faturaAdet: faturalar.length,
       faturaNolar: faturalar.map((f) => f.faturaBelgeNo),
+      yenidenBaslat,
+      mikroKapatma: kapatSonuc,
       ...(mikroJump.baslatildi
         ? {}
         : { hata: mikroJump.hata || "Mikro Jump başlatılamadı." }),
@@ -8597,7 +8688,8 @@ app.post("/api/kabul-rapor-kaydet", async (req, res) => {
 
 /**
  * Gün içinde kabul edilen faturaların Excel raporu.
- * Query: kullaniciKodu, tarih=YYYY-MM-DD (İstanbul), ozet=1 (yalnızca sayı).
+ * Query: kullaniciKodu, tarih=YYYY-MM-DD (İstanbul), ozet=1 (yalnızca sayı),
+ *        guidler=g1,g2 (opsiyonel — yalnızca bu faturalar).
  */
 app.get("/api/gunluk-kabul-excel", async (req, res) => {
   try {
@@ -8616,8 +8708,20 @@ app.get("/api/gunluk-kabul-excel", async (req, res) => {
         hata: "tarih YYYY-MM-DD olmalı.",
       });
     }
-    const { startIso, endIso } = istanbulGunUtcAralik(ymd);
-    const faturalar = arsivListeKabulEdilenTarih(kk, startIso, endIso);
+    const guidlerHam = String(req.query.guidler ?? "").trim();
+    const guidler = guidlerHam
+      ? guidlerHam
+          .split(/[,;\s]+/)
+          .map((g) => g.trim())
+          .filter(Boolean)
+      : [];
+    const faturalar =
+      guidler.length > 0
+        ? arsivListeGuidler(kk, guidler)
+        : (() => {
+            const { startIso, endIso } = istanbulGunUtcAralik(ymd);
+            return arsivListeKabulEdilenTarih(kk, startIso, endIso);
+          })();
     if (String(req.query.ozet ?? "").trim() === "1") {
       return res.json({
         basarili: true,
@@ -8630,7 +8734,10 @@ app.get("/api/gunluk-kabul-excel", async (req, res) => {
       kullaniciKodu: kk,
       faturalar,
     });
-    const ad = gunlukExcelDosyaAdi(ymd);
+    const ad =
+      guidler.length > 0
+        ? `kabul-raporu-${ymd}-${faturalar.length}fatura.xlsx`
+        : gunlukExcelDosyaAdi(ymd);
     res.setHeader(
       "Content-Type",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -8867,6 +8974,23 @@ function markalariKatalogaGoreFiltrele(ham) {
 }
 
 /**
+ * Sabit marka listesi — Mikro’ya gitmeden (her zaman Yöre Süt + Arifoğlu).
+ * @returns {{ id: string, etiket: string, cariUnvan: string, adet: number, vergiKimlikNo: string }[]}
+ */
+function markalarSabitKatalogListe() {
+  return MARKALAR_KATALOG.map((kat) => {
+    const varsayilan = String(kat.varsayilanCariUnvan || "").trim();
+    return {
+      id: kat.id,
+      etiket: kat.etiket,
+      cariUnvan: varsayilan || kat.etiket,
+      adet: 0,
+      vergiKimlikNo: "",
+    };
+  });
+}
+
+/**
  * Mikro giriş + gelen faturalar; isteğe bağlı cari ünvan filtresi.
  * `filtreCariUnvan` boşsa tüm liste (marka çıkarımı için); doluysa o markanın faturaları.
  */
@@ -9042,7 +9166,7 @@ app.post("/api/login", async (req, res) => {
 });
 
 /**
- * Tarih aralığındaki gelen faturalardan marka (cari ünvan) listesi.
+ * Sabit marka listesi (Yöre Süt, Arifoğlu). Mikro’dan fatura çekilmez.
  */
 app.post("/api/markalar", async (req, res) => {
   try {
@@ -9054,40 +9178,20 @@ app.post("/api/markalar", async (req, res) => {
         hata: "Kullanıcı kodu zorunludur.",
       });
     }
-    if (body.sifre === undefined || body.sifre === null) {
-      return res.status(400).json({
-        basarili: false,
-        hata: "Şifre zorunludur.",
-      });
-    }
 
-    const sonuc = await mikroYoreFaturaListesi({
-      kullaniciKodu,
-      sifre: body.sifre,
-      calismaYili: body.calismaYili ?? "2026",
-      ilkTarih: body.ilkTarih,
-      sonTarih: body.sonTarih,
-      size: body.size ?? 250,
-      index: body.index ?? 0,
-      firmaNo: body.firmaNo,
-      subeNo: body.subeNo,
-      filtreCariUnvan: "",
-    });
-
-    if (!sonuc.basarili) {
-      return res.status(200).json({
-        basarili: false,
-        hata: sonuc.hata || "Marka listesi alınamadı.",
-        girisOk: sonuc.girisOk,
-      });
-    }
+    const cy = Number.parseInt(String(body.calismaYili ?? "2026"), 10) || 2026;
+    const ilk =
+      (body.ilkTarih && String(body.ilkTarih).trim()) || `${cy}-01-02`;
+    const son = (body.sonTarih && String(body.sonTarih).trim()) || todayYmd();
+    const markalar = markalarSabitKatalogListe();
 
     return res.json({
       basarili: true,
-      tarihAraligi: sonuc.tarihAraligi,
-      toplamGelen: sonuc.toplamGelen,
-      markalar: sonuc.markalar || [],
+      tarihAraligi: { ilk, son },
+      toplamGelen: null,
+      markalar,
       varsayilanCariUnvan: YORE_CARI_UNVAN,
+      sabitKatalog: true,
     });
   } catch (err) {
     console.error(err);

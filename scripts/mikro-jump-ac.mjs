@@ -976,7 +976,19 @@ async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler
         sonFiltre = { ...sonFiltre, ...filtre };
       }
       if (i < faturalar.length - 1) {
-        const hazir = await mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg);
+        // Bağlama (Alt+B + Enter) UI'nin kapanması için kısa beklet, sonra 360025.
+        console.log(
+          "[mikro-jump-ac] bağlama sonrası bekleniyor, sıradaki fatura için 360025…",
+        );
+        await bekle(Math.max(cfg.adimArasiMs, 1500));
+        let hazir = await mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg);
+        if (hazir.durum !== "giris_tamam") {
+          console.warn(
+            `[mikro-jump-ac] Sonraki faturaya geçiş 1. deneme başarısız: ${hazir.mesaj || hazir.durum}`,
+          );
+          await bekle(1200);
+          hazir = await mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg);
+        }
         if (hazir.durum !== "giris_tamam") {
           console.warn(
             `[mikro-jump-ac] Sonraki faturaya geçiş başarısız: ${hazir.mesaj || hazir.durum}`,
@@ -1488,10 +1500,21 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
   }
 
   if (!mikroJumpAnaEkrandaMi(cfg)) {
-    return {
-      durum: "hata",
-      mesaj: "Gelen faturalar açılamadı: ana ekran henüz hazır değil.",
-    };
+    // ESC / kapanış sonrası ana ekran geç gelebilir — kısa süre bekle.
+    let anaHazir = false;
+    for (let i = 0; i < 12; i++) {
+      await bekle(500);
+      if (mikroJumpAnaEkrandaMi(cfg)) {
+        anaHazir = true;
+        break;
+      }
+    }
+    if (!anaHazir) {
+      return {
+        durum: "hata",
+        mesaj: "Gelen faturalar açılamadı: ana ekran henüz hazır değil.",
+      };
+    }
   }
 
   if (ilkAcilis) {
@@ -1560,29 +1583,90 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
 }
 
 /**
- * Toplu bağlama: sonraki fatura öncesi ESC ile kapat, space+360025 ile yeniden aç.
+ * Toplu bağlama: sonraki fatura öncesi gelen faturaları kapatıp space+360025 ile yeniden aç.
+ * Birinci faturadan sonra odak/ana ekran hazır olmadan 360025 gönderilmesin diye
+ * sadece-filtre yeniden açma akışıyla aynı sağlam adımlar kullanılır.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
 async function mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg) {
-  console.log("[mikro-jump-ac] sonraki fatura için ESC (gelen faturalar kapanır)…");
-  const esc = mikroJumpEscGonder();
-  if (esc !== "OK") {
-    return { durum: "hata", mesaj: `ESC gönderilemedi (${esc}).` };
+  console.log(
+    "[mikro-jump-ac] sonraki fatura: gelen faturalar kapatılıp 360025 ile yeniden açılacak…",
+  );
+
+  await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+  await bekle(300);
+
+  // Bağlama sonrası diyalog / liste odağında ESC kaybolmasın diye önce ortaya tıkla.
+  const tik = mikroJumpHedefPencereOrtasinaTikla(cfg);
+  if (tik !== "OK") {
+    console.warn(
+      `[mikro-jump-ac] sonraki fatura öncesi ortaya tıklanamadı (${tik}); ESC yine denenecek.`,
+    );
   }
-  await bekle(cfg.adimArasiMs);
+  await bekle(350);
+
+  for (let escTur = 1; escTur <= 2; escTur++) {
+    console.log(
+      `[mikro-jump-ac] sonraki fatura için ESC (${escTur}/2) — gelen faturalar kapanır…`,
+    );
+    const esc = mikroJumpEscGonder();
+    if (esc !== "OK") {
+      console.warn(`[mikro-jump-ac] ESC gönderilemedi (${esc}).`);
+    }
+    await bekle(Math.max(cfg.adimArasiMs, 900));
+
+    let anaHazir = mikroJumpAnaEkrandaMi(cfg);
+    if (anaHazir) break;
+    // Hâlâ hedef ekrandaysa bir ESC daha; değilse ana ekranı bekle.
+    if (!mikroJumpHedefEkrandaMi(cfg)) break;
+  }
+
+  let anaHazir = mikroJumpAnaEkrandaMi(cfg);
+  for (let i = 0; i < 16 && !anaHazir; i++) {
+    await bekle(500);
+    anaHazir = mikroJumpAnaEkrandaMi(cfg);
+  }
+  if (!anaHazir) {
+    console.warn(
+      "[mikro-jump-ac] ESC sonrası ana ekran doğrulanamadı; yine de space + 360025 denenecek.",
+    );
+  } else {
+    console.log("[mikro-jump-ac] ana ekran hazır — 360025 yeniden açılıyor…");
+  }
+
+  mikroJumpAnimsaticiVarsaKapat(cfg, "sonraki fatura 360025 öncesi");
+  await bekle(400);
 
   console.log("[mikro-jump-ac] gelen faturalar yeniden açılıyor (space + 360025)…");
-  const ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+  let ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
     ilkAcilis: false,
     zorlaAc: true,
   });
+
+  // Ana ekran geç algılanırsa bir kez daha dene.
+  if (ac.durum !== "giris_tamam") {
+    console.warn(
+      `[mikro-jump-ac] 360025 yeniden açma 1. deneme başarısız (${ac.mesaj || ac.durum}); tekrar deneniyor…`,
+    );
+    await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+    await bekle(800);
+    mikroJumpAnimsaticiVarsaKapat(cfg, "360025 yeniden deneme öncesi");
+    ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
+      ilkAcilis: true,
+      zorlaAc: true,
+    });
+  }
+
   if (ac.durum !== "giris_tamam") {
     return {
       durum: ac.durum === "zaman_asimi" ? "zaman_asimi" : "hata",
-      mesaj: ac.mesaj || "Gelen faturalar yeniden açılamadı.",
+      mesaj: ac.mesaj || "Gelen faturalar yeniden açılamadı (360025).",
     };
   }
-  await bekle(cfg.adimArasiMs);
+
+  // Filtre alanları hazır olsun diye kısa beklet.
+  await bekle(Math.max(cfg.adimArasiMs, 1000));
+  console.log("[mikro-jump-ac] sonraki fatura için Gelen faturalar ekranı hazır.");
   return { durum: "giris_tamam", mesaj: "Sonraki fatura için ekran hazır." };
 }
 
@@ -2554,6 +2638,8 @@ async function cli() {
   try {
     if (sadeceFiltre) {
       const topluDeneme = mikroJumpTopluDenemeModMu();
+      const topluBaglama = mikroJumpTopluBaglamaModMu();
+      const gorevId = mikroJumpGorevIdArgvOku();
       const topluListe = topluDeneme ? mikroJumpTopluDenemeListeOku() : null;
       const tekGorev = mikroJumpGorevArgvOku();
       if (topluDeneme && !topluListe?.length) {
@@ -2572,6 +2658,15 @@ async function cli() {
         console.log(`[mikro-jump-ac] ${sonuc.durum}: ${sonuc.mesaj}`);
         process.exit(sonuc.durum === "giris_tamam" ? 0 : 1);
       }
+      if (topluBaglama && gorevId) {
+        console.log(`  toplu bağlama (sadece-filtre): görev ${gorevId}`);
+        const sonuc = await mikroJumpSadeceFiltreAkisi(cfg, {
+          topluBaglama: true,
+          gorevId,
+        });
+        console.log(`[mikro-jump-ac] ${sonuc.durum}: ${sonuc.mesaj}`);
+        process.exit(sonuc.durum === "giris_tamam" ? 0 : 1);
+      }
       if (
         tekGorev?.gibIlkTarih &&
         tekGorev?.gibSonTarih &&
@@ -2584,7 +2679,7 @@ async function cli() {
       }
       console.error(
         "[mikro-jump-ac] --sadece-filtre için --gib-ilk --gib-son --fatura-no " +
-          "veya --faturalar \"NO1,NO2\" gerekli.",
+          "veya --faturalar \"NO1,NO2\" / --toplu-baglama --gorev-id gerekli.",
       );
       process.exit(1);
     }

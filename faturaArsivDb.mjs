@@ -522,6 +522,29 @@ export function arsivListeKabulEdilenTarih(kullaniciKodu, baslangicIso, bitisIso
 }
 
 /**
+ * Verilen GUID listesindeki arşiv kayıtları (sıra korunur, bulunamayanlar atlanır).
+ * @param {string} kullaniciKodu
+ * @param {string[]} guidler
+ */
+export function arsivListeGuidler(kullaniciKodu, guidler) {
+  const kk = String(kullaniciKodu ?? "").trim();
+  if (!kk) return [];
+  const liste = Array.isArray(guidler) ? guidler : [];
+  /** @type {ReturnType<typeof arsivSatiriNesneye>[]} */
+  const out = [];
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const g of liste) {
+    const guid = String(g ?? "").trim();
+    if (!guid || seen.has(guid)) continue;
+    seen.add(guid);
+    const fat = arsivGet(kk, guid);
+    if (fat) out.push(fat);
+  }
+  return out;
+}
+
+/**
  * @param {string} kullaniciKodu
  * @param {string} guid
  * @param {{ irsaliye_guncelleme_sayisi?: number, irsaliye_guncelleme_zaman?: string, mikro_kabul_zaman?: string }} patch

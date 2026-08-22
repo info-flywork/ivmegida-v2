@@ -43,6 +43,63 @@ function metin(v) {
   return s === "—" ? "" : s;
 }
 
+const RAPOR_KURUS_GIZLE_ESIGI = 0.05;
+const RAPOR_KURUS_MIKTAR_TOLERANS = 0.02;
+
+function raporSayiAbsFark(a, b) {
+  if (a == null || b == null || a === "" || a === "—") return null;
+  const n1 = Number(String(a).replace(",", "."));
+  const n2 = Number(String(b).replace(",", "."));
+  if (!Number.isFinite(n1) || !Number.isFinite(n2)) return null;
+  return Math.abs(n1 - n2);
+}
+
+function raporStokAyniMi(eski, yeni) {
+  const a = metin(eski);
+  const b = metin(yeni);
+  if (!a || !b) return true;
+  return a.toLocaleLowerCase("tr-TR") === b.toLocaleLowerCase("tr-TR");
+}
+
+/**
+ * Kuruş/yuvarlama düzeltmesi — Excel’de gösterilmez.
+ * @param {Record<string, unknown>} p
+ */
+function raporKurusGuncellemesiGizlensinMi(p) {
+  if (!p || typeof p !== "object") return false;
+  if (p.kurusDuzeltme === true) return true;
+  const stokEski = p.stokEski ?? p.mikroStokKodu;
+  const stokYeni = p.stokYeni ?? p.stokKodu;
+  if (!raporStokAyniMi(stokEski, stokYeni)) return false;
+  const mikF = raporSayiAbsFark(
+    p.miktarEski ?? p.mikroMiktar,
+    p.miktarYeni ?? p.miktar,
+  );
+  if (mikF != null && mikF > RAPOR_KURUS_MIKTAR_TOLERANS) return false;
+  const tutarF = raporSayiAbsFark(
+    p.tutarEski ?? p.mikroTutar,
+    p.tutarYeni ?? p.faturaTutarHaric,
+  );
+  const bfF = raporSayiAbsFark(
+    p.birimFiyatEski ?? p.mikroBirimFiyat,
+    p.birimFiyatYeni ?? p.faturaBirimFiyat,
+  );
+  const vgF = raporSayiAbsFark(
+    p.vergiEski ?? p.mikroVergi,
+    p.vergiYeni ?? p.faturaVergi,
+  );
+  const paraFarkVar =
+    (tutarF != null && tutarF > 0) ||
+    (bfF != null && bfF > 0) ||
+    (vgF != null && vgF > 0);
+  if (!paraFarkVar) return false;
+  return (
+    (tutarF == null || tutarF <= RAPOR_KURUS_GIZLE_ESIGI) &&
+    (bfF == null || bfF <= RAPOR_KURUS_GIZLE_ESIGI) &&
+    (vgF == null || vgF <= RAPOR_KURUS_GIZLE_ESIGI)
+  );
+}
+
 function birlestirBenzersiz(liste) {
   /** @type {string[]} */
   const out = [];
@@ -281,6 +338,7 @@ function ozettenGuncellemeDoldur(ozetHam, guncelleme) {
     const r = /** @type {Record<string, unknown>} */ (raw);
     const durum = String(r.irsaliyeDurum || "").trim();
     if (durum !== "guncellendi" && durum !== "stok_guncellendi") continue;
+    if (r.kurusDuzeltme === true || raporKurusGuncellemesiGizlensinMi(r)) continue;
     const sn = Number(r.satirNo) || 0;
     const cur = map.get(sn) || bosSatirYapisi();
     cur.satirNo = sn || cur.satirNo;
@@ -558,7 +616,11 @@ export function faturadanRaporYapisi(fat) {
       /** @type {Record<string, unknown>} */ (asamalar).gibKabul,
     ),
     kalemSayisi: Number(fat.kalem_sayisi) || 0,
-    guncellenenSatirlar: guncelleme,
+    guncellenenSatirlar: guncelleme.filter(
+      (g) => !raporKurusGuncellemesiGizlensinMi(
+        /** @type {Record<string, unknown>} */ (g),
+      ),
+    ),
     eklenenSatirlar: Array.isArray(ekleme) ? ekleme : [],
     yeniStokKartlari: Array.isArray(stoklar) ? stoklar : [],
   };
