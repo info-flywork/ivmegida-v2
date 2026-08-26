@@ -437,8 +437,8 @@
           </h1>
           <p>
             Yerel arşivdeki işlenmiş faturalar. Soldan satır seçin veya PDF /
-            Kalemler ile sağda inceleyin. Kabul edilen faturalar için gün gün
-            Excel raporu indirebilirsiniz.
+            Kalemler ile sağda inceleyin. Kabul edilen faturalar için tarih
+            aralığı seçerek Excel raporu indirebilirsiniz.
           </p>
         </div>
       </header>
@@ -454,11 +454,15 @@
         </label>
         <button type="button" class="btn btn-teal" id="yenile-btn">Yenile</button>
         <label>
-          Rapor günü
-          <input type="date" id="rapor-gun" />
+          Başlangıç
+          <input type="date" id="rapor-ilk" />
+        </label>
+        <label>
+          Bitiş
+          <input type="date" id="rapor-son" />
         </label>
         <button type="button" class="btn btn-teal" id="gunluk-excel-btn">
-          Günün Excel raporunu indir
+          Excel raporunu indir
         </button>
         <p id="durum" class="durum" aria-live="polite"></p>
       </div>
@@ -544,6 +548,6 @@
         </section>
       </div>
     </div>
-    <script src="./gecmis-faturalar.js?v=202608171000"></script>
+    <script src="./gecmis-faturalar.js?v=202608261150"></script>
   </body>
 </html>

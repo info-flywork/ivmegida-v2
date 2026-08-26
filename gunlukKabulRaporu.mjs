@@ -37,6 +37,31 @@ export function istanbulGunUtcAralik(ymd) {
   return { startIso: start.toISOString(), endIso: end.toISOString() };
 }
 
+/**
+ * İstanbul’da [ilkYmd, sonYmd] kapalı aralığının UTC [start, end) karşılığı.
+ * @param {string} ilkYmd
+ * @param {string} sonYmd
+ */
+export function istanbulTarihAralikUtc(ilkYmd, sonYmd) {
+  const ilk = istanbulGunUtcAralik(ilkYmd);
+  const son = istanbulGunUtcAralik(sonYmd);
+  if (ilk.startIso > son.startIso) {
+    throw new Error("Başlangıç tarihi bitişten sonra olamaz.");
+  }
+  return { startIso: ilk.startIso, endIso: son.endIso };
+}
+
+/**
+ * @param {string} ilkYmd
+ * @param {string} sonYmd
+ */
+export function kabulRaporTarihEtiketi(ilkYmd, sonYmd) {
+  const a = String(ilkYmd || "").trim();
+  const b = String(sonYmd || "").trim();
+  if (a && b && a !== b) return `${a} … ${b}`;
+  return a || b || "";
+}
+
 function metin(v) {
   if (v == null) return "";
   const s = String(v).trim();
@@ -683,17 +708,20 @@ function bosSatirYaz(ws, colCount, mesaj) {
  *   tarihYmd: string,
  *   kullaniciKodu: string,
  *   faturalar: Record<string, unknown>[],
+ *   tarihEtiket?: string,
  * }} opts
  */
 export async function gunlukKabulExcelBuffer(opts) {
   const tarihYmd = String(opts.tarihYmd || "").trim();
+  const tarihEtiket =
+    String(opts.tarihEtiket || "").trim() || tarihYmd;
   const kk = String(opts.kullaniciKodu || "").trim();
   const yapilar = (opts.faturalar || []).map((f) => faturadanRaporYapisi(f));
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "İvmegida";
   wb.created = new Date();
-  wb.title = `Günlük kabul raporu ${tarihYmd}`;
+  wb.title = `Kabul raporu ${tarihEtiket}`;
 
   const faturaWs = wb.addWorksheet("Faturalar", {
     properties: { tabColor: { argb: TEAL } },
@@ -725,7 +753,7 @@ export async function gunlukKabulExcelBuffer(opts) {
     bosSatirYaz(
       faturaWs,
       faturaBaslik.length,
-      `${tarihYmd} tarihinde kabul edilen fatura yok.`,
+      `${tarihEtiket} döneminde kabul edilen fatura yok.`,
     );
   } else {
     yapilar.forEach((y, i) => {
@@ -888,7 +916,7 @@ export async function gunlukKabulExcelBuffer(opts) {
   });
   sayfaBaslik(ozetWs, ["Alan", "Değer"], [28, 48]);
   const ozetSatirlari = [
-    ["Rapor günü (İstanbul)", tarihYmd],
+    ["Rapor dönemi (İstanbul)", tarihEtiket],
     ["Kullanıcı", kk],
     ["Kabul edilen fatura", yapilar.length],
     [
@@ -915,10 +943,14 @@ export async function gunlukKabulExcelBuffer(opts) {
 }
 
 /**
- * @param {string} ymd
+ * @param {string} ilkYmd
+ * @param {string} [sonYmd]
  */
-export function gunlukExcelDosyaAdi(ymd) {
-  return `gunluk-kabul-raporu-${ymd}.xlsx`;
+export function gunlukExcelDosyaAdi(ilkYmd, sonYmd) {
+  const a = String(ilkYmd || "").trim();
+  const b = String(sonYmd || "").trim();
+  if (b && b !== a) return `kabul-raporu-${a}_${b}.xlsx`;
+  return `gunluk-kabul-raporu-${a}.xlsx`;
 }
 
 /**

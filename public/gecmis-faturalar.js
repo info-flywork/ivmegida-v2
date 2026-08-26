@@ -28,8 +28,11 @@ const raporPdfBtn = document.getElementById("rapor-pdf-indir");
 const raporCdnLink = /** @type {HTMLAnchorElement | null} */ (
   document.getElementById("rapor-cdn-link")
 );
-const raporGunEl = /** @type {HTMLInputElement | null} */ (
-  document.getElementById("rapor-gun")
+const raporIlkEl = /** @type {HTMLInputElement | null} */ (
+  document.getElementById("rapor-ilk")
+);
+const raporSonEl = /** @type {HTMLInputElement | null} */ (
+  document.getElementById("rapor-son")
 );
 const gunlukExcelBtn = /** @type {HTMLButtonElement | null} */ (
   document.getElementById("gunluk-excel-btn")
@@ -657,24 +660,38 @@ function istanbulBugunYmd() {
   }).format(new Date());
 }
 
-function raporGunDegeri() {
-  const v = String(raporGunEl?.value || "").trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : istanbulBugunYmd();
+/** @returns {{ ilk: string, son: string } | null} */
+function raporAralikDegeri() {
+  const bugun = istanbulBugunYmd();
+  const ilk = String(raporIlkEl?.value || "").trim() || bugun;
+  const son = String(raporSonEl?.value || "").trim() || bugun;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ilk) || !/^\d{4}-\d{2}-\d{2}$/.test(son)) {
+    return null;
+  }
+  if (ilk > son) return null;
+  return { ilk, son };
+}
+
+function raporAralikEtiket(ilk, son) {
+  return ilk === son ? ilk : `${ilk} … ${son}`;
 }
 
 async function gunlukExcelOzetYenile() {
   if (!oturum?.auth?.kullaniciKodu || !gunlukExcelBtn) return;
+  const ar = raporAralikDegeri();
+  if (!ar) return;
   try {
     const u = new URL("/api/gunluk-kabul-excel", apiFetchOrigin());
     u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
-    u.searchParams.set("tarih", raporGunDegeri());
+    u.searchParams.set("ilkTarih", ar.ilk);
+    u.searchParams.set("sonTarih", ar.son);
     u.searchParams.set("ozet", "1");
     const r = await fetch(u.href);
     const j = await r.json().catch(() => ({}));
     const n = Number(j?.faturaSayisi);
-    const tarih = String(j?.tarih || raporGunDegeri());
+    const etiket = String(j?.tarihEtiket || raporAralikEtiket(ar.ilk, ar.son));
     if (j.basarili && Number.isFinite(n)) {
-      gunlukExcelBtn.title = `${tarih}: ${n} kabul edilen fatura`;
+      gunlukExcelBtn.title = `${etiket}: ${n} kabul edilen fatura`;
     }
   } catch {
     /* sessiz */
@@ -686,13 +703,19 @@ async function gunlukExcelIndir() {
     durumYaz("Önce Yöre faturalar sayfasından giriş yapın.", true);
     return;
   }
-  const tarih = raporGunDegeri();
+  const ar = raporAralikDegeri();
+  if (!ar) {
+    durumYaz("Geçerli bir başlangıç ve bitiş tarihi seçin.", true);
+    return;
+  }
+  const etiket = raporAralikEtiket(ar.ilk, ar.son);
   if (gunlukExcelBtn) gunlukExcelBtn.disabled = true;
-  durumYaz(`${tarih} kabul raporu hazırlanıyor…`);
+  durumYaz(`${etiket} kabul raporu hazırlanıyor…`);
   try {
     const u = new URL("/api/gunluk-kabul-excel", apiFetchOrigin());
     u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
-    u.searchParams.set("tarih", tarih);
+    u.searchParams.set("ilkTarih", ar.ilk);
+    u.searchParams.set("sonTarih", ar.son);
     const r = await fetch(u.href);
     const ct = (r.headers.get("content-type") || "").toLowerCase();
     if (
@@ -714,7 +737,9 @@ async function gunlukExcelIndir() {
     const blob = await r.blob();
     const ad =
       r.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ||
-      `gunluk-kabul-raporu-${tarih}.xlsx`;
+      (ar.ilk === ar.son
+        ? `gunluk-kabul-raporu-${ar.ilk}.xlsx`
+        : `kabul-raporu-${ar.ilk}_${ar.son}.xlsx`);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -726,8 +751,8 @@ async function gunlukExcelIndir() {
     const say = r.headers.get("x-fatura-sayisi");
     durumYaz(
       say != null
-        ? `${tarih} Excel indirildi (${say} fatura).`
-        : `${tarih} Excel indirildi.`,
+        ? `${etiket} Excel indirildi (${say} fatura).`
+        : `${etiket} Excel indirildi.`,
     );
   } catch (e) {
     durumYaz(e instanceof Error ? e.message : String(e), true);
@@ -738,7 +763,9 @@ async function gunlukExcelIndir() {
 
 function baslat() {
   oturum = oturumYukle();
-  if (raporGunEl && !raporGunEl.value) raporGunEl.value = istanbulBugunYmd();
+  const bugun = istanbulBugunYmd();
+  if (raporIlkEl && !raporIlkEl.value) raporIlkEl.value = bugun;
+  if (raporSonEl && !raporSonEl.value) raporSonEl.value = bugun;
   if (!oturum) {
     durumYaz(
       "Oturum yok. Önce Yöre faturalar sayfasından giriş yapın.",
@@ -747,7 +774,8 @@ function baslat() {
     if (yenileBtn) yenileBtn.disabled = true;
     if (filtreKabul) filtreKabul.disabled = true;
     if (gunlukExcelBtn) gunlukExcelBtn.disabled = true;
-    if (raporGunEl) raporGunEl.disabled = true;
+    if (raporIlkEl) raporIlkEl.disabled = true;
+    if (raporSonEl) raporSonEl.disabled = true;
     return;
   }
   void listeYukle();
@@ -760,7 +788,9 @@ if (detayKapat) detayKapat.addEventListener("click", () => detayTemizle());
 if (raporPdfBtn) raporPdfBtn.addEventListener("click", () => void raporuPdfIndir());
 if (gunlukExcelBtn)
   gunlukExcelBtn.addEventListener("click", () => void gunlukExcelIndir());
-if (raporGunEl)
-  raporGunEl.addEventListener("change", () => void gunlukExcelOzetYenile());
+if (raporIlkEl)
+  raporIlkEl.addEventListener("change", () => void gunlukExcelOzetYenile());
+if (raporSonEl)
+  raporSonEl.addEventListener("change", () => void gunlukExcelOzetYenile());
 
 baslat();

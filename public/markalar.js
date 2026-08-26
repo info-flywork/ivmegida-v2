@@ -105,6 +105,7 @@ function markalariCiz() {
       btn.classList.add("marka-kart-onerilen");
     }
     btn.dataset.cariUnvan = m.cariUnvan;
+    if (m.id) btn.dataset.markaId = m.id;
 
     const roz = document.createElement("span");
     roz.className = "marka-kart-harf";
@@ -130,7 +131,7 @@ function markalariCiz() {
       if (m.vergiKimlikNo) parcalar.push(`VKN ${m.vergiKimlikNo}`);
       meta.textContent = parcalar.join(" · ");
     } else {
-      meta.textContent = "Seçince faturalar yüklenecek";
+      meta.textContent = "Seçince liste yüklenecek";
     }
 
     govde.appendChild(ad);
@@ -145,7 +146,7 @@ function markalariCiz() {
     btn.appendChild(roz);
     btn.appendChild(govde);
     btn.appendChild(ok);
-    btn.addEventListener("click", () => void markaSec(m.cariUnvan));
+    btn.addEventListener("click", () => void markaSec(m));
     grid.appendChild(btn);
   }
 }
@@ -214,8 +215,13 @@ async function markalariYukle() {
   }
 }
 
-async function markaSec(cariUnvan) {
-  const unvan = String(cariUnvan || "").trim();
+async function markaSec(marka) {
+  const unvan = String(
+    typeof marka === "string" ? marka : marka?.cariUnvan || "",
+  ).trim();
+  const markaId = String(
+    typeof marka === "object" && marka ? marka.id || "" : "",
+  ).trim();
   if (!unvan || !oturumAuth?.auth) return;
   const ilk = String(tarihIlk?.value || "").trim();
   const son = String(tarihSon?.value || "").trim();
@@ -224,10 +230,67 @@ async function markaSec(cariUnvan) {
     return;
   }
 
-  durumYaz(`«${kisaAd(unvan)}» faturaları alınıyor…`);
+  durumYaz(`«${kisaAd(unvan)}» yükleniyor…`);
   if (yenileBtn) yenileBtn.disabled = true;
   for (const b of grid?.querySelectorAll("button") || []) {
     b.disabled = true;
+  }
+
+  if (markaId === "arifoglu") {
+    try {
+      const r = await fetch(`${apiBaseUrl()}/api/yore-faturalar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kullaniciKodu: oturumAuth.auth.kullaniciKodu,
+          sifre: oturumAuth.auth.sifre,
+          calismaYili: oturumAuth.auth.calismaYili,
+          ilkTarih: ilk,
+          sonTarih: son,
+          filtreCariUnvan: unvan,
+        }),
+      });
+      const j = await r.json();
+      if (!j.basarili) {
+        durumYaz(j.hata || "Fatura listesi alınamadı.", true);
+        return;
+      }
+      const rows = j.yoreFaturalari || [];
+      const kayit = {
+        v: 2,
+        markaId: "arifoglu",
+        filtreCariUnvan: j.filtreCariUnvan || unvan,
+        tarihAraligi: j.tarihAraligi || { ilk, son },
+        yoreAdet: rows.length,
+        listeBilgiMesaji:
+          rows.length === 0 && typeof j.hata === "string" ? j.hata : "",
+        auth: oturumAuth.auth,
+        kalemler: rows.map((x) => ({
+          guid: x.guid ?? "",
+          faturaTipi: x.faturaTipi ?? "",
+          eFaturaID: x.eFaturaID ?? "",
+          cariUnvan: x.cariUnvan ?? "",
+        })),
+      };
+      try {
+        sessionStorage.setItem(YORE_SESSION_KEY, JSON.stringify(kayit));
+        sessionStorage.removeItem(YORE_XML_OZET_SESSION_KEY);
+      } catch {
+        durumYaz("Liste tarayıcıya yazılamadı.", true);
+        return;
+      }
+      window.location.assign(
+        new URL("yore-faturalar.html", window.location.href).href,
+      );
+    } catch (e) {
+      durumYaz(String(/** @type {Error} */ (e)?.message || e), true);
+    } finally {
+      if (yenileBtn) yenileBtn.disabled = false;
+      for (const b of grid?.querySelectorAll("button") || []) {
+        b.disabled = false;
+      }
+    }
+    return;
   }
 
   try {

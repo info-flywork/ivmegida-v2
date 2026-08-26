@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>İvmegida — Arifoğlu e-irsaliyeler</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #f3f6f9;
+        --text: #14212b;
+        --muted: #5c6b7a;
+        --border: #dce3ea;
+        --teal: #0f766e;
+        --teal-bright: #14b8a6;
+        --accent-soft: rgba(15, 118, 110, 0.12);
+        --warn: #b45309;
+        --warn-bg: rgba(180, 83, 9, 0.08);
+        --err: #b91c1c;
+        --err-bg: rgba(185, 28, 28, 0.08);
+        --shadow: 0 8px 24px rgba(20, 33, 43, 0.08);
+        --radius: 14px;
+        --font: "Plus Jakarta Sans", system-ui, sans-serif;
+        --max: 1200px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: var(--font);
+        color: var(--text);
+        background: var(--bg);
+        line-height: 1.45;
+      }
+
+      .page {
+        max-width: var(--max);
+        margin: 0 auto;
+        padding: 1.25rem 1.25rem 3rem;
+      }
+
+      .ust {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 1.25rem;
+      }
+
+      .geri {
+        color: var(--teal);
+        font-weight: 700;
+        font-size: 0.875rem;
+        text-decoration: none;
+      }
+
+      .geri:hover {
+        text-decoration: underline;
+      }
+
+      h1 {
+        margin: 0 0 0.35rem;
+        font-size: clamp(1.5rem, 3.5vw, 2rem);
+        font-weight: 800;
+        color: var(--teal);
+        letter-spacing: -0.03em;
+      }
+
+      .alt-baslik {
+        margin: 0 0 1rem;
+        color: var(--muted);
+        font-size: 0.92rem;
+        max-width: 42rem;
+      }
+
+      .araclar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+        align-items: flex-end;
+        margin-bottom: 1rem;
+        padding: 0.85rem 1rem;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: #fff;
+        box-shadow: var(--shadow);
+      }
+
+      .araclar label {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+
+      .araclar input,
+      .araclar select {
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        padding: 0.45rem 0.6rem;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        min-width: 9rem;
+      }
+
+      .araclar input[type="search"] {
+        min-width: 12rem;
+        font-weight: 500;
+        text-transform: none;
+      }
+
+      .btn {
+        font: inherit;
+        font-weight: 700;
+        font-size: 0.875rem;
+        padding: 0.55rem 1.1rem;
+        border-radius: 11px;
+        border: none;
+        background: linear-gradient(135deg, var(--teal), #0d9488);
+        color: #fff;
+        cursor: pointer;
+      }
+
+      .btn:hover:not(:disabled) {
+        filter: brightness(1.06);
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+
+      #durum {
+        margin: 0 0 0.85rem;
+        padding: 0.65rem 0.85rem;
+        border-radius: 10px;
+        background: var(--accent-soft);
+        color: var(--teal);
+        font-size: 0.875rem;
+        font-weight: 600;
+      }
+
+      #durum.uyari {
+        background: var(--warn-bg);
+        color: var(--warn);
+      }
+
+      #durum.hata {
+        background: var(--err-bg);
+        color: var(--err);
+      }
+
+      #durum[hidden] {
+        display: none !important;
+      }
+
+      #meta {
+        margin: 0 0 0.75rem;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .sube-cipleri {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin-bottom: 1rem;
+      }
+
+      .sube-cip {
+        font-size: 0.75rem;
+        font-weight: 700;
+        padding: 0.35rem 0.65rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: #fff;
+        cursor: pointer;
+        color: var(--text);
+      }
+
+      .sube-cip.aktif {
+        border-color: var(--teal);
+        background: var(--accent-soft);
+        color: var(--teal);
+      }
+
+      .tablo-wrap {
+        overflow-x: auto;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: #fff;
+        box-shadow: var(--shadow);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8125rem;
+      }
+
+      th,
+      td {
+        padding: 0.65rem 0.75rem;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        font-size: 0.68rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        background: #f8fafc;
+        position: sticky;
+        top: 0;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      tr:hover td {
+        background: rgba(15, 118, 110, 0.04);
+      }
+
+      .mono {
+        font-family: ui-monospace, monospace;
+        font-size: 0.78rem;
+      }
+
+      .sube-var {
+        font-weight: 700;
+        color: var(--teal);
+      }
+
+      .sube-yok {
+        color: var(--warn);
+        font-weight: 600;
+      }
+
+      .durum-etiket {
+        display: inline-block;
+        max-width: 14rem;
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+
+      #bos {
+        padding: 2.5rem 1rem;
+        text-align: center;
+        color: var(--muted);
+        font-weight: 600;
+      }
+
+      #bos[hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <div class="ust">
+        <a class="geri" href="./markalar.html">← Markalara dön</a>
+      </div>
+
+      <header>
+        <h1>Arifoğlu e-irsaliyeler</h1>
+        <p class="alt-baslik">
+          Yalnızca durumu <strong>İrsaliye oluşturuldu</strong> (1000) olan
+          Arifoğlu e-irsaliyeleri listelenir. Şube bilgisi SQLite önbelleğe
+          yazılır; yalnızca yeni irsaliyeler için XML okunur.
+        </p>
+      </header>
+
+      <div class="araclar">
+        <label>
+          Başlangıç
+          <input type="date" id="tarih-ilk" />
+        </label>
+        <label>
+          Bitiş
+          <input type="date" id="tarih-son" />
+        </label>
+        <label>
+          Şube
+          <select id="filtre-sube">
+            <option value="">Tümü</option>
+          </select>
+        </label>
+        <label>
+          Ara
+          <input
+            type="search"
+            id="arama"
+            placeholder="İrsaliye no…"
+            autocomplete="off"
+          />
+        </label>
+        <button type="button" class="btn" id="yenile">Yenile</button>
+      </div>
+
+      <p id="meta"></p>
+      <p id="durum" hidden></p>
+      <div id="sube-cipleri" class="sube-cipleri" hidden></div>
+
+      <div class="tablo-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>e-İrsaliye No</th>
+              <th>Şube</th>
+              <th>Depo No</th>
+              <th>Not (ham)</th>
+              <th>Durum</th>
+              <th>GUID</th>
+            </tr>
+          </thead>
+          <tbody id="tablo-govde"></tbody>
+        </table>
+        <p id="bos" hidden>Kayıt yok.</p>
+      </div>
+    </div>
+    <script src="./arifoglu-irsaliyeler.js?v=202608221400"></script>
+  </body>
+</html>

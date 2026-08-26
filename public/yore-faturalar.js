@@ -4,7 +4,7 @@ const YORE_XML_OZET_SESSION_KEY = "ivmegida_yore_xml_kart_ozet";
 /** Günlük stok senkronunun bugün denendiği (YYYY-MM-DD). */
 const STOK_GUNLUK_DENENDI_KEY = "ivmegida_stok_gunluk_denendi";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-08-19-kurus-rapor-gizle";
+const YORE_FATURALAR_JS_SURUM = "2026-08-26-arifoglu-fatura-irsaliye-sube";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -11492,18 +11492,19 @@ function subeNotNormalize(s) {
 
 /** Not metnindeki şube kısaltması → şube adı eşlemeleri (normalize anahtar). */
 const NOT_SUBE_DESENLERI = [
-  { anahtar: "maltepe1", sube: "maltepe 1" },
-  { anahtar: "maltepe", sube: "maltepe 1" },
-  { anahtar: "mtepe1", sube: "maltepe 1" },
-  { anahtar: "mlt1", sube: "maltepe 1" },
+  /* Daha uzun / spesifik anahtarlar önce (maltepe ⊂ maltepe3) */
   { anahtar: "maltepe3", sube: "maltepe 3" },
   { anahtar: "mtepe3", sube: "maltepe 3" },
   { anahtar: "mlt3", sube: "maltepe 3" },
-  { anahtar: "umumcu", sube: "uğur mumcu" },
+  { anahtar: "maltepe1", sube: "maltepe 1" },
+  { anahtar: "mtepe1", sube: "maltepe 1" },
+  { anahtar: "mlt1", sube: "maltepe 1" },
+  { anahtar: "maltepe", sube: "maltepe 1" },
   { anahtar: "ugurmumcu", sube: "uğur mumcu" },
+  { anahtar: "umumcu", sube: "uğur mumcu" },
   { anahtar: "mumcu", sube: "uğur mumcu" },
-  { anahtar: "etepe", sube: "esentepe" },
   { anahtar: "esentepe", sube: "esentepe" },
+  { anahtar: "etepe", sube: "esentepe" },
   { anahtar: "soganlik", sube: "soğanlık 2" },
   { anahtar: "sancaktepe", sube: "sancaktepe" },
   { anahtar: "yakacik", sube: "yakacık" },
@@ -11517,7 +11518,10 @@ const NOT_SUBE_DESENLERI = [
 function notMetnindenSubeCoz(metin) {
   const n = subeNotNormalize(metin);
   if (!n) return { subeAdi: "", eslesen: "", magazaNo: null };
-  for (const d of NOT_SUBE_DESENLERI) {
+  const sirali = [...NOT_SUBE_DESENLERI].sort(
+    (a, b) => b.anahtar.length - a.anahtar.length,
+  );
+  for (const d of sirali) {
     if (n.includes(d.anahtar)) {
       return {
         subeAdi: d.sube,
@@ -12557,6 +12561,178 @@ function subeXmldenGoster(siparisListesi) {
 }
 
 /**
+ * Arifoğlu: şube e-irsaliye Not’tan gelir; her irsaliye ayrı çözülür.
+ */
+function arifogluModuMu() {
+  return String(oturum?.markaId || "").trim() === "arifoglu";
+}
+
+/** @type {Map<string, { subeAdi: string, magazaNo: number | null, notHam: string, guid: string, xmlHata: string, cozuldu?: boolean, irsaliyeDurumKodu?: string, irsaliyeDurumAciklamasi?: string }>} */
+const arifogluIrsaliyeSubeHarita = new Map();
+/** @type {Set<string>} */
+const arifogluSubeBekleyen = new Set();
+let arifogluSubeTimer = 0;
+let arifogluSubeBusy = false;
+
+/** @param {string} s */
+function arifogluEidNorm(s) {
+  return String(s || "")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+}
+
+function arifogluIrsaliyeSubeApiUrl() {
+  return `${apiBaseUrl()}/api/arifoglu-irsaliye-sube-by-eid`;
+}
+
+/**
+ * @param {string[]} irsaliyeler
+ * @returns {{ text: string, hepsiHazir: boolean, uyari: boolean, subeAdiDataset: string }}
+ */
+function arifogluKartSubeMetni(irsaliyeler) {
+  const satirlar = [];
+  /** @type {string[]} */
+  const subeler = [];
+  let hepsiHazir = true;
+  let uyari = false;
+  for (const ir of irsaliyeler || []) {
+    const eid = arifogluEidNorm(ir);
+    const hit = arifogluIrsaliyeSubeHarita.get(eid);
+    if (hit?.subeAdi) {
+      const depo = hit.magazaNo != null ? ` · depo ${hit.magazaNo}` : "";
+      satirlar.push(`${ir} → ${hit.subeAdi}${depo}`);
+      subeler.push(hit.subeAdi);
+    } else if (hit?.cozuldu) {
+      const durum = String(hit.irsaliyeDurumAciklamasi || "").trim();
+      const durumEtiket = durum
+        ? ` · ${durum}${hit.irsaliyeDurumKodu ? ` (${hit.irsaliyeDurumKodu})` : ""}`
+        : "";
+      satirlar.push(
+        hit.xmlHata
+          ? `${ir} → şube alınamadı${durumEtiket}`
+          : hit.notHam
+            ? `${ir} → şube eşleşmedi (${hit.notHam})${durumEtiket}`
+            : `${ir} → şube bulunamadı${durumEtiket}`,
+      );
+      uyari = true;
+    } else {
+      hepsiHazir = false;
+      satirlar.push(`${ir} → şube yükleniyor…`);
+    }
+  }
+  const uniq = [...new Set(subeler)];
+  return {
+    text: satirlar.length
+      ? `İrsaliye şube:\n${satirlar.join("\n")}`
+      : "İrsaliye şube: yok",
+    hepsiHazir,
+    uyari,
+    subeAdiDataset: uniq.length === 1 ? uniq[0] : uniq.join(" · "),
+  };
+}
+
+/** @param {string[]} irsaliyeler */
+function arifogluIrsaliyeSubeKuyruga(irsaliyeler) {
+  if (!arifogluModuMu() || !oturum?.auth) return;
+  let eklendi = false;
+  for (const ir of irsaliyeler || []) {
+    const eid = arifogluEidNorm(ir);
+    if (!eid) continue;
+    const hit = arifogluIrsaliyeSubeHarita.get(eid);
+    if (hit?.subeAdi) continue;
+    if (hit?.cozuldu) continue;
+    arifogluSubeBekleyen.add(eid);
+    eklendi = true;
+  }
+  if (eklendi) arifogluSubeFlushPlanla();
+}
+
+function arifogluSubeFlushPlanla() {
+  if (arifogluSubeTimer) clearTimeout(arifogluSubeTimer);
+  arifogluSubeTimer = setTimeout(() => {
+    arifogluSubeTimer = 0;
+    void arifogluSubeFlush();
+  }, 280);
+}
+
+async function arifogluSubeFlush() {
+  if (arifogluSubeBusy || !oturum?.auth || !arifogluModuMu()) return;
+  const ids = [...arifogluSubeBekleyen];
+  if (!ids.length) return;
+  arifogluSubeBusy = true;
+  arifogluSubeBekleyen.clear();
+  try {
+    const ar = oturum.tarihAraligi || {};
+    for (let i = 0; i < ids.length; i += 80) {
+      const dilim = ids.slice(i, i + 80);
+      const r = await fetch(arifogluIrsaliyeSubeApiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kullaniciKodu: oturum.auth.kullaniciKodu,
+          sifre: oturum.auth.sifre,
+          calismaYili: oturum.auth.calismaYili,
+          eIrsaliyeIDs: dilim,
+          ilkTarih: ar.ilk || tarihIlk?.value || "",
+          sonTarih: ar.son || tarihSon?.value || "",
+          filtreCariUnvan: String(oturum.filtreCariUnvan || "").trim(),
+        }),
+      });
+      const j = await r.json();
+      if (!j.basarili || !Array.isArray(j.sonuclar)) continue;
+      for (const s of j.sonuclar) {
+        const eid = arifogluEidNorm(s?.eIrsaliyeID);
+        if (!eid) continue;
+        arifogluIrsaliyeSubeHarita.set(eid, {
+          subeAdi: String(s.subeAdi || ""),
+          magazaNo: s.magazaNo != null ? Number(s.magazaNo) : null,
+          notHam: String(s.notHam || ""),
+          guid: String(s.guid || ""),
+          xmlHata: String(s.xmlHata || ""),
+          irsaliyeDurumKodu: String(s.irsaliyeDurumKodu || ""),
+          irsaliyeDurumAciklamasi: String(s.irsaliyeDurumAciklamasi || ""),
+          cozuldu: true,
+        });
+      }
+      arifogluKartlariSubeYenile();
+    }
+  } catch (e) {
+    console.warn("[ivmegida] arifoglu irsaliye şube:", e);
+  } finally {
+    arifogluSubeBusy = false;
+    if (arifogluSubeBekleyen.size) arifogluSubeFlushPlanla();
+  }
+}
+
+function arifogluKartlariSubeYenile() {
+  if (!arifogluModuMu()) return;
+  for (const kont of tumFaturaGridKonteynerleri()) {
+    for (const art of kont.querySelectorAll(
+      'article.fatura-kart[data-xml-hazir="1"]',
+    )) {
+      const guid = String(art.dataset.guid || "").trim();
+      const meta = guid ? asistanXmlMetaCache.get(guid) : null;
+      const irs = meta?.irsaliyeler;
+      if (!Array.isArray(irs) || !irs.length) continue;
+      const sb = art.querySelector('[data-ek="sube"]');
+      if (!sb) continue;
+      const m = arifogluKartSubeMetni(irs);
+      sb.style.whiteSpace = "pre-line";
+      sb.classList.remove(
+        "fatura-kart-ek-beklemede",
+        "fatura-kart-ek-bos",
+        "fatura-kart-ek-uyari",
+      );
+      if (m.uyari) sb.classList.add("fatura-kart-ek-uyari");
+      sb.textContent = m.text;
+      art.dataset.subeAdi = m.subeAdiDataset;
+    }
+  }
+  subeSecenekleriniDoldur();
+  faturaFiltreUygula();
+}
+
+/**
  * @param {HTMLElement} art
  * @param {{ irsaliyeler: string[], siparisler: string[], notSube?: { subeAdi: string, magazaNo: number | null } } | null} ozet
  * @param {"bekleme"|"hata"|"tamam"} durum
@@ -12586,7 +12762,10 @@ function kartXmlOzetYaz(art, ozet, durum) {
     ir.classList.add("fatura-kart-ek-beklemede");
     sb.classList.add("fatura-kart-ek-beklemede");
     ir.textContent = "İrsaliye no: yükleniyor…";
-    sb.textContent = "Şube / sipariş: yükleniyor…";
+    sb.textContent = arifogluModuMu()
+      ? "İrsaliye şube: yükleniyor…"
+      : "Şube / sipariş: yükleniyor…";
+    sb.style.whiteSpace = "";
     return;
   }
 
@@ -12608,7 +12787,10 @@ function kartXmlOzetYaz(art, ozet, durum) {
     ir.classList.add("fatura-kart-ek-uyari");
     sb.classList.add("fatura-kart-ek-uyari");
     ir.textContent = "İrsaliye no: yüklenemedi";
-    sb.textContent = "Şube / sipariş: yüklenemedi";
+    sb.textContent = arifogluModuMu()
+      ? "İrsaliye şube: yüklenemedi"
+      : "Şube / sipariş: yüklenemedi";
+    sb.style.whiteSpace = "";
     kartiListeDisiYap(art);
     filtreKapat();
     yenileFaturaListeGorunurluk();
@@ -12621,30 +12803,50 @@ function kartXmlOzetYaz(art, ozet, durum) {
     return;
   }
   if (ozet.irsaliyeler.length) {
-    ir.textContent = `İrsaliye no: ${ozet.irsaliyeler.join(" · ")}`;
+    ir.textContent = `İrsaliye no (${ozet.irsaliyeler.length}): ${ozet.irsaliyeler.join(" · ")}`;
   } else {
     ir.classList.add("fatura-kart-ek-bos");
     ir.textContent = "İrsaliye no: yok";
   }
-  let subOz = siparislerdenSubeOzeti(ozet.siparisler, ozet.irsaliyeler);
-  if (!subOz.subeAdi && ozet.notSube && ozet.notSube.subeAdi) {
-    subOz = { subeAdi: ozet.notSube.subeAdi, magazaNo: ozet.notSube.magazaNo ?? null };
-  }
-  const sm = subOz.subeAdi
-    ? {
-      bos: false,
-      uyari: false,
-      text: `Şube: ${subOz.subeAdi}${subOz.magazaNo != null ? ` · mağaza ${subOz.magazaNo}` : ""}`,
+
+  if (arifogluModuMu()) {
+    if (ozet.irsaliyeler.length) {
+      const m = arifogluKartSubeMetni(ozet.irsaliyeler);
+      sb.style.whiteSpace = "pre-line";
+      sb.textContent = m.text;
+      if (m.uyari) sb.classList.add("fatura-kart-ek-uyari");
+      art.dataset.subeAdi = m.subeAdiDataset;
+      arifogluIrsaliyeSubeKuyruga(ozet.irsaliyeler);
+    } else {
+      sb.classList.add("fatura-kart-ek-bos");
+      sb.style.whiteSpace = "";
+      sb.textContent = "İrsaliye şube: yok";
     }
-    : subeOzetiModel(ozet.siparisler);
-  if (sm.bos) {
-    sb.classList.add("fatura-kart-ek-bos");
-    sb.textContent = "Şube / sipariş: yok";
   } else {
-    sb.textContent = sm.text;
-    if (sm.uyari) sb.classList.add("fatura-kart-ek-uyari");
+    sb.style.whiteSpace = "";
+    let subOz = siparislerdenSubeOzeti(ozet.siparisler, ozet.irsaliyeler);
+    if (!subOz.subeAdi && ozet.notSube && ozet.notSube.subeAdi) {
+      subOz = {
+        subeAdi: ozet.notSube.subeAdi,
+        magazaNo: ozet.notSube.magazaNo ?? null,
+      };
+    }
+    const sm = subOz.subeAdi
+      ? {
+          bos: false,
+          uyari: false,
+          text: `Şube: ${subOz.subeAdi}${subOz.magazaNo != null ? ` · mağaza ${subOz.magazaNo}` : ""}`,
+        }
+      : subeOzetiModel(ozet.siparisler);
+    if (sm.bos) {
+      sb.classList.add("fatura-kart-ek-bos");
+      sb.textContent = "Şube / sipariş: yok";
+    } else {
+      sb.textContent = sm.text;
+      if (sm.uyari) sb.classList.add("fatura-kart-ek-uyari");
+    }
+    art.dataset.subeAdi = subOz.subeAdi || "";
   }
-  art.dataset.subeAdi = subOz.subeAdi || "";
 
   if (!ozet.irsaliyeler.length) {
     kartIrsaliyesizBolumuneTasi(art);
@@ -12911,6 +13113,7 @@ async function kartlaraXmlOzetleriBas(auth, kalemler) {
         // Ne SBE öneki ne de sabit Not deseni eşleşmediyse, son çare olarak
         // Not metnini yapay zekâya gönderip izinli şubelerden birine eşle.
         if (
+          !arifogluModuMu() &&
           !siparislerdenSubeOzeti(ozetSip, ozetIrs).subeAdi &&
           !ozet.notSube.subeAdi
         ) {
@@ -16292,6 +16495,7 @@ async function listeyiTarihleYenile() {
     const apiFat = j.yoreFaturalari || [];
     const yeni = {
       v: 2,
+      markaId: String(oturum.markaId || "").trim() || undefined,
       filtreCariUnvan: j.filtreCariUnvan ?? oturum.filtreCariUnvan,
       tarihAraligi: j.tarihAraligi ?? {
         ilk: tarihIlk.value,
@@ -16336,6 +16540,13 @@ function listeyiEkranaUygula(data) {
     heroUnvan.textContent =
       data.filtreCariUnvan ||
       "Yöre Süt Ürünleri Gıda ve İnşaat Pazarlama Sanayi Ticaret A.Ş.";
+  }
+  try {
+    document.title = arifogluModuMu()
+      ? "Arifoğlu faturaları — İvmegida"
+      : "Yöre Süt faturaları — İvmegida";
+  } catch {
+    /* ignore */
   }
   if (metaFiltre) metaFiltre.textContent = data.filtreCariUnvan || "—";
   const ar = data.tarihAraligi || {};

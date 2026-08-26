@@ -23,8 +23,21 @@ import {
   gunlukExcelDosyaAdi,
   gunlukKabulExcelBuffer,
   istanbulGunUtcAralik,
+  istanbulTarihAralikUtc,
+  kabulRaporTarihEtiketi,
   istanbulYmd,
 } from "./gunlukKabulRaporu.mjs";
+import {
+  irsaliyeSubeXmlDen,
+  notMetnindenSubeCoz,
+} from "./arifogluSubeCoz.mjs";
+import {
+  arifogluIrsaliyeDbGetMap,
+  arifogluIrsaliyeDbGetByEIds,
+  arifogluIrsaliyeDbUpsert,
+  arifogluIrsaliyeDbUpsertBatch,
+  arifogluIrsaliyeDbSayim,
+} from "./arifogluIrsaliyeDb.mjs";
 import {
   stokKartDbAktifMi,
   stokKartDbYapilandirildiMi,
@@ -438,6 +451,21 @@ const API_GELEN_FATURA_PDF_URL =
 const API_EBELGE_XML_URL =
   process.env.API_EBELGE_XML_URL ||
   "http://192.168.1.100:8094/Api/APIMethods/EBelgeXMLV2";
+
+/** Mikro EIrsaliyeListesiV2 — gelen e-irsaliye listesi */
+function mikroEIrsaliyeListesiUrlCoz() {
+  const explicit = String(process.env.API_EIRSALIYE_LISTESI_URL ?? "").trim();
+  if (explicit) return explicit;
+  try {
+    const u = new URL(API_GELEN_FATURALAR_URL);
+    const p = u.pathname.replace(/\/[^/]*$/, "/EIrsaliyeListesiV2");
+    return `${u.origin}${p}`;
+  } catch {
+    return "http://192.168.1.100:8094/Api/APIMethods/EIrsaliyeListesiV2";
+  }
+}
+
+const API_EIRSALIYE_LISTESI_URL = mikroEIrsaliyeListesiUrlCoz();
 
 /** Mikro İrsaliyeDuzeltV2 — fatura kalemlerinin irsaliye satırı olarak gönderilmesi */
 const API_IRSALIYE_DUZELT_URL =
@@ -2649,6 +2677,8 @@ function ebelgeXmlCikar(obj) {
   if (d == null) return null;
 
   const anahtarlar = [
+    "BelgeXML",
+    "BelgeXml",
     "EBelgeXML",
     "EBelgeXml",
     "eBelgeXML",
@@ -8687,8 +8717,11 @@ app.post("/api/kabul-rapor-kaydet", async (req, res) => {
 });
 
 /**
- * Gün içinde kabul edilen faturaların Excel raporu.
- * Query: kullaniciKodu, tarih=YYYY-MM-DD (İstanbul), ozet=1 (yalnızca sayı),
+ * Kabul edilen faturaların Excel raporu.
+ * Query: kullaniciKodu,
+ *        tarih=YYYY-MM-DD (tek gün, geriye uyum),
+ *        ilkTarih + sonTarih=YYYY-MM-DD (aralık),
+ *        ozet=1 (yalnızca sayı),
  *        guidler=g1,g2 (opsiyonel — yalnızca bu faturalar).
  */
 app.get("/api/gunluk-kabul-excel", async (req, res) => {
@@ -8700,14 +8733,46 @@ app.get("/api/gunluk-kabul-excel", async (req, res) => {
         hata: "kullaniciKodu sorgu parametresi zorunludur.",
       });
     }
+
     const tarihHam = String(req.query.tarih ?? "").trim();
-    const ymd = tarihHam || istanbulYmd();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+    const ilkHam = String(req.query.ilkTarih ?? "").trim();
+    const sonHam = String(req.query.sonTarih ?? "").trim();
+    const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
+
+    let ilkYmd = "";
+    let sonYmd = "";
+    if (ilkHam || sonHam) {
+      ilkYmd = ilkHam || sonHam;
+      sonYmd = sonHam || ilkHam;
+    } else {
+      ilkYmd = tarihHam || istanbulYmd();
+      sonYmd = ilkYmd;
+    }
+    if (!ymdRe.test(ilkYmd) || !ymdRe.test(sonYmd)) {
       return res.status(400).json({
         basarili: false,
-        hata: "tarih YYYY-MM-DD olmalı.",
+        hata: "tarih / ilkTarih / sonTarih YYYY-MM-DD olmalı.",
       });
     }
+    if (ilkYmd > sonYmd) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Başlangıç tarihi bitişten sonra olamaz.",
+      });
+    }
+    const gunFark =
+      (Date.parse(`${sonYmd}T00:00:00+03:00`) -
+        Date.parse(`${ilkYmd}T00:00:00+03:00`)) /
+        (24 * 60 * 60 * 1000) +
+      1;
+    if (gunFark > 93) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "En fazla 93 günlük aralık seçilebilir.",
+      });
+    }
+
+    const tarihEtiket = kabulRaporTarihEtiketi(ilkYmd, sonYmd);
     const guidlerHam = String(req.query.guidler ?? "").trim();
     const guidler = guidlerHam
       ? guidlerHam
@@ -8719,25 +8784,29 @@ app.get("/api/gunluk-kabul-excel", async (req, res) => {
       guidler.length > 0
         ? arsivListeGuidler(kk, guidler)
         : (() => {
-            const { startIso, endIso } = istanbulGunUtcAralik(ymd);
+            const { startIso, endIso } = istanbulTarihAralikUtc(ilkYmd, sonYmd);
             return arsivListeKabulEdilenTarih(kk, startIso, endIso);
           })();
     if (String(req.query.ozet ?? "").trim() === "1") {
       return res.json({
         basarili: true,
-        tarih: ymd,
+        tarih: ilkYmd === sonYmd ? ilkYmd : undefined,
+        ilkTarih: ilkYmd,
+        sonTarih: sonYmd,
+        tarihEtiket,
         faturaSayisi: faturalar.length,
       });
     }
     const buffer = await gunlukKabulExcelBuffer({
-      tarihYmd: ymd,
+      tarihYmd: ilkYmd === sonYmd ? ilkYmd : `${ilkYmd}_${sonYmd}`,
+      tarihEtiket,
       kullaniciKodu: kk,
       faturalar,
     });
     const ad =
       guidler.length > 0
-        ? `kabul-raporu-${ymd}-${faturalar.length}fatura.xlsx`
-        : gunlukExcelDosyaAdi(ymd);
+        ? `kabul-raporu-${ilkYmd === sonYmd ? ilkYmd : `${ilkYmd}_${sonYmd}`}-${faturalar.length}fatura.xlsx`
+        : gunlukExcelDosyaAdi(ilkYmd, sonYmd);
     res.setHeader(
       "Content-Type",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -9143,6 +9212,673 @@ async function mikroYoreFaturaListesi(p) {
   };
 }
 
+/**
+ * Mikro EBelgeXMLV2 — e-fatura / e-arşiv / e-irsaliye XML.
+ * @param {{ kullaniciKodu: string, sifre: string, calismaYili?: string|number, uuid: string, eFaturaTipi?: number, eBelgeTipi?: number }} p
+ */
+async function mikroEBelgeXmlGetir(p) {
+  const uid = String(p.uuid || "").trim();
+  if (!uid) {
+    return { basarili: false, hata: "UUID zorunludur." };
+  }
+  const cy = Number.parseInt(String(p.calismaYili ?? "2026"), 10) || 2026;
+  const mikro = {
+    ApiKey: API_KEY,
+    CalismaYili: cy,
+    FirmaKodu: FIRMA_KODU,
+    KullaniciKodu: String(p.kullaniciKodu ?? ""),
+    Sifre: buildPasswordHash(p.sifre),
+    EBelge: {
+      EFaturaTipi: Number(p.eFaturaTipi) || 1,
+      EBelgeTipi: Number(p.eBelgeTipi) ?? 1,
+      UUID: uid,
+    },
+  };
+
+  const upstream = await fetch(API_EBELGE_XML_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, application/xml, text/xml, */*",
+    },
+    body: JSON.stringify({ Mikro: mikro }),
+  });
+
+  const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+  const text = await upstream.text();
+
+  if (
+    ct.includes("xml") ||
+    text.trimStart().startsWith("<?xml") ||
+    (text.trimStart().startsWith("<") && text.trimStart().length > 30)
+  ) {
+    if (!upstream.ok) {
+      return { basarili: false, hata: "e-Belge XML isteği başarısız (HTTP)." };
+    }
+    return { basarili: true, xml: text };
+  }
+
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { basarili: false, hata: "API geçersiz yanıt verdi." };
+  }
+
+  if (!upstream.ok) {
+    return {
+      basarili: false,
+      hata: "e-Belge XML isteği başarısız (HTTP).",
+      yanit: data,
+    };
+  }
+
+  if (!mikroSatirBasarili(data)) {
+    return {
+      basarili: false,
+      hata: data?.result?.[0]?.ErrorMessage || "XML alınamadı.",
+      yanit: data,
+    };
+  }
+
+  const xml = ebelgeXmlCikar(data);
+  if (!xml) {
+    return { basarili: false, hata: "Yanıtta XML bulunamadı.", yanit: data };
+  }
+  return { basarili: true, xml };
+}
+
+/** Mikro e-irsaliye: yalnızca «İrsaliye oluşturuldu» (durum kodu 1000). */
+function arifogluIrsaliyeOlusturulduMu(x) {
+  const kod = String(
+    x?.irsaliyeDurumKodu ?? x?.IrsaliyeDurumKodu ?? "",
+  ).trim();
+  if (kod === "1000") return true;
+  const acik = String(x?.irsaliyeDurumAciklamasi ?? "")
+    .trim()
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return acik === "irsaliye olusturuldu";
+}
+
+/**
+ * @param {Record<string, unknown>} cached
+ * @param {Record<string, unknown>} satir
+ * @param {string} [kullaniciKodu] — şube düzeltmesi DB’ye yazılacaksa
+ */
+function arifogluIrsaliyeOnbellekSubeUygula(cached, satir, kullaniciKodu = "") {
+  satir.subeAdi = cached.subeAdi;
+  satir.magazaNo = cached.magazaNo;
+  satir.notHam = cached.notHam;
+  satir.subeEslesen = cached.subeEslesen;
+  satir.subeKaynak = cached.subeKaynak;
+  satir.xmlHata = cached.xmlHata;
+  satir.onbellekten = true;
+
+  // Eski önbellek: «maltepe» deseni «MALTEPE 3»ü yanlışlıkla maltepe 1 yapmış olabilir.
+  const notHam = String(cached.notHam || "").trim();
+  if (!notHam) return;
+  const taze = notMetnindenSubeCoz(notHam);
+  if (!taze.subeAdi) return;
+  const eskiAd = String(cached.subeAdi || "").trim();
+  const eskiNo = cached.magazaNo != null ? Number(cached.magazaNo) : null;
+  if (taze.subeAdi === eskiAd && taze.magazaNo === eskiNo) return;
+
+  satir.subeAdi = taze.subeAdi;
+  satir.magazaNo = taze.magazaNo;
+  satir.subeEslesen = taze.eslesen;
+  satir.subeKaynak = "not";
+  satir.onbellekten = false;
+  const kk = String(kullaniciKodu || "").trim();
+  if (kk) {
+    arifogluIrsaliyeDbUpsert(
+      kk,
+      {
+        ...satir,
+        subeAdi: taze.subeAdi,
+        magazaNo: taze.magazaNo,
+        subeEslesen: taze.eslesen,
+        subeKaynak: "not",
+        notHam,
+      },
+      { subeGuncelle: true },
+    );
+  }
+}
+
+/**
+ * EIrsaliyeListesiV2 + isteğe bağlı XML ile şube çözümü (Arifoğlu).
+ * @param {Record<string, unknown>} p
+ */
+async function mikroArifogluIrsaliyeListesi(p) {
+  const kullaniciKodu = String(p.kullaniciKodu ?? "");
+  const sifre = p.sifre ?? "";
+  const calismaYili = p.calismaYili ?? "2026";
+  const filtreCariUnvan = String(
+    p.filtreCariUnvan || ARIFOLU_CARI_UNVAN || "Arifoğlu",
+  ).trim();
+  const {
+    ilkTarih,
+    sonTarih,
+    index = 0,
+    size = 100,
+    firmaNo = 0,
+    subeNo = 0,
+    eIrsaliyeTipi = 1,
+  } = p;
+  const xmlSubeHesapla = p.xmlSubeHesapla !== false;
+  const xmlParalel = Math.min(Math.max(Number(p.xmlParalel) || 6, 1), 12);
+
+  const giris = await mikroSadeceGiris({
+    kullaniciKodu,
+    sifre,
+    calismaYili,
+    firmaNo,
+    subeNo,
+  });
+  if (!giris.basarili) return giris;
+
+  const cy = Number.parseInt(String(calismaYili), 10) || 2026;
+  const ilk = (ilkTarih && String(ilkTarih).trim()) || `${cy}-01-02`;
+  const son = (sonTarih && String(sonTarih).trim()) || todayYmd();
+  const sifreHash = buildPasswordHash(sifre);
+  const sayfaBoyutu = Math.min(Math.max(Number(size) || 100, 1), 250);
+  const baslangicIndex = Math.max(0, Number(index) || 0);
+  const tumSayfalariCek = p.tumSayfalariCek !== false;
+  const maxSayfa = Math.min(Math.max(Number(p.maxSayfa) || 40, 1), 80);
+
+  /** @type {Record<string, unknown>[]} */
+  let tumListe = [];
+  /** @type {Record<string, unknown> | null} */
+  let sonIstek = null;
+  /** @type {unknown} */
+  let sonYanit = null;
+
+  for (let sayfa = 0; sayfa < (tumSayfalariCek ? maxSayfa : 1); sayfa++) {
+    const sayfaIndex = tumSayfalariCek ? sayfa : baslangicIndex;
+    const mikro = {
+      ApiKey: API_KEY,
+      CalismaYili: cy,
+      FirmaKodu: FIRMA_KODU,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: sifreHash,
+      IlkTarih: ilk,
+      SonTarih: son,
+      Index: sayfaIndex,
+      Size: sayfaBoyutu,
+      EIrsaliyeTipi: Number(eIrsaliyeTipi) || 1,
+    };
+
+    const upstream = await fetch(API_EIRSALIYE_LISTESI_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ Mikro: mikro }),
+    });
+
+    const text = await upstream.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+
+    const { ApiKey: _fk, ...istekLog } = mikro;
+    sonIstek = istekLog;
+    sonYanit = data;
+
+    if (!upstream.ok) {
+      return {
+        basarili: false,
+        girisOk: true,
+        hata: "E-irsaliye listesi isteği başarısız (HTTP).",
+        girisIstek: giris.girisIstek,
+        irsaliyeIstek: istekLog,
+        irsaliyeYanit: data,
+      };
+    }
+
+    const parca = mikroListeyiAyikla(data);
+    const msg =
+      data?.result?.[0]?.ErrorMessage || "E-irsaliye listesi alınamadı.";
+    if (!mikroSatirBasarili(data)) {
+      if (mikroListeBosMesajiMi(msg) || parca.length === 0) {
+        break;
+      }
+      return {
+        basarili: false,
+        girisOk: true,
+        hata: msg,
+        girisIstek: giris.girisIstek,
+        irsaliyeIstek: istekLog,
+        irsaliyeYanit: data,
+      };
+    }
+
+    tumListe = tumListe.concat(parca);
+    if (!tumSayfalariCek || parca.length < sayfaBoyutu) break;
+  }
+
+  const arifogluHam = tumListe.filter((x) =>
+    faturaFiltreCariUyuyorMu(String(x.cariUnvan ?? ""), filtreCariUnvan),
+  );
+
+  /** Varsayılan: yalnızca «İrsaliye oluşturuldu» (1000). Şube by-eid için tüm durumlar. */
+  const sadeceOlusturuldu = p.sadeceOlusturuldu !== false;
+  const olusturulduListe = arifogluHam.filter((x) =>
+    arifogluIrsaliyeOlusturulduMu(x),
+  );
+  const kaynakListe = sadeceOlusturuldu ? olusturulduListe : arifogluHam;
+
+  /** @type {Record<string, unknown>[]} */
+  let zenginListe = kaynakListe.map((x) => ({
+    guid: String(x.guid ?? x.Guid ?? "").trim(),
+    eIrsaliyeID: String(x.eIrsaliyeID ?? x.EIrsaliyeID ?? "").trim(),
+    irsaliyeTipi: String(x.irsaliyeTipi ?? "").trim(),
+    irsaliyeTuru: String(x.irsaliyeTuru ?? "").trim(),
+    irsaliyeDurumKodu: String(x.irsaliyeDurumKodu ?? "").trim(),
+    irsaliyeDurumAciklamasi: String(x.irsaliyeDurumAciklamasi ?? "").trim(),
+    gIBDurumKodu: String(x.gIBDurumKodu ?? "").trim(),
+    gIBDurumAciklamasi: String(x.gIBDurumAciklamasi ?? "").trim(),
+    vergiKimlikNo: String(x.vergiKimlikNo ?? "").trim(),
+    cariUnvan: String(x.cariUnvan ?? "").trim(),
+    zarfID: String(x.zarfID ?? "").trim(),
+    subeAdi: "",
+    magazaNo: null,
+    notHam: "",
+    subeEslesen: "",
+    subeKaynak: "",
+    xmlHata: "",
+    onbellekten: false,
+  }));
+
+  const guids = zenginListe
+    .map((s) => String(s.guid || "").trim())
+    .filter(Boolean);
+  const cacheMap = arifogluIrsaliyeDbGetMap(kullaniciKodu, guids);
+  let onbellekten = 0;
+
+  for (const satir of zenginListe) {
+    const g = String(satir.guid || "").trim();
+    const cached = cacheMap.get(g);
+    if (!cached) continue;
+    arifogluIrsaliyeOnbellekSubeUygula(cached, satir, kullaniciKodu);
+    onbellekten++;
+  }
+
+  /** @type {Record<string, unknown>[]} */
+  const cozulecek = xmlSubeHesapla
+    ? zenginListe.filter((s) => !cacheMap.has(String(s.guid || "").trim()))
+    : [];
+
+  let yeniCozulen = 0;
+
+  if (cozulecek.length > 0) {
+    /** @param {Record<string, unknown>} satir */
+    async function tekSatirSube(satir) {
+      const guid = String(satir.guid || "").trim();
+      if (!guid) return;
+      try {
+        const xr = await mikroEBelgeXmlGetir({
+          kullaniciKodu,
+          sifre,
+          calismaYili: cy,
+          uuid: guid,
+          eFaturaTipi: 1,
+          eBelgeTipi: 2,
+        });
+        if (!xr.basarili || typeof xr.xml !== "string") {
+          satir.xmlHata = String(xr.hata || "XML alınamadı.");
+          return;
+        }
+        const coz = irsaliyeSubeXmlDen(xr.xml);
+        satir.subeAdi = coz.subeAdi;
+        satir.magazaNo = coz.magazaNo;
+        satir.notHam = coz.notHam;
+        satir.subeEslesen = coz.eslesen;
+        satir.subeKaynak = coz.kaynak;
+        if (!coz.subeAdi && coz.notHam) {
+          const yedek = notMetnindenSubeCoz(coz.notHam);
+          if (yedek.subeAdi) {
+            satir.subeAdi = yedek.subeAdi;
+            satir.magazaNo = yedek.magazaNo;
+            satir.subeEslesen = yedek.eslesen;
+          }
+        }
+        yeniCozulen++;
+      } catch (e) {
+        satir.xmlHata = String(e instanceof Error ? e.message : e);
+      }
+    }
+
+    for (let i = 0; i < cozulecek.length; i += xmlParalel) {
+      const dilim = cozulecek.slice(i, i + xmlParalel);
+      await Promise.all(dilim.map((s) => tekSatirSube(s)));
+    }
+
+    arifogluIrsaliyeDbUpsertBatch(kullaniciKodu, cozulecek, {
+      subeGuncelle: true,
+    });
+  }
+
+  const onbellekMeta = zenginListe.filter((s) =>
+    cacheMap.has(String(s.guid || "").trim()),
+  );
+  if (onbellekMeta.length) {
+    arifogluIrsaliyeDbUpsertBatch(kullaniciKodu, onbellekMeta, {
+      subeGuncelle: false,
+    });
+  }
+
+  const subeSayim = /** @type {Record<string, number>} */ ({});
+  let subesiz = 0;
+  for (const s of zenginListe) {
+    const ad = String(s.subeAdi || "").trim();
+    if (ad) subeSayim[ad] = (subeSayim[ad] || 0) + 1;
+    else subesiz++;
+  }
+
+  const dbSayim = arifogluIrsaliyeDbSayim(kullaniciKodu);
+
+  return {
+    basarili: true,
+    girisOk: true,
+    markaId: "arifoglu",
+    filtreCariUnvan,
+    tarihAraligi: { ilk, son },
+    toplamGelen: tumListe.length,
+    arifogluHamAdet: arifogluHam.length,
+    olusturulduAdet: olusturulduListe.length,
+    irsaliyeler: zenginListe,
+    subeOzet: { subeSayim, subesiz },
+    onbellek: {
+      onbellekten,
+      yeniCozulen,
+      dbToplam: dbSayim.toplam,
+      dbSubeli: dbSayim.subeli,
+    },
+    girisIstek: giris.girisIstek,
+    irsaliyeIstek: sonIstek,
+    irsaliyeYanit: sonYanit,
+  };
+}
+
+/**
+ * Seçili irsaliye GUID'leri için e-irsaliye XML → şube (toplu).
+ * @param {Record<string, unknown>} p
+ */
+async function mikroArifogluIrsaliyeSubeToplu(p) {
+  const kullaniciKodu = String(p.kullaniciKodu ?? "");
+  const sifre = p.sifre ?? "";
+  const calismaYili = p.calismaYili ?? "2026";
+  const guids = Array.isArray(p.guids)
+    ? p.guids.map((g) => String(g ?? "").trim()).filter(Boolean)
+    : [];
+  if (!guids.length) {
+    return { basarili: false, hata: "GUID listesi boş." };
+  }
+  if (guids.length > 120) {
+    return { basarili: false, hata: "En fazla 120 GUID gönderilebilir." };
+  }
+
+  const giris = await mikroSadeceGiris({
+    kullaniciKodu,
+    sifre,
+    calismaYili,
+  });
+  if (!giris.basarili) return giris;
+
+  const cy = Number.parseInt(String(calismaYili), 10) || 2026;
+  const xmlParalel = Math.min(Math.max(Number(p.xmlParalel) || 6, 1), 12);
+
+  const cacheMap = arifogluIrsaliyeDbGetMap(kullaniciKodu, guids);
+
+  /** @type {Record<string, unknown>[]} */
+  const sonuclar = guids.map((guid) => {
+    const cached = cacheMap.get(guid);
+    if (cached) {
+      const satir = { ...cached, onbellekten: true };
+      arifogluIrsaliyeOnbellekSubeUygula(cached, satir, kullaniciKodu);
+      return satir;
+    }
+    return {
+      guid,
+      subeAdi: "",
+      magazaNo: null,
+      notHam: "",
+      subeEslesen: "",
+      subeKaynak: "",
+      xmlHata: "",
+      onbellekten: false,
+    };
+  });
+
+  const cozulecek = sonuclar.filter((s) => !String(s.subeAdi || "").trim());
+
+  /** @param {Record<string, unknown>} satir */
+  async function tekSatirSube(satir) {
+    const guid = String(satir.guid || "").trim();
+    if (!guid) return;
+    try {
+      const xr = await mikroEBelgeXmlGetir({
+        kullaniciKodu,
+        sifre,
+        calismaYili: cy,
+        uuid: guid,
+        eFaturaTipi: 1,
+        eBelgeTipi: 2,
+      });
+      if (!xr.basarili || typeof xr.xml !== "string") {
+        satir.xmlHata = String(xr.hata || "XML alınamadı.");
+        return;
+      }
+      const coz = irsaliyeSubeXmlDen(xr.xml);
+      satir.subeAdi = coz.subeAdi;
+      satir.magazaNo = coz.magazaNo;
+      satir.notHam = coz.notHam;
+      satir.subeEslesen = coz.eslesen;
+      satir.subeKaynak = coz.kaynak;
+    } catch (e) {
+      satir.xmlHata = String(e instanceof Error ? e.message : e);
+    }
+  }
+
+  for (let i = 0; i < cozulecek.length; i += xmlParalel) {
+    const dilim = cozulecek.slice(i, i + xmlParalel);
+    await Promise.all(dilim.map((s) => tekSatirSube(s)));
+  }
+
+  if (cozulecek.length) {
+    arifogluIrsaliyeDbUpsertBatch(kullaniciKodu, cozulecek, {
+      subeGuncelle: true,
+    });
+  }
+
+  return {
+    basarili: true,
+    girisOk: true,
+    sonuclar,
+    onbellekten: sonuclar.filter((s) => s.onbellekten).length,
+    yeniCozulen: cozulecek.length,
+  };
+}
+
+/**
+ * e-irsaliye no listesi → şube (önbellek + gerekirse XML).
+ * GUID bilinmeyenler için tarih aralığında EIrsaliyeListesiV2 ile eşlenir.
+ * @param {Record<string, unknown>} p
+ */
+async function mikroArifogluIrsaliyeSubeByEIds(p) {
+  const kullaniciKodu = String(p.kullaniciKodu ?? "").trim();
+  const sifre = p.sifre ?? "";
+  const calismaYili = p.calismaYili ?? "2026";
+  const filtreCariUnvan = String(
+    p.filtreCariUnvan || ARIFOLU_CARI_UNVAN || "Arifoğlu",
+  ).trim();
+  const eIds = [
+    ...new Set(
+      (Array.isArray(p.eIrsaliyeIDs) ? p.eIrsaliyeIDs : [])
+        .map((x) => String(x ?? "").trim().toLocaleUpperCase("tr-TR"))
+        .filter(Boolean),
+    ),
+  ];
+  if (!eIds.length) {
+    return { basarili: false, hata: "e-irsaliye no listesi boş." };
+  }
+  if (eIds.length > 200) {
+    return { basarili: false, hata: "En fazla 200 e-irsaliye no gönderilebilir." };
+  }
+
+  const cacheByEid = arifogluIrsaliyeDbGetByEIds(kullaniciKodu, eIds);
+
+  /** @type {Map<string, Record<string, unknown>>} */
+  const harita = new Map();
+  for (const eid of eIds) {
+    const cached = cacheByEid.get(eid);
+    if (!cached) {
+      harita.set(eid, {
+        eIrsaliyeID: eid,
+        guid: "",
+        subeAdi: "",
+        magazaNo: null,
+        notHam: "",
+        subeEslesen: "",
+        subeKaynak: "",
+        xmlHata: "",
+        onbellekten: false,
+      });
+      continue;
+    }
+    const satir = {
+      eIrsaliyeID: eid,
+      guid: cached.guid,
+      subeAdi: cached.subeAdi,
+      magazaNo: cached.magazaNo,
+      notHam: cached.notHam,
+      subeEslesen: cached.subeEslesen,
+      subeKaynak: cached.subeKaynak,
+      xmlHata: cached.xmlHata,
+      onbellekten: true,
+    };
+    arifogluIrsaliyeOnbellekSubeUygula(cached, satir, kullaniciKodu);
+    harita.set(eid, satir);
+  }
+
+  const guidEksik = eIds.filter((eid) => !String(harita.get(eid)?.guid || "").trim());
+  if (guidEksik.length) {
+    const ilk = String(p.ilkTarih || "").trim();
+    const son = String(p.sonTarih || "").trim();
+    if (ilk && son) {
+      const liste = await mikroArifogluIrsaliyeListesi({
+        kullaniciKodu,
+        sifre,
+        calismaYili,
+        ilkTarih: ilk,
+        sonTarih: son,
+        filtreCariUnvan,
+        xmlSubeHesapla: false,
+        sadeceOlusturuldu: false,
+      });
+      if (liste.basarili && Array.isArray(liste.irsaliyeler)) {
+        /** @type {Map<string, Record<string, unknown>>} */
+        const listeMap = new Map();
+        for (const row of liste.irsaliyeler) {
+          const eid = String(row.eIrsaliyeID || "")
+            .trim()
+            .toLocaleUpperCase("tr-TR");
+          if (!eid || listeMap.has(eid)) continue;
+          listeMap.set(eid, row);
+        }
+        for (const eid of guidEksik) {
+          const hit = listeMap.get(eid);
+          if (!hit) continue;
+          const mevcut = harita.get(eid) || {
+            eIrsaliyeID: eid,
+            guid: "",
+            subeAdi: "",
+            magazaNo: null,
+            notHam: "",
+            subeEslesen: "",
+            subeKaynak: "",
+            xmlHata: "",
+            onbellekten: false,
+          };
+          mevcut.guid = String(hit.guid || "").trim();
+          mevcut.irsaliyeDurumKodu = String(hit.irsaliyeDurumKodu || "");
+          mevcut.irsaliyeDurumAciklamasi = String(
+            hit.irsaliyeDurumAciklamasi || "",
+          );
+          mevcut.gIBDurumKodu = String(hit.gIBDurumKodu || "");
+          mevcut.gIBDurumAciklamasi = String(hit.gIBDurumAciklamasi || "");
+          if (hit.subeAdi && !mevcut.subeAdi) {
+            mevcut.subeAdi = hit.subeAdi;
+            mevcut.magazaNo = hit.magazaNo ?? null;
+            mevcut.notHam = hit.notHam || "";
+            mevcut.subeEslesen = hit.subeEslesen || "";
+            mevcut.subeKaynak = hit.subeKaynak || "";
+            mevcut.onbellekten = !!hit.onbellekten;
+          }
+          harita.set(eid, mevcut);
+        }
+      }
+    }
+  }
+
+  const xmlGerek = eIds
+    .map((eid) => harita.get(eid))
+    .filter(
+      (s) =>
+        s &&
+        String(s.guid || "").trim() &&
+        !String(s.subeAdi || "").trim(),
+    );
+
+  if (xmlGerek.length) {
+    const guidler = [
+      ...new Set(xmlGerek.map((s) => String(s.guid || "").trim()).filter(Boolean)),
+    ];
+    const xmlSonuc = await mikroArifogluIrsaliyeSubeToplu({
+      kullaniciKodu,
+      sifre,
+      calismaYili,
+      guids: guidler,
+      xmlParalel: p.xmlParalel,
+    });
+    if (xmlSonuc.basarili && Array.isArray(xmlSonuc.sonuclar)) {
+      /** @type {Map<string, Record<string, unknown>>} */
+      const byGuid = new Map();
+      for (const row of xmlSonuc.sonuclar) {
+        const g = String(row.guid || "").trim();
+        if (g) byGuid.set(g, row);
+      }
+      for (const satir of xmlGerek) {
+        const g = String(satir.guid || "").trim();
+        const hit = byGuid.get(g);
+        if (!hit) continue;
+        satir.subeAdi = hit.subeAdi || "";
+        satir.magazaNo = hit.magazaNo ?? null;
+        satir.notHam = hit.notHam || "";
+        satir.subeEslesen = hit.subeEslesen || "";
+        satir.subeKaynak = hit.subeKaynak || "";
+        satir.xmlHata = hit.xmlHata || "";
+        satir.onbellekten = !!hit.onbellekten;
+      }
+    }
+  }
+
+  const sonuclar = eIds.map((eid) => harita.get(eid));
+  return {
+    basarili: true,
+    sonuclar,
+    onbellekten: sonuclar.filter((s) => s?.onbellekten).length,
+    subeli: sonuclar.filter((s) => String(s?.subeAdi || "").trim()).length,
+  };
+}
+
 app.post("/api/login", async (req, res) => {
   try {
     const body = req.body || {};
@@ -9264,6 +10000,192 @@ app.post("/api/yore-faturalar", async (req, res) => {
 
     const { girisIstek: _gi, faturaIstek: _fi, markalar: _m, ...ozet } = sonuc;
     return res.json({ basarili: true, ...ozet });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/** Arifoğlu gelen e-irsaliyeler (EIrsaliyeListesiV2) + XML Not → şube */
+app.post("/api/arifoglu-irsaliyeler", async (req, res) => {
+  try {
+    const {
+      kullaniciKodu,
+      sifre,
+      calismaYili = "2026",
+      ilkTarih,
+      sonTarih,
+      filtreCariUnvan,
+      xmlSubeHesapla = true,
+      xmlParalel,
+    } = req.body || {};
+
+    if (!String(kullaniciKodu || "").trim()) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+    const ilk = String(ilkTarih || "").trim();
+    const son = String(sonTarih || "").trim();
+    if (!ilk || !son) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Başlangıç ve bitiş tarihi zorunludur.",
+      });
+    }
+    if (ilk > son) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Bitiş tarihi başlangıçtan önce olamaz.",
+      });
+    }
+
+    const filtre =
+      String(filtreCariUnvan || "").trim() || ARIFOLU_CARI_UNVAN || "Arifoğlu";
+
+    const sonuc = await mikroArifogluIrsaliyeListesi({
+      kullaniciKodu,
+      sifre,
+      calismaYili,
+      ilkTarih: ilk,
+      sonTarih: son,
+      filtreCariUnvan: filtre,
+      size: 250,
+      xmlSubeHesapla: xmlSubeHesapla !== false,
+      xmlParalel,
+    });
+
+    if (!sonuc.basarili) {
+      return res.status(200).json({
+        basarili: false,
+        hata: sonuc.hata || "Liste alınamadı.",
+        girisOk: sonuc.girisOk,
+      });
+    }
+
+    const {
+      girisIstek: _gi,
+      irsaliyeIstek: _ii,
+      irsaliyeYanit: _iy,
+      ...ozet
+    } = sonuc;
+    return res.json({ basarili: true, ...ozet });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/** Arifoğlu irsaliye GUID listesi → XML Not ile şube (toplu, en fazla 120) */
+app.post("/api/arifoglu-irsaliye-sube", async (req, res) => {
+  try {
+    const {
+      kullaniciKodu,
+      sifre,
+      calismaYili = "2026",
+      guids,
+      xmlParalel,
+    } = req.body || {};
+
+    if (!String(kullaniciKodu || "").trim()) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    const sonuc = await mikroArifogluIrsaliyeSubeToplu({
+      kullaniciKodu,
+      sifre,
+      calismaYili,
+      guids,
+      xmlParalel,
+    });
+
+    if (!sonuc.basarili) {
+      return res.status(200).json({
+        basarili: false,
+        hata: sonuc.hata || "Şube hesaplanamadı.",
+        girisOk: sonuc.girisOk,
+      });
+    }
+
+    const { girisIstek: _gi, ...ozet } = sonuc;
+    return res.json({ basarili: true, ...ozet });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/** Arifoğlu e-irsaliye no (ARI…) → şube (önbellek / XML) */
+app.post("/api/arifoglu-irsaliye-sube-by-eid", async (req, res) => {
+  try {
+    const {
+      kullaniciKodu,
+      sifre,
+      calismaYili = "2026",
+      eIrsaliyeIDs,
+      ilkTarih,
+      sonTarih,
+      filtreCariUnvan,
+      xmlParalel,
+    } = req.body || {};
+
+    if (!String(kullaniciKodu || "").trim()) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    const sonuc = await mikroArifogluIrsaliyeSubeByEIds({
+      kullaniciKodu,
+      sifre,
+      calismaYili,
+      eIrsaliyeIDs,
+      ilkTarih,
+      sonTarih,
+      filtreCariUnvan,
+      xmlParalel,
+    });
+
+    if (!sonuc.basarili) {
+      return res.status(200).json({
+        basarili: false,
+        hata: sonuc.hata || "Şube hesaplanamadı.",
+      });
+    }
+
+    return res.json({ basarili: true, ...sonuc });
   } catch (err) {
     console.error(err);
     res.status(500).json({

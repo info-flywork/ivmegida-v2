@@ -804,7 +804,25 @@ async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev, secenekler = {}) {
     `[mikro-jump-ac] Gelen fatura filtresi: ilk=${gorev.gibIlkTarih} (${ilkTus}), son=${gorev.gibSonTarih} (${sonTus}), belge=${faturaNo}`,
   );
 
-  await bekle(cfg.adimArasiMs);
+  // 360025 sonrası: ekran gelene kadar bekle; tarih öncesi tık/Tab/Alt yok.
+  if (!mikroJumpHedefEkrandaMi(cfg)) {
+    console.log(
+      `[mikro-jump-ac] filtre öncesi hedef ekran bekleniyor (en fazla ${cfg.hedefEkranTimeoutSn} sn)…`,
+    );
+    const deadline = Date.now() + cfg.hedefEkranTimeoutSn * 1000;
+    while (Date.now() < deadline && !mikroJumpHedefEkrandaMi(cfg)) {
+      await bekle(400);
+    }
+  }
+  if (!mikroJumpHedefEkrandaMi(cfg)) {
+    return {
+      durum: "hata",
+      mesaj:
+        "Gelen faturalar ekranı henüz hazır değil; tarih tuşlanmadı.",
+    };
+  }
+  // 360025 sonrası: tık / Space / Tab / Alt yok — sadece kısa bekle + rakam.
+  await bekle(Math.max(cfg.adimArasiMs, 800));
 
   console.log(`[mikro-jump-ac] ilk tarih (yalnızca rakam): ${ilkTus}`);
   let tus = mikroJumpSadeceSayilarGonder(ilkTus);
@@ -1484,9 +1502,10 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
     };
   }
 
-  // Açılışta/ana ekranda çıkan «Anımsatıcı» popup'ı tuş gönderimini çalar;
-  // hedef ekran ve ana ekran kontrollerinden önce temizle.
-  mikroJumpAnimsaticiVarsaKapat(cfg, "hedef ekran açılmadan önce");
+  // Açılış popup'ları — yalnızca ana ekrandayken (hedef açıkken Space basılmaz).
+  if (!mikroJumpHedefEkrandaMi(cfg)) {
+    await mikroJumpAcilisEngelleriniKapat(cfg, "hedef ekran açılmadan önce");
+  }
 
   if (!zorlaAc && mikroJumpHedefEkrandaMi(cfg)) {
     const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
@@ -1532,8 +1551,9 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
     console.warn("[mikro-jump-ac] odak zayıf; tuş gönderimi yine de deneniyor…");
   }
 
-  console.log("[mikro-jump-ac] space gönderiliyor…");
-  const spaceSonuc = mikroJumpOdaklaVeTusGonder(cfg, " ");
+  // Tek Space: yalnızca ana ekranda program araması. Sonrasında yalnızca kod.
+  console.log("[mikro-jump-ac] space gönderiliyor (program araması)…");
+  const spaceSonuc = mikroJumpOdaklaVeTusGonder(cfg, " ", { altMenuAc: false });
   console.log("  space sonucu:", spaceSonuc);
   if (spaceSonuc !== "OK") {
     return {
@@ -1547,6 +1567,7 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
   const acSonuc = mikroJumpOdaklaVeTusGonder(
     cfg,
     sendKeysMetinGuvenli(cfg.hedefProgramKodu),
+    { altMenuAc: false },
   );
   console.log("  kod sonucu:", acSonuc);
   if (acSonuc !== "OK") {
@@ -1565,7 +1586,12 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
     if (mikroJumpHedefEkrandaMi(cfg)) {
       const eslesme = mikroJumpHedefEkranIcerikEslesmesi(cfg);
       const ozet = eslesme || cfg.hedefProgramKodu;
-      console.log(`[mikro-jump-ac] hedef ekran hazır (UI: ${ozet})`);
+      // 360025 sonrası hiçbir tuş yok — sadece bekle, sonra tarih rakamları.
+      const oturtMs = Math.max(cfg.adimArasiMs, 1200);
+      console.log(
+        `[mikro-jump-ac] hedef ekran hazır (UI: ${ozet}); tarih öncesi ${oturtMs} ms bekleniyor (tuş yok)…`,
+      );
+      await bekle(oturtMs);
       return {
         durum: "giris_tamam",
         mesaj: `Hedef ekran geldi (UI: ${ozet})`,
@@ -1634,7 +1660,7 @@ async function mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg) {
     console.log("[mikro-jump-ac] ana ekran hazır — 360025 yeniden açılıyor…");
   }
 
-  mikroJumpAnimsaticiVarsaKapat(cfg, "sonraki fatura 360025 öncesi");
+  await mikroJumpAcilisEngelleriniKapat(cfg, "sonraki fatura 360025 öncesi");
   await bekle(400);
 
   console.log("[mikro-jump-ac] gelen faturalar yeniden açılıyor (space + 360025)…");
@@ -1650,7 +1676,7 @@ async function mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg) {
     );
     await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
     await bekle(800);
-    mikroJumpAnimsaticiVarsaKapat(cfg, "360025 yeniden deneme öncesi");
+    await mikroJumpAcilisEngelleriniKapat(cfg, "360025 yeniden deneme öncesi");
     ac = await mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, {
       ilkAcilis: true,
       zorlaAc: true,
@@ -1862,6 +1888,247 @@ function mikroJumpAnimsaticiVarsaKapat(cfg, etiket = "") {
 }
 
 /**
+ * Açılışta bazen gelen «Sürüm Yenilikleri» (17.07c vb.) penceresi açık mı?
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+function mikroJumpSurumYenilikleriVarMi(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output '0'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $baslik = [string]$w.Current.Name",
+        "  $blBaslik = $baslik.ToLowerInvariant()",
+        "  if ($blBaslik.Contains('sürüm yenilik') -or $blBaslik.Contains('surum yenilik')) { Write-Output '1'; exit }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin = $baslik",
+        "  $ust = [Math]::Min($nodes.Count, 180)",
+        "  for ($j = 0; $j -lt $ust; $j++) { $n = $nodes.Item($j).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "  $bl = $metin.ToLowerInvariant()",
+        "  if ($bl.Contains('sürüm yenilikleri') -or $bl.Contains('surum yenilikleri')) { Write-Output '1'; exit }",
+        "  if ($bl.Contains('yenilikler') -and $bl.Contains('kılavuz') -and ($bl.Contains('sürüm') -or $bl.Contains('surum'))) { Write-Output '1'; exit }",
+        "}",
+        "Write-Output '0'",
+      ].join("; "),
+    );
+    return cikti === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Giriş sonrası «X.YYz Sürümü Yayınlandı / yeniliklerini incelemek ister misiniz?»
+ * Evet/Hayır dialogu (sürüm numarası değişebilir).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+function mikroJumpSurumSorusuVarMi(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output '0'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin = [string]$w.Current.Name",
+        "  $ust = [Math]::Min($nodes.Count, 120)",
+        "  for ($j = 0; $j -lt $ust; $j++) { $n = $nodes.Item($j).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "  $bl = $metin.ToLowerInvariant()",
+        "  $evet = $bl.Contains('evet')",
+        "  $hayir = $bl.Contains('hayır') -or $bl.Contains('hayir')",
+        "  if (-not ($evet -and $hayir)) { continue }",
+        "  $yayin = $bl.Contains('yayınlandı') -or $bl.Contains('yayinlandi') -or $bl.Contains('yayınlandi')",
+        "  $incele = $bl.Contains('incelemek ister') -or $bl.Contains('yeniliklerini incele')",
+        "  $surum = $bl.Contains('sürüm') -or $bl.Contains('surum')",
+        "  if ($surum -and ($yayin -or $incele)) { Write-Output '1'; exit }",
+        "}",
+        "Write-Output '0'",
+      ].join("; "),
+    );
+    return cikti === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sürüm sorusu dialogunda odak varsayılan «Evet»te; Tab → «Hayır», Enter ile kapat.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {Promise<"KAPATILDI"|"YOK"|"HATA">}
+ */
+async function mikroJumpSurumSorusunuKapat(cfg) {
+  if (!mikroJumpSurumSorusuVarMi(cfg)) return "YOK";
+  const tusSonuc = mikroJumpOdaklaVeTusGonder(cfg, "{TAB}{ENTER}");
+  if (tusSonuc !== "OK") return "HATA";
+  for (let i = 0; i < 10; i++) {
+    await bekle(250);
+    if (!mikroJumpSurumSorusuVarMi(cfg)) return "KAPATILDI";
+  }
+  // Bazı kurulumlarda odak sırası ters olabilir: doğrudan Hayır butonuna tıkla.
+  const tik = mikroJumpSurumSorusuHayirTikla(cfg);
+  if (tik === "KAPATILDI") return "KAPATILDI";
+  return "HATA";
+}
+
+/**
+ * «Hayır» butonunu UI Automation ile bulup Invoke et.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {"KAPATILDI"|"YOK"|"HATA"}
+ */
+function mikroJumpSurumSorusuHayirTikla(cfg) {
+  if (!mikroJumpSurumSorusuVarMi(cfg)) return "YOK";
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output 'YOK'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$btn = $null",
+        "for ($i = 0; $i -lt $wins.Count -and -not $btn; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin = ''",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) { $n = $nodes.Item($j).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "  $bl = $metin.ToLowerInvariant()",
+        "  $yayin = $bl.Contains('yayınlandı') -or $bl.Contains('yayinlandi')",
+        "  $incele = $bl.Contains('incelemek ister') -or $bl.Contains('yeniliklerini incele')",
+        "  $surum = $bl.Contains('sürüm') -or $bl.Contains('surum')",
+        "  if (-not ($surum -and ($yayin -or $incele))) { continue }",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) {",
+        "    $nd = $nodes.Item($j)",
+        "    $nm = $nd.Current.Name",
+        "    if (-not $nm) { continue }",
+        "    $nl = $nm.ToLowerInvariant().Trim()",
+        "    if ($nl -eq 'hayır' -or $nl -eq 'hayir') { $btn = $nd; break }",
+        "  }",
+        "}",
+        "if (-not $btn) { Write-Output 'YOK'; exit }",
+        "$pat = $null",
+        "try { $pat = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) } catch { $pat = $null }",
+        "if ($pat) { $pat.Invoke(); Start-Sleep -Milliseconds 300; Write-Output 'KAPATILDI'; exit }",
+        "Write-Output 'HATA'",
+      ].join("; "),
+    );
+    if (cikti === "KAPATILDI" || cikti === "YOK") return cikti;
+    return "HATA";
+  } catch {
+    return "HATA";
+  }
+}
+
+/**
+ * Sürüm sorusu açıksa Tab+Enter (Hayır) ile kapat.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [etiket]
+ * @returns {Promise<"KAPATILDI"|"YOK"|"HATA">}
+ */
+async function mikroJumpSurumSorusuVarsaKapat(cfg, etiket = "") {
+  if (mikroJumpMockAktifMi()) return "YOK";
+  const sonuc = await mikroJumpSurumSorusunuKapat(cfg);
+  if (sonuc === "KAPATILDI") {
+    console.log(
+      `[mikro-jump-ac] Sürüm sorusu kapatıldı (Tab+Enter → Hayır)${etiket ? ` — ${etiket}` : ""}.`,
+    );
+  } else if (sonuc === "HATA") {
+    console.warn(
+      "[mikro-jump-ac] Sürüm sorusu (Yayınlandı / incelemek ister misiniz?) kapatılamadı.",
+    );
+  }
+  return sonuc;
+}
+
+/**
+ * Sürüm yenilikleri penceresini ESC ile kapat.
+ * Space KULLANILMAZ — Space ana ekranda program araması / gelen faturalarda tarih
+ * odağını bozar.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {Promise<"KAPATILDI"|"YOK"|"HATA">}
+ */
+async function mikroJumpSurumYenilikleriniKapat(cfg) {
+  if (!mikroJumpSurumYenilikleriVarMi(cfg)) return "YOK";
+  // Hedef (Gelen faturalar) açıksa Space/ESC buraya basılmasın.
+  if (mikroJumpHedefEkrandaMi(cfg)) return "YOK";
+  mikroJumpEscGonder();
+  for (let i = 0; i < 10; i++) {
+    await bekle(250);
+    if (!mikroJumpSurumYenilikleriVarMi(cfg)) return "KAPATILDI";
+  }
+  mikroJumpEscGonder();
+  await bekle(400);
+  if (!mikroJumpSurumYenilikleriVarMi(cfg)) return "KAPATILDI";
+  return "HATA";
+}
+
+/**
+ * Sürüm yenilikleri açıksa ESC ile kapat (loglu, mock'ta atlar).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [etiket]
+ * @returns {Promise<"KAPATILDI"|"YOK"|"HATA">}
+ */
+async function mikroJumpSurumYenilikleriVarsaKapat(cfg, etiket = "") {
+  if (mikroJumpMockAktifMi()) return "YOK";
+  const sonuc = await mikroJumpSurumYenilikleriniKapat(cfg);
+  if (sonuc === "KAPATILDI") {
+    console.log(
+      `[mikro-jump-ac] Sürüm yenilikleri penceresi kapatıldı (ESC)${etiket ? ` — ${etiket}` : ""}.`,
+    );
+  } else if (sonuc === "HATA") {
+    console.warn(
+      "[mikro-jump-ac] Sürüm yenilikleri tespit edildi ama kapatılamadı; 360025 yine de denenecek.",
+    );
+  }
+  return sonuc;
+}
+
+/**
+ * Açılışta Space/360025 tuşlarını çalan popup'ları kapat.
+ * Gelen faturalar (hedef) ekranındayken hiçbir şey basılmaz.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [etiket]
+ */
+async function mikroJumpAcilisEngelleriniKapat(cfg, etiket = "") {
+  if (mikroJumpHedefEkrandaMi(cfg)) {
+    console.log(
+      `[mikro-jump-ac] açılış engeli atlandı (Gelen faturalar açık)${etiket ? ` — ${etiket}` : ""}.`,
+    );
+    return;
+  }
+  // Önce Evet/Hayır sürüm sorusu (giriş sonrası), sonra tam yenilikler ekranı.
+  await mikroJumpSurumSorusuVarsaKapat(cfg, etiket);
+  if (mikroJumpHedefEkrandaMi(cfg)) return;
+  mikroJumpAnimsaticiVarsaKapat(cfg, etiket);
+  if (mikroJumpHedefEkrandaMi(cfg)) return;
+  await mikroJumpSurumYenilikleriVarsaKapat(cfg, etiket);
+}
+
+/**
  * Mikro Jump şu an hangi aşamada?
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @returns {MikroJumpAsama}
@@ -1870,6 +2137,8 @@ export function mikroJumpAsamaTespit(cfg) {
   if (!mikroJumpCalisiyorMu(cfg.processName)) return "kapali";
   if (mikroJumpHedefEkrandaMi(cfg)) return "hedef_ekran";
   if (mikroJumpAnaEkrandaMi(cfg)) return "ana_ekran";
+  if (mikroJumpSurumSorusuVarMi(cfg)) return "ana_ekran";
+  if (mikroJumpSurumYenilikleriVarMi(cfg)) return "ana_ekran";
   if (mikroJumpSupervisorUyarisiVarMi(cfg)) return "supervisor_uyari";
   if (mikroJumpYukleniyorMu(cfg)) return "yukleniyor";
   if (mikroJumpGirisEkraniHazirMi(cfg)) return "giris_formu";
@@ -2081,7 +2350,7 @@ async function mikroJumpGirisBilgileriniGonder(cfg) {
 }
 
 /**
- * Ana ekran gelene kadar bekle; Supervisor uyarısını otomatik onayla.
+ * Ana ekran gelene kadar bekle; Supervisor / sürüm popup'larını kapat.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
 async function mikroJumpAnaEkranaKadarBekle(cfg) {
@@ -2102,6 +2371,16 @@ async function mikroJumpAnaEkranaKadarBekle(cfg) {
     await bekle(500);
     const simdi = Date.now();
     if (simdi - sonUyariEnterMs > 900) {
+      // Giriş sonrası sürüm sorusu (Evet/Hayır) önce kapatılsın.
+      const surumSoru = await mikroJumpSurumSorusuVarsaKapat(
+        cfg,
+        "ana ekran beklenirken",
+      );
+      if (surumSoru === "KAPATILDI") {
+        sonUyariEnterMs = simdi;
+        continue;
+      }
+
       const uyariSonuc = mikroJumpCakismaUyarisiniOnayla(cfg);
       if (uyariSonuc === "ONAYLANDI") {
         sonUyariEnterMs = simdi;
@@ -2115,8 +2394,7 @@ async function mikroJumpAnaEkranaKadarBekle(cfg) {
       } else if (uyariSonuc === "HATA") {
         console.warn("[mikro-jump-ac] Supervisor «Tamam» butonu bulunamadı veya tıklanamadı.");
       } else {
-        // Supervisor uyarısı yoksa, açılışta çıkan Anımsatıcı popup'ını dene.
-        mikroJumpAnimsaticiVarsaKapat(cfg, "ana ekran beklenirken");
+        await mikroJumpAcilisEngelleriniKapat(cfg, "ana ekran beklenirken");
       }
     }
     if (mikroJumpAnaEkrandaMi(cfg)) {
@@ -2240,6 +2518,7 @@ export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
   }
 
   await mikroJumpPencereyiOneGetirRetry(cfg.processName, 8, 400);
+  await mikroJumpAcilisEngelleriniKapat(cfg, "tam akış başlamadan");
 
   let asama = mikroJumpAsamaTespit(cfg);
   console.log(
@@ -2537,6 +2816,7 @@ async function mikroJumpSadeceFiltreAkisi(cfg, secenekler = {}, gorev = null) {
       return { durum: "hata", mesaj: "Mikro Jump çalışmıyor." };
     }
     await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 400);
+    await mikroJumpAcilisEngelleriniKapat(cfg, "sadece-filtre başlamadan");
     const asama = mikroJumpAsamaTespit(cfg);
     console.log(
       `[mikro-jump-ac] sadece-filtre aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
