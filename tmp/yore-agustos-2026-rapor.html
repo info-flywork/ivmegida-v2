@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Yöre Faturaları — Ağustos 2026 Özet Raporu</title>
+  <style>
+    @page { size: A4; margin: 22mm 20mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      color: #1e293b;
+      line-height: 1.55;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 32px 24px;
+      font-size: 14px;
+    }
+    h1 {
+      font-size: 22px;
+      margin: 0 0 6px;
+      color: #0f766e;
+    }
+    .alt { color: #64748b; font-size: 13px; margin-bottom: 28px; }
+    h2 {
+      font-size: 15px;
+      margin: 26px 0 10px;
+      padding-bottom: 6px;
+      border-bottom: 2px solid #ccfbf1;
+      color: #0f766e;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 18px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid #e2e8f0;
+      padding: 9px 12px;
+      text-align: left;
+    }
+    th { background: #f0fdfa; font-weight: 600; }
+    .ok { color: #047857; font-weight: 600; }
+    .warn { color: #b45309; font-weight: 600; }
+    .bad { color: #b91c1c; font-weight: 600; }
+    ul { margin: 8px 0; padding-left: 20px; }
+    li { margin: 6px 0; }
+    .kutu {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin: 12px 0;
+    }
+    .kutu strong { display: block; margin-bottom: 4px; }
+    .ozet {
+      background: #f0fdfa;
+      border: 1px solid #99f6e4;
+      border-radius: 8px;
+      padding: 16px 18px;
+      margin-top: 24px;
+    }
+    .ozet p { margin: 6px 0; }
+    @media print {
+      body { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Yöre Faturaları — Ağustos 2026 Özet Raporu</h1>
+  <p class="alt">Dönem: 1–31 Ağustos 2026 · Hazırlanma: 28 Ağustos 2026</p>
+
+  <h2>Genel Durum</h2>
+  <table>
+    <tr><th>Kalem</th><th>Sonuç</th></tr>
+    <tr><td>Ağustos ayında kabul edilen fatura</td><td><strong>105 adet</strong></td></tr>
+    <tr><td>Başarılı</td><td class="ok">102 adet (%97,1)</td></tr>
+    <tr><td>Sorunlu (elle müdahale gerekir)</td><td class="bad">3 adet (%2,9)</td></tr>
+  </table>
+  <p>Kuruş düzeyindeki küçük fiyat farkı uyarıları normal kabul kapsamında değerlendirilmiştir; sorun sayılmamıştır.</p>
+
+  <h2>Sorunlu Faturalar</h2>
+
+  <div class="kutu">
+    <strong class="bad">M012026000022559 — Başarısız</strong>
+    Sebep: Fiyat tutarsızlığı. Bazı ürün satırları irsaliye ile tam eşleşmedi. Elle kontrol gerekir.
+  </div>
+
+  <div class="kutu">
+    <strong class="warn">M012026000024689 — Kısmen başarılı</strong>
+    Fatura kabul edildi. Sebep: Muhasebe fişi oluşmadı. Sorun kabul aşamasında değil, Mikro bağlama adımında kaldı.
+  </div>
+
+  <div class="kutu">
+    <strong class="warn">M012026000024692 — Kısmen başarılı</strong>
+    Fatura sorunsuz kabul edildi. Sebep: Muhasebe fişi oluşmadı. 689 ile aynı gün işlendi.
+  </div>
+
+  <h2>Fatura Bağlama</h2>
+  <p>Geçmişte birden fazla fatura kabul edildiğinde yalnızca ilki bağlanıyor, sonrakiler takılıyordu. Bu sorun giderildi; faturalar artık sırayla bağlanıyor. Takılma olursa «Jump bağlamayı yeniden başlat» ile tekrar denenebilir.</p>
+
+  <div class="ozet">
+    <strong>Özet</strong>
+    <p><span class="ok">102 fatura</span> sorunsuz tamamlandı.</p>
+    <p><span class="bad">3 fatura</span> için ek işlem gerekiyor: 1 fiyat tutarsızlığı, 2 muhasebe fişi eksik.</p>
+  </div>
+</body>
+</html>

@@ -467,6 +467,21 @@ function mikroEIrsaliyeListesiUrlCoz() {
 
 const API_EIRSALIYE_LISTESI_URL = mikroEIrsaliyeListesiUrlCoz();
 
+/** Mikro EIrsaliyePdfV2 — gelen e-irsaliye PDF */
+function mikroEIrsaliyePdfUrlCoz() {
+  const explicit = String(process.env.API_EIRSALIYE_PDF_URL ?? "").trim();
+  if (explicit) return explicit;
+  try {
+    const u = new URL(API_EIRSALIYE_LISTESI_URL);
+    u.pathname = u.pathname.replace(/\/[^/]+$/i, "/EIrsaliyePdfV2");
+    return u.href;
+  } catch {
+    return "http://192.168.1.100:8094/Api/APIMethods/EIrsaliyePdfV2";
+  }
+}
+
+const API_EIRSALIYE_PDF_URL = mikroEIrsaliyePdfUrlCoz();
+
 /** Mikro İrsaliyeDuzeltV2 — fatura kalemlerinin irsaliye satırı olarak gönderilmesi */
 const API_IRSALIYE_DUZELT_URL =
   "http://192.168.1.100:8094/Api/APIMethods/IrsaliyeDuzeltV2";
@@ -2811,6 +2826,127 @@ app.post("/api/fatura-pdf", async (req, res) => {
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", "inline; filename=fatura.pdf");
+    return res.send(buf);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/** Gelen e-irsaliye PDF (EIrsaliyePdfV2) */
+app.post("/api/arifoglu-irsaliye-pdf", async (req, res) => {
+  try {
+    const {
+      uuid,
+      id,
+      kullaniciKodu,
+      sifre,
+      calismaYili,
+      eFaturaTipi = 1,
+    } = req.body || {};
+    const uid = String(uuid || id || "").trim();
+    if (!uid) {
+      return res.status(400).json({ basarili: false, hata: "GUID (Id) zorunludur." });
+    }
+    if (!String(kullaniciKodu || "").trim()) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (sifre === undefined || sifre === null) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Şifre zorunludur.",
+      });
+    }
+
+    const cy = Number.parseInt(String(calismaYili), 10) || 2026;
+    const mikro = {
+      ApiKey: API_KEY,
+      CalismaYili: cy,
+      FirmaKodu: FIRMA_KODU,
+      KullaniciKodu: String(kullaniciKodu || ""),
+      Sifre: buildPasswordHash(sifre),
+      EFaturaTipi: Number(eFaturaTipi) || 1,
+      Id: uid,
+    };
+
+    const upstream = await fetch(API_EIRSALIYE_PDF_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, application/pdf, */*",
+      },
+      body: JSON.stringify({ Mikro: mikro }),
+    });
+
+    const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+
+    if (ct.includes("application/pdf")) {
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="irsaliye-${uid.slice(0, 8)}.pdf"`,
+      );
+      return res.send(buf);
+    }
+
+    const text = await upstream.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return res.status(502).json({
+        basarili: false,
+        hata: "API geçersiz yanıt verdi.",
+      });
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({
+        basarili: false,
+        hata: "İrsaliye PDF isteği başarısız (HTTP).",
+        yanit: data,
+      });
+    }
+
+    if (!mikroSatirBasarili(data)) {
+      return res.status(200).json({
+        basarili: false,
+        hata: data?.result?.[0]?.ErrorMessage || "PDF alınamadı.",
+        yanit: data,
+      });
+    }
+
+    const b64 = pdfBase64Ayarla(data);
+    if (!b64) {
+      return res.status(200).json({
+        basarili: false,
+        hata: "Yanıtta PDF verisi bulunamadı.",
+        yanit: data,
+      });
+    }
+
+    let buf;
+    try {
+      buf = Buffer.from(b64, "base64");
+    } catch {
+      return res.status(200).json({
+        basarili: false,
+        hata: "PDF base64 çözülemedi.",
+      });
+    }
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `inline; filename="irsaliye-${uid.slice(0, 8)}.pdf"`,
+    );
     return res.send(buf);
   } catch (err) {
     console.error(err);

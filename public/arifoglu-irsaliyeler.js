@@ -2,6 +2,17 @@ const AUTH_SESSION_KEY = "ivmegida_auth";
 const ARIFOLU_SESSION_KEY = "ivmegida_arifoglu_irsaliyeler";
 const API_PORT = "3000";
 
+/** Kayıtlı şube anahtarı → ekran yazımı (Türkçe title case; \b kullanma). */
+const SUBE_GOSTERIM = {
+  "uğur mumcu": "Uğur Mumcu",
+  "soğanlık 2": "Soğanlık 2",
+  "maltepe 1": "Maltepe 1",
+  "sancaktepe": "Sancaktepe",
+  "yakacık": "Yakacık",
+  "maltepe 3": "Maltepe 3",
+  "esentepe": "Esentepe",
+};
+
 const tarihIlk = document.getElementById("tarih-ilk");
 const tarihSon = document.getElementById("tarih-son");
 const filtreSube = document.getElementById("filtre-sube");
@@ -12,6 +23,14 @@ const metaEl = document.getElementById("meta");
 const tabloGovde = document.getElementById("tablo-govde");
 const bosEl = document.getElementById("bos");
 const subeCipleriEl = document.getElementById("sube-cipleri");
+const pdfModal = document.getElementById("pdf-modal");
+const pdfBaslik = document.getElementById("pdf-baslik");
+const pdfDurum = document.getElementById("pdf-durum");
+const pdfCerceve = /** @type {HTMLIFrameElement | null} */ (
+  document.getElementById("pdf-cerceve")
+);
+const pdfKapatBtn = document.getElementById("pdf-kapat");
+const pdfBackdrop = document.getElementById("pdf-backdrop");
 
 /** @type {{ auth: { kullaniciKodu: string, sifre: string, calismaYili: string } } | null} */
 let oturumAuth = null;
@@ -20,6 +39,8 @@ let irsaliyeListe = [];
 /** @type {Record<string, number>} */
 let subeSayim = {};
 let aktifSubeFiltre = "";
+/** @type {string | null} */
+let sonPdfUrl = null;
 
 function apiBaseUrl() {
   const { protocol, port } = window.location;
@@ -66,10 +87,17 @@ function durumYaz(metin, tip = "") {
   durumEl.hidden = !metin;
 }
 
+/** @param {string} subeAdi */
 function subeBaslik(subeAdi) {
-  const s = String(subeAdi || "").trim();
+  const s = String(subeAdi || "")
+    .trim()
+    .toLocaleLowerCase("tr-TR");
   if (!s) return "—";
-  return s.replace(/\b\w/g, (c) => c.toLocaleUpperCase("tr-TR"));
+  if (SUBE_GOSTERIM[s]) return SUBE_GOSTERIM[s];
+  // Türkçe harfler \w sayılmaz; \b ile title-case bozulur.
+  return s.replace(/(^|[\s\-_/]+)(\S)/g, (_, p, c) =>
+    p + c.toLocaleUpperCase("tr-TR"),
+  );
 }
 
 function filtreliListe() {
@@ -80,13 +108,7 @@ function filtreliListe() {
   return irsaliyeListe.filter((r) => {
     if (sube && String(r.subeAdi || "") !== sube) return false;
     if (!q) return true;
-    const birlesik = [
-      r.eIrsaliyeID,
-      r.guid,
-      r.notHam,
-      r.subeAdi,
-      r.irsaliyeDurumAciklamasi,
-    ]
+    const birlesik = [r.eIrsaliyeID, r.subeAdi, r.magazaNo]
       .map((x) => String(x ?? "").toLocaleLowerCase("tr-TR"))
       .join(" ");
     return birlesik.includes(q);
@@ -134,6 +156,7 @@ function subeFiltreleriniGuncelle() {
     const b = document.createElement("button");
     b.type = "button";
     b.className = `sube-cip${aktifSubeFiltre === s ? " aktif" : ""}`;
+    b.dataset.sube = s;
     b.textContent = `${subeBaslik(s)} (${subeSayim[s]})`;
     b.addEventListener("click", () => {
       aktifSubeFiltre = s;
@@ -148,14 +171,82 @@ function subeFiltreleriniGuncelle() {
 function subeCipleriGuncelleAktif() {
   if (!subeCipleriEl) return;
   for (const b of subeCipleriEl.querySelectorAll(".sube-cip")) {
-    const metin = b.textContent || "";
-    const aktif =
-      (!aktifSubeFiltre && metin.startsWith("Tümü")) ||
-      (aktifSubeFiltre &&
-        metin.toLocaleLowerCase("tr-TR").startsWith(
-          subeBaslik(aktifSubeFiltre).toLocaleLowerCase("tr-TR"),
-        ));
-    b.classList.toggle("aktif", !!aktif);
+    const el = /** @type {HTMLElement} */ (b);
+    const sube = String(el.dataset.sube || "");
+    const aktif = aktifSubeFiltre
+      ? sube === aktifSubeFiltre
+      : !sube && (el.textContent || "").startsWith("Tümü");
+    el.classList.toggle("aktif", !!aktif);
+  }
+}
+
+function pdfUrlTemizle() {
+  if (sonPdfUrl) {
+    URL.revokeObjectURL(sonPdfUrl);
+    sonPdfUrl = null;
+  }
+  if (pdfCerceve) pdfCerceve.src = "about:blank";
+}
+
+function pdfModalKapat() {
+  if (pdfModal) pdfModal.hidden = true;
+  pdfUrlTemizle();
+  if (pdfDurum) pdfDurum.textContent = "";
+}
+
+/**
+ * @param {string} guid
+ * @param {string} eIrsaliyeID
+ */
+async function irsaliyePdfAc(guid, eIrsaliyeID) {
+  const g = String(guid || "").trim();
+  if (!g || !oturumAuth?.auth) {
+    durumYaz("PDF için GUID veya oturum yok.", "uyari");
+    return;
+  }
+  if (pdfModal) pdfModal.hidden = false;
+  if (pdfBaslik) {
+    pdfBaslik.textContent = eIrsaliyeID
+      ? `PDF — ${eIrsaliyeID}`
+      : "e-İrsaliye PDF";
+  }
+  pdfUrlTemizle();
+  if (pdfDurum) pdfDurum.textContent = "PDF yükleniyor…";
+
+  try {
+    const r = await fetch(`${apiBaseUrl()}/api/arifoglu-irsaliye-pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        uuid: g,
+        kullaniciKodu: oturumAuth.auth.kullaniciKodu,
+        sifre: oturumAuth.auth.sifre,
+        calismaYili: oturumAuth.auth.calismaYili,
+        eFaturaTipi: 1,
+      }),
+    });
+    const ct = (r.headers.get("content-type") || "").toLowerCase();
+    if (!r.ok || !ct.includes("application/pdf")) {
+      let msg = "PDF alınamadı.";
+      try {
+        const j = await r.json();
+        if (typeof j.hata === "string" && j.hata) msg = j.hata;
+      } catch {
+        /* */
+      }
+      if (pdfDurum) pdfDurum.textContent = msg;
+      return;
+    }
+    const blob = await r.blob();
+    sonPdfUrl = URL.createObjectURL(blob);
+    if (pdfCerceve) pdfCerceve.src = sonPdfUrl;
+    if (pdfDurum) pdfDurum.textContent = "";
+  } catch (e) {
+    if (pdfDurum) {
+      pdfDurum.textContent = String(
+        /** @type {Error} */ (e)?.message || e,
+      );
+    }
   }
 }
 
@@ -167,25 +258,41 @@ function tabloyuCiz() {
   for (const r of liste) {
     const tr = document.createElement("tr");
     const subeAdi = String(r.subeAdi || "").trim();
-    tr.innerHTML = `
-      <td><strong>${escapeHtml(String(r.eIrsaliyeID || "—"))}</strong></td>
-      <td class="${subeAdi ? "sube-var" : "sube-yok"}">${escapeHtml(subeAdi ? subeBaslik(subeAdi) : "Çözülemedi")}</td>
-      <td class="mono">${r.magazaNo != null ? escapeHtml(String(r.magazaNo)) : "—"}</td>
-      <td>${escapeHtml(String(r.notHam || "—"))}${r.xmlHata ? `<br><span class="sube-yok">${escapeHtml(String(r.xmlHata))}</span>` : ""}</td>
-      <td><span class="durum-etiket">${escapeHtml(String(r.irsaliyeDurumAciklamasi || r.irsaliyeDurumKodu || "—"))}</span></td>
-      <td class="mono">${escapeHtml(String(r.guid || ""))}</td>
-    `;
+    const guid = String(r.guid || "").trim();
+    const eid = String(r.eIrsaliyeID || "—");
+
+    const tdNo = document.createElement("td");
+    const strong = document.createElement("strong");
+    strong.textContent = eid;
+    tdNo.appendChild(strong);
+
+    const tdSube = document.createElement("td");
+    tdSube.className = subeAdi ? "sube-var" : "sube-yok";
+    tdSube.textContent = subeAdi ? subeBaslik(subeAdi) : "Çözülemedi";
+
+    const tdDepo = document.createElement("td");
+    tdDepo.className = "mono";
+    tdDepo.textContent = r.magazaNo != null ? String(r.magazaNo) : "—";
+
+    const tdPdf = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-kucuk";
+    btn.textContent = "PDF";
+    btn.disabled = !guid;
+    btn.title = guid ? "E-irsaliye PDF görüntüle" : "GUID yok";
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void irsaliyePdfAc(guid, eid);
+    });
+    tdPdf.appendChild(btn);
+
+    tr.appendChild(tdNo);
+    tr.appendChild(tdSube);
+    tr.appendChild(tdDepo);
+    tr.appendChild(tdPdf);
     tabloGovde.appendChild(tr);
   }
-}
-
-/** @param {string} s */
-function escapeHtml(s) {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 async function irsaliyeleriYukle() {
@@ -291,6 +398,11 @@ function baslat() {
     aktifSubeFiltre = String(filtreSube.value || "");
     tabloyuCiz();
     subeCipleriGuncelleAktif();
+  });
+  pdfKapatBtn?.addEventListener("click", () => pdfModalKapat());
+  pdfBackdrop?.addEventListener("click", () => pdfModalKapat());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && pdfModal && !pdfModal.hidden) pdfModalKapat();
   });
 
   void irsaliyeleriYukle();

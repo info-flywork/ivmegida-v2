@@ -238,49 +238,19 @@ async function markaSec(marka) {
 
   if (markaId === "arifoglu") {
     try {
-      const r = await fetch(`${apiBaseUrl()}/api/yore-faturalar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kullaniciKodu: oturumAuth.auth.kullaniciKodu,
-          sifre: oturumAuth.auth.sifre,
-          calismaYili: oturumAuth.auth.calismaYili,
-          ilkTarih: ilk,
-          sonTarih: son,
-          filtreCariUnvan: unvan,
-        }),
-      });
-      const j = await r.json();
-      if (!j.basarili) {
-        durumYaz(j.hata || "Fatura listesi alınamadı.", true);
-        return;
-      }
-      const rows = j.yoreFaturalari || [];
       const kayit = {
-        v: 2,
+        v: 1,
         markaId: "arifoglu",
-        filtreCariUnvan: j.filtreCariUnvan || unvan,
-        tarihAraligi: j.tarihAraligi || { ilk, son },
-        yoreAdet: rows.length,
-        listeBilgiMesaji:
-          rows.length === 0 && typeof j.hata === "string" ? j.hata : "",
+        filtreCariUnvan: unvan,
+        tarihAraligi: { ilk, son },
         auth: oturumAuth.auth,
-        kalemler: rows.map((x) => ({
-          guid: x.guid ?? "",
-          faturaTipi: x.faturaTipi ?? "",
-          eFaturaID: x.eFaturaID ?? "",
-          cariUnvan: x.cariUnvan ?? "",
-        })),
       };
-      try {
-        sessionStorage.setItem(YORE_SESSION_KEY, JSON.stringify(kayit));
-        sessionStorage.removeItem(YORE_XML_OZET_SESSION_KEY);
-      } catch {
-        durumYaz("Liste tarayıcıya yazılamadı.", true);
-        return;
-      }
+      sessionStorage.setItem(
+        "ivmegida_arifoglu_irsaliyeler",
+        JSON.stringify(kayit),
+      );
       window.location.assign(
-        new URL("yore-faturalar.html", window.location.href).href,
+        new URL("arifoglu-irsaliyeler.html", window.location.href).href,
       );
     } catch (e) {
       durumYaz(String(/** @type {Error} */ (e)?.message || e), true);
