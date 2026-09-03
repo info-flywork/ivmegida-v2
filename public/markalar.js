@@ -236,33 +236,6 @@ async function markaSec(marka) {
     b.disabled = true;
   }
 
-  if (markaId === "arifoglu") {
-    try {
-      const kayit = {
-        v: 1,
-        markaId: "arifoglu",
-        filtreCariUnvan: unvan,
-        tarihAraligi: { ilk, son },
-        auth: oturumAuth.auth,
-      };
-      sessionStorage.setItem(
-        "ivmegida_arifoglu_irsaliyeler",
-        JSON.stringify(kayit),
-      );
-      window.location.assign(
-        new URL("arifoglu-irsaliyeler.html", window.location.href).href,
-      );
-    } catch (e) {
-      durumYaz(String(/** @type {Error} */ (e)?.message || e), true);
-    } finally {
-      if (yenileBtn) yenileBtn.disabled = false;
-      for (const b of grid?.querySelectorAll("button") || []) {
-        b.disabled = false;
-      }
-    }
-    return;
-  }
-
   try {
     const r = await fetch(`${apiBaseUrl()}/api/yore-faturalar`, {
       method: "POST",
@@ -284,6 +257,7 @@ async function markaSec(marka) {
     const rows = j.yoreFaturalari || [];
     const kayit = {
       v: 2,
+      markaId: markaId || undefined,
       filtreCariUnvan: j.filtreCariUnvan || unvan,
       tarihAraligi: j.tarihAraligi || { ilk, son },
       yoreAdet: rows.length,

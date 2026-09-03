@@ -151,6 +151,29 @@ export async function stokKartlariSay(firmaKodu, calismaYili) {
  * @param {number} calismaYili
  * @returns {Promise<Record<string, unknown>[]>}
  */
+/**
+ * @param {Record<string, unknown>} row
+ */
+function stokKartSatirOzetMap(row) {
+  const pf = row.sto_pasif_fl;
+  return {
+    sto_kod: String(row.sto_kod ?? "").trim(),
+    sto_Guid: String(row.sto_guid ?? row.sto_Guid ?? "").trim() || undefined,
+    sto_isim: String(row.sto_isim ?? "").trim() || undefined,
+    sto_kisa_ismi: String(row.sto_kisa_ismi ?? "").trim() || undefined,
+    sto_birim1_ad: String(row.sto_birim1_ad ?? "").trim() || undefined,
+    bar_kodu: String(row.bar_kodu ?? "").trim() || undefined,
+    sto_perakende_vergi:
+      row.sto_perakende_vergi != null ? Number(row.sto_perakende_vergi) : null,
+    sto_toptan_vergi:
+      row.sto_toptan_vergi != null ? Number(row.sto_toptan_vergi) : null,
+    sto_standartmaliyet:
+      row.sto_standartmaliyet != null ? Number(row.sto_standartmaliyet) : null,
+    sto_pasif_fl: pf === 1 || pf === true ? true : pf === 0 || pf === false ? false : null,
+    sto_anagrup_kod: String(row.sto_anagrup_kod ?? "").trim() || undefined,
+  };
+}
+
 export async function stokKartlariListeOzet(firmaKodu, calismaYili) {
   const p = poolAl();
   if (!p) return [];
@@ -165,26 +188,43 @@ export async function stokKartlariListeOzet(firmaKodu, calismaYili) {
      ORDER BY sto_kod`,
     [fk, cy],
   );
-  return /** @type {Record<string, unknown>[]} */ (rows).map((row) => {
-    const pf = row.sto_pasif_fl;
-    return {
-      sto_kod: String(row.sto_kod ?? "").trim(),
-      sto_Guid: String(row.sto_guid ?? "").trim() || undefined,
-      sto_isim: String(row.sto_isim ?? "").trim() || undefined,
-      sto_kisa_ismi: String(row.sto_kisa_ismi ?? "").trim() || undefined,
-      sto_birim1_ad: String(row.sto_birim1_ad ?? "").trim() || undefined,
-      bar_kodu: String(row.bar_kodu ?? "").trim() || undefined,
-      sto_perakende_vergi:
-        row.sto_perakende_vergi != null ? Number(row.sto_perakende_vergi) : null,
-      sto_toptan_vergi:
-        row.sto_toptan_vergi != null ? Number(row.sto_toptan_vergi) : null,
-      sto_standartmaliyet:
-        row.sto_standartmaliyet != null ? Number(row.sto_standartmaliyet) : null,
-      sto_pasif_fl:
-        pf === 1 ? true : pf === 0 ? false : null,
-      sto_anagrup_kod: String(row.sto_anagrup_kod ?? "").trim() || undefined,
-    };
-  });
+  return /** @type {Record<string, unknown>[]} */ (rows).map((row) =>
+    stokKartSatirOzetMap(row),
+  );
+}
+
+/**
+ * Yerel tamponda sto_kod veya bar_kodu ile tek kart bul.
+ * @param {string} firmaKodu
+ * @param {number} calismaYili
+ * @param {string} kodVeyaBarkod
+ * @returns {Promise<Record<string, unknown> | null>}
+ */
+export async function stokKartKodVeyaBarkodBul(
+  firmaKodu,
+  calismaYili,
+  kodVeyaBarkod,
+) {
+  const ham = String(kodVeyaBarkod ?? "").trim();
+  if (!ham) return null;
+  const p = poolAl();
+  if (!p) return null;
+  await stokKartDbSemasiniOlustur();
+  const fk = String(firmaKodu ?? "").trim();
+  const cy = Number(calismaYili) || new Date().getFullYear();
+  const [rows] = await p.query(
+    `SELECT sto_kod, sto_guid, sto_isim, sto_kisa_ismi, sto_birim1_ad, bar_kodu,
+            sto_perakende_vergi, sto_toptan_vergi, sto_standartmaliyet, sto_pasif_fl, sto_anagrup_kod
+     FROM stok_kartlari
+     WHERE firma_kodu = ? AND calisma_yili = ?
+       AND (sto_kod = ? OR bar_kodu = ?)
+     LIMIT 5`,
+    [fk, cy, ham, ham],
+  );
+  const liste = /** @type {Record<string, unknown>[]} */ (rows);
+  if (!liste.length) return null;
+  const exactKod = liste.find((r) => String(r.sto_kod ?? "").trim() === ham);
+  return stokKartSatirOzetMap(exactKod || liste[0]);
 }
 
 /**

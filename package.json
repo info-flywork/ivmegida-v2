@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "mikro-jump-ac": "node scripts/mikro-jump-ac.mjs"
+    "mikro-jump-ac": "node scripts/mikro-jump-ac.mjs",
+    "mikro-jump-arifoglu": "node scripts/mikro-jump-arifoglu.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

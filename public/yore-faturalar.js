@@ -5917,6 +5917,10 @@ function stokListesiApiUrl() {
   return `${apiBaseUrl()}/api/stok-listesi`;
 }
 
+function stokKodAraApiUrl() {
+  return `${apiBaseUrl()}/api/stok-kod-ara`;
+}
+
 /** Mikro StokListesiV2 — geniş tarih aralığı (eski kartlar kaçmasın). */
 const STOK_LISTESI_BASLANGIC = "1900-01-01";
 const STOK_LISTESI_BITIS = "2099-12-31";
@@ -8138,6 +8142,121 @@ function faturaStokKoduTampondaMi(stokHam) {
     if (mk && mikroStokKartiMevcutMu(mk)) return true;
   }
   return false;
+}
+
+/**
+ * Canlı bulunan özeti bellek tamponuna yazar (sto_kod + barkod haritası).
+ * @param {Record<string, unknown>} ozet
+ */
+function stokOzetiniTamponaEkle(ozet) {
+  if (!ozet || typeof ozet !== "object") return;
+  const sto_kod = String(ozet.sto_kod ?? "").trim();
+  if (!sto_kod) return;
+  const key = stokKoduNormalizeEslestir(sto_kod);
+  if (!key) return;
+
+  const barKodu = String(
+    /** @type {{ bar_kodu?: string }} */ (ozet).bar_kodu ?? "",
+  ).trim();
+  /** @type {StokListeOzetiGirdi} */
+  const entry = {
+    sto_kod,
+    sto_Guid: stokOzetKaydindanStoGuidAl(
+      /** @type {Record<string, unknown>} */ (ozet),
+    ),
+    sto_isim: String(ozet.sto_isim ?? "").trim(),
+    sto_kisa_ismi: String(ozet.sto_kisa_ismi ?? "").trim(),
+    sto_birim1_ad: String(ozet.sto_birim1_ad ?? "").trim(),
+    ...(barKodu ? { bar_kodu: barKodu } : {}),
+    sto_perakende_vergi:
+      ozet.sto_perakende_vergi != null &&
+      Number.isFinite(Number(ozet.sto_perakende_vergi))
+        ? Number(ozet.sto_perakende_vergi)
+        : null,
+    sto_toptan_vergi:
+      ozet.sto_toptan_vergi != null &&
+      Number.isFinite(Number(ozet.sto_toptan_vergi))
+        ? Number(ozet.sto_toptan_vergi)
+        : null,
+    sto_standartmaliyet:
+      ozet.sto_standartmaliyet != null &&
+      Number.isFinite(Number(ozet.sto_standartmaliyet))
+        ? Number(ozet.sto_standartmaliyet)
+        : null,
+    sto_pasif_fl:
+      typeof ozet.sto_pasif_fl === "boolean" ? ozet.sto_pasif_fl : null,
+  };
+
+  if (!stokListeOzetiHarita) stokListeOzetiHarita = new Map();
+  if (!stokListeOzetiBarkodHarita) stokListeOzetiBarkodHarita = new Map();
+  if (!stokListeOzetiIsimTamMap) stokListeOzetiIsimTamMap = new Map();
+  if (!stokListeOzetiTumSatirlar) stokListeOzetiTumSatirlar = [];
+
+  stokListeOzetiHarita.set(key, entry);
+  if (barKodu) {
+    const bk = stokKoduNormalizeEslestir(barKodu);
+    if (bk) stokListeOzetiBarkodHarita.set(bk, entry);
+  }
+  const nk = urunIsmiNormalizeEslestir(entry.sto_isim);
+  if (nk && !stokListeOzetiIsimTamMap.has(nk)) {
+    stokListeOzetiIsimTamMap.set(nk, entry);
+  }
+  const idx = stokListeOzetiTumSatirlar.findIndex(
+    (e) => stokKoduNormalizeEslestir(e.sto_kod) === key,
+  );
+  if (idx >= 0) stokListeOzetiTumSatirlar[idx] = entry;
+  else stokListeOzetiTumSatirlar.push(entry);
+}
+
+/**
+ * Tamponda yoksa Mikro/MariaDB’den sto_kod veya barkod ile canlı ara.
+ * @param {{ kullaniciKodu: string, sifre: string, calismaYili: number }} auth
+ * @param {string} kodVeyaBarkod
+ * @returns {Promise<StokListeOzetiGirdi | null>}
+ */
+async function mikroStokCanliAraVeTamponaYaz(auth, kodVeyaBarkod) {
+  const kod = String(kodVeyaBarkod ?? "").trim();
+  if (!kod || !auth?.kullaniciKodu) return null;
+  if (faturaStokKoduTampondaMi(kod)) {
+    const mk = stokBarkoddanMikroKod(kod) || kod;
+    const hit =
+      stokListeOzetiHarita?.get(stokKoduNormalizeEslestir(mk)) ||
+      stokListeOzetiBarkodHarita?.get(stokKoduNormalizeEslestir(kod));
+    return hit || null;
+  }
+  try {
+    const r = await fetch(stokKodAraApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kullaniciKodu: auth.kullaniciKodu,
+        sifre: auth.sifre,
+        calismaYili: auth.calismaYili,
+        kod,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!j?.basarili || !j?.bulundu || !j?.ozet) return null;
+    stokOzetiniTamponaEkle(/** @type {Record<string, unknown>} */ (j.ozet));
+    console.log(
+      `[ivmegida][stok-ara] «${kod}» bulundu → sto_kod=«${j.ozet.sto_kod}» (kaynak=${j.kaynak || "?"})`,
+    );
+    return /** @type {StokListeOzetiGirdi} */ ({
+      sto_kod: String(j.ozet.sto_kod ?? "").trim(),
+      sto_Guid: stokOzetKaydindanStoGuidAl(
+        /** @type {Record<string, unknown>} */ (j.ozet),
+      ),
+      sto_isim: String(j.ozet.sto_isim ?? "").trim(),
+      sto_kisa_ismi: String(j.ozet.sto_kisa_ismi ?? "").trim(),
+      sto_birim1_ad: String(j.ozet.sto_birim1_ad ?? "").trim(),
+      ...(String(j.ozet.bar_kodu ?? "").trim()
+        ? { bar_kodu: String(j.ozet.bar_kodu).trim() }
+        : {}),
+    });
+  } catch (e) {
+    console.warn("[ivmegida][stok-ara] istek hatası:", e?.message || e);
+    return null;
+  }
 }
 
 /**
@@ -13851,6 +13970,36 @@ async function irsaliyeSatirStokKartiAcVeKaydet(ctx) {
     islemAdimlari.push(`  ${stokKartAcmaIsimEngelMesaji(k?.urun)}`);
     return { basarili: true, atlandi: true };
   }
+
+  /** Tampon eksik barkod/kod — canlı Mikro araması */
+  const canliAdaylar = [
+    dahiliStokKod,
+    xmlStok,
+    mikroDedigiStok,
+  ]
+    .map((x) => String(x ?? "").trim())
+    .filter(Boolean);
+  for (const aday of [...new Set(canliAdaylar)]) {
+    if (faturaStokKoduTampondaMi(aday)) {
+      const mk = stokBarkoddanMikroKod(aday) || aday;
+      islemAdimlari.push(
+        `  Tamponda bulundu: «${aday}» → sto_kod=«${mk}» — StokKaydet atlandı.`,
+      );
+      return { basarili: true, sto_kod: mk, zatenMevcut: true };
+    }
+    const canli = await mikroStokCanliAraVeTamponaYaz(auth, aday);
+    if (canli?.sto_kod) {
+      islemAdimlari.push(
+        `  Canlı Mikro araması: «${aday}» → sto_kod=«${canli.sto_kod}» — StokKaydet atlandı.`,
+      );
+      return {
+        basarili: true,
+        sto_kod: String(canli.sto_kod).trim(),
+        zatenMevcut: true,
+      };
+    }
+  }
+
   const barUygun = /^\d{8,14}$/.test(String(mikroDedigiStok || "").trim())
     ? String(mikroDedigiStok).trim()
     : /^\d{8,14}$/.test(String(xmlStok || "").trim())
@@ -13911,24 +14060,41 @@ async function irsaliyeSatirStokKartiAcVeKaydet(ctx) {
   });
 
   if (skSon.basarili) {
+    if (skSon.zatenMevcut && skSon.ozet) {
+      stokOzetiniTamponaEkle(
+        /** @type {Record<string, unknown>} */ (skSon.ozet),
+      );
+    }
+    const gercekKod = String(
+      skSon.ozet?.sto_kod ?? skSon.gonderilenStok?.sto_kod ?? dahiliStokKod,
+    ).trim();
     const bark =
       barUygun ||
+      String(skSon.ozet?.bar_kodu ?? "").trim() ||
       (/^\d{8,14}$/.test(String(dahiliStokKod || "").trim())
         ? String(dahiliStokKod).trim()
         : "");
     stokKartOzetiEkleBenzersiz(
       stokKartlariEklenen,
-      dahiliStokKod,
+      gercekKod || dahiliStokKod,
       String(k.urun || "").trim(),
       bark || undefined,
     );
-    islemAdimlari.push("  StokKaydetV2 başarılı.");
+    islemAdimlari.push(
+      skSon.zatenMevcut
+        ? `  StokKaydetV2: kart zaten mevcut («${gercekKod || dahiliStokKod}») — mevcut kart kullanıldı.`
+        : "  StokKaydetV2 başarılı.",
+    );
     try {
       await stokListeOzetiTamponunuDoldur(auth, durum);
     } catch {
       /* tampon yenilenemese de kart oluştu */
     }
-    return { basarili: true };
+    return {
+      basarili: true,
+      sto_kod: gercekKod || dahiliStokKod,
+      zatenMevcut: !!skSon.zatenMevcut,
+    };
   }
 
   const hata = String(skSon.hata || "StokKaydetV2 reddedildi.").slice(0, 280);
@@ -14696,11 +14862,25 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
     }
 
     if (secenekler.stokKartiGerekirseErtele) {
-      const stokKartiGerekenler = irsaliyeSatirPaketleri.filter(
-        (p) =>
-          p.miktar > 0 &&
-          irsaliyeSatirStokKartiGerekliMi(p.k, p.canonStok, p.xmlStok).gerekli,
-      );
+      /** @type {typeof irsaliyeSatirPaketleri} */
+      const stokKartiGerekenler = [];
+      for (const p of irsaliyeSatirPaketleri) {
+        if (!(p.miktar > 0)) continue;
+        let ih = irsaliyeSatirStokKartiGerekliMi(p.k, p.canonStok, p.xmlStok);
+        if (!ih.gerekli) continue;
+        const araKod = String(ih.sto_kod || p.xmlStok || p.canonStok || "").trim();
+        if (araKod && !stokKartAcmaEngelliMi(araKod)) {
+          const canli = await mikroStokCanliAraVeTamponaYaz(oturum.auth, araKod);
+          if (canli?.sto_kod) {
+            p.canonStok = String(canli.sto_kod).trim();
+            islemAdimlari.push(
+              `Satır ${p.i + 1}: «${araKod}» canlı bulundu → «${p.canonStok}» (erteleme gerekmedi).`,
+            );
+            continue;
+          }
+        }
+        stokKartiGerekenler.push(p);
+      }
       if (stokKartiGerekenler.length > 0) {
         const ornek = stokKartiGerekenler
           .slice(0, 6)
@@ -14877,7 +15057,24 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         }
       }
 
-      const stokKartIhtiyac = irsaliyeSatirStokKartiGerekliMi(k, canonStok, xmlStok);
+      let stokKartIhtiyac = irsaliyeSatirStokKartiGerekliMi(k, canonStok, xmlStok);
+      if (miktar > 0 && stokKartIhtiyac.gerekli) {
+        const araKod = String(stokKartIhtiyac.sto_kod || xmlStok || canonStok || "").trim();
+        if (araKod && !stokKartAcmaEngelliMi(araKod)) {
+          if (durum) {
+            durum.textContent = `Satır ${i + 1}: stok canlı aranıyor (${araKod})…`;
+          }
+          const canli = await mikroStokCanliAraVeTamponaYaz(oturum.auth, araKod);
+          if (canli?.sto_kod) {
+            islemAdimlari.push(
+              `Satır ${i + 1}/${satirEl.length}: «${araKod}» canlı bulundu → Mikro sto_kod=«${canli.sto_kod}» (StokKaydet gerekmedi).`,
+            );
+            canonStok = String(canli.sto_kod).trim();
+            pak.canonStok = canonStok;
+            stokKartIhtiyac = { gerekli: false, sto_kod: canonStok };
+          }
+        }
+      }
       if (miktar > 0 && stokKartIhtiyac.gerekli) {
         const acilacakKod = stokKartIhtiyac.sto_kod;
         const isimEngelliBu = stokKartAcmaIsimEngelliMi(k?.urun);
@@ -14935,8 +15132,9 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
             }
             break;
           } else {
-            canonStok = acilacakKod;
-            pak.canonStok = acilacakKod;
+            const kullanKod = String(skPro.sto_kod || acilacakKod).trim();
+            canonStok = kullanKod;
+            pak.canonStok = kullanKod;
           }
         }
       }

@@ -100,13 +100,22 @@ const PS_EN_IYI_PENCERE =
 
 let _mockAktif = false;
 
+/** @type {string} */
+let _mockPanoMetni = "";
+
 /** @param {boolean} aktif */
-function mikroJumpMockModunuAyarla(aktif) {
+export function mikroJumpMockModunuAyarla(aktif) {
   _mockAktif = !!aktif;
+  if (!aktif) _mockPanoMetni = "";
+}
+
+/** @param {string} metin */
+export function mikroJumpMockPanosuAyarla(metin) {
+  _mockPanoMetni = String(metin ?? "");
 }
 
 /** @returns {boolean} */
-function mikroJumpMockAktifMi() {
+export function mikroJumpMockAktifMi() {
   return _mockAktif;
 }
 
@@ -169,7 +178,7 @@ function psStringArrayLiteral(arr) {
 }
 
 /** @returns {ReturnType<typeof yapilandirmaOku>} */
-function yapilandirmaOku() {
+export function yapilandirmaOku() {
   const anaIpucuHam = String(process.env.MIKRO_JUMP_ANA_EKRAN_IPUCU ?? "").trim();
   const anaEkranIpuclari =
     anaIpucuHam.length > 0
@@ -246,9 +255,13 @@ function mikroJumpFiltreSinyalDosyasi(gorevId) {
  * SendKeys için güvenli metin (SRV, IG25 vb.).
  * @param {string} metin
  */
+export function mikroJumpSendKeysMetin(metin) {
+  return String(metin).replace(/[+^%~()[\]{}*]/g, (c) => `{${c}}`);
+}
+
+/** @deprecated Dahili; dışarıdan mikroJumpSendKeysMetin kullanın. */
 function sendKeysMetinGuvenli(metin) {
-  return String(metin)
-    .replace(/[+^%~()[\]{}]/g, (c) => `{${c}}`);
+  return mikroJumpSendKeysMetin(metin);
 }
 
 /**
@@ -782,6 +795,605 @@ function mikroJumpHedefPencereOrtasinaTikla(cfg) {
   }
 }
 
+/** Gelen İrsaliyeler (360231) pencere başlığı — sabit doğrulama metni. */
+export const MIKRO_JUMP_GELEN_IRSALIYELER_BASLIK =
+  "Gelen İrsaliyeler (360231)";
+
+/**
+ * @param {string} s
+ */
+function gelenIrsaliyeBaslikNorm(s) {
+  return String(s ?? "")
+    .trim()
+    .toLocaleLowerCase("tr-TR")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/ı/g, "i");
+}
+
+/**
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+function mikroJumpGelenIrsaliyelerUiEslesmesi(cfg) {
+  const uiMetin =
+    mikroJumpHedefUiMetinAl(cfg) || mikroJumpUiMetinAl(cfg.processName);
+  const uiNorm = gelenIrsaliyeBaslikNorm(uiMetin);
+  if (!uiNorm) return null;
+
+  if (
+    uiNorm.includes("gelen irsaliyeler") &&
+    uiNorm.includes("360231")
+  ) {
+    return "gelen_irsaliyeler_360231";
+  }
+  if (
+    uiNorm.includes("gib id") &&
+    uiNorm.includes("irsaliyeye bagli")
+  ) {
+    return "grid_sutunlari";
+  }
+  if (uiNorm.includes("360231") && uiNorm.includes("gelen irsaliye")) {
+    return "360231_icerik";
+  }
+  return null;
+}
+
+/**
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+export function mikroJumpGelenIrsaliyelerBasligiDogrula(cfg) {
+  if (mikroJumpMockAktifMi()) {
+    return { ok: true, baslik: MIKRO_JUMP_GELEN_IRSALIYELER_BASLIK };
+  }
+  const hedefNorm = gelenIrsaliyeBaslikNorm(MIKRO_JUMP_GELEN_IRSALIYELER_BASLIK);
+  const basliklar = mikroJumpTumPencereBasliklari(cfg.processName);
+  for (const b of basliklar) {
+    const norm = gelenIrsaliyeBaslikNorm(b);
+    if (norm === hedefNorm) {
+      return { ok: true, baslik: b, kaynak: "pencere_basligi" };
+    }
+    if (norm.includes("gelen irsaliyeler") && norm.includes("360231")) {
+      return { ok: true, baslik: b, kaynak: "pencere_basligi" };
+    }
+  }
+
+  const uiEslesme = mikroJumpGelenIrsaliyelerUiEslesmesi(cfg);
+  if (uiEslesme) {
+    return {
+      ok: true,
+      baslik: MIKRO_JUMP_GELEN_IRSALIYELER_BASLIK,
+      kaynak: uiEslesme,
+    };
+  }
+
+  if (mikroJumpHedefEkrandaMi(cfg)) {
+    const uiNorm = gelenIrsaliyeBaslikNorm(
+      mikroJumpHedefUiMetinAl(cfg) || mikroJumpUiMetinAl(cfg.processName),
+    );
+    if (uiNorm.includes("360231")) {
+      return {
+        ok: true,
+        baslik: MIKRO_JUMP_GELEN_IRSALIYELER_BASLIK,
+        kaynak: "hedef_ekran_360231",
+      };
+    }
+  }
+
+  const ana = mikroJumpAnaPencereBasligi(cfg.processName) || "";
+  const anaNorm = gelenIrsaliyeBaslikNorm(ana);
+  if (anaNorm === hedefNorm) {
+    return { ok: true, baslik: ana, kaynak: "ana_pencere_basligi" };
+  }
+  if (anaNorm.includes("gelen irsaliyeler") && anaNorm.includes("360231")) {
+    return { ok: true, baslik: ana, kaynak: "ana_pencere_basligi" };
+  }
+  return {
+    ok: false,
+    baslik: ana || basliklar[0] || null,
+    basliklar,
+  };
+}
+
+/**
+ * Mikro sürecine ait tüm pencerelerin UI metnini birleştir (modal diyaloglar dahil).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {string}
+ */
+function mikroJumpMikroTumUiMetinAl(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output ''; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$metin = ''",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) {",
+        "    $n = $nodes.Item($j).Current.Name",
+        "    if ($n) { $metin += ' ' + $n }",
+        "  }",
+        "}",
+        "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($metin))",
+      ].join("; "),
+    );
+    if (!cikti) return "";
+    return Buffer.from(cikti, "base64").toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Alt+K sonrası irsaliye oluşturma formu (Depo / Evrak Seri / Proje / Sorumluluk / İleri).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+export function mikroJumpIrsaliyeKabulFormuGorunurMu(cfg) {
+  if (mikroJumpMockAktifMi()) return true;
+  const metin =
+    mikroJumpMikroTumUiMetinAl(cfg) ||
+    mikroJumpHedefUiMetinAl(cfg) ||
+    mikroJumpUiMetinAl(cfg.processName);
+  const n = gelenIrsaliyeBaslikNorm(metin);
+  if (!n) return false;
+
+  const gridListesi =
+    n.includes("gib id") &&
+    n.includes("irsaliyeye bagli") &&
+    !n.includes("olusacak irsaliye tipi");
+  if (gridListesi) return false;
+
+  let isaret = 0;
+  if (n.includes("olusacak irsaliye tipi") || n.includes("olusacak irsaliye")) {
+    isaret += 2;
+  }
+  if (n.includes("proje kodu")) isaret++;
+  if (n.includes("sorumluluk merkezi")) isaret++;
+  if (n.includes("evrak seri")) isaret++;
+  if (n.includes("depo")) isaret++;
+  if (n.includes("ileri")) isaret++;
+  if (n.includes("normal irsaliye")) isaret++;
+  // Grid listesi değilse ve en az bir form ipucu varsa yeterli
+  if (isaret >= 1) return true;
+  return isaret >= 2;
+}
+
+/**
+ * Alt+K sonrası kabul formu: UI algılanırsa hemen devam; algılanamazsa fallbackMs sonra yine devam.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ fallbackMs?: number, pollMs?: number }} [secenekler]
+ */
+export async function mikroJumpIrsaliyeKabulFormuBekle(cfg, secenekler = {}) {
+  const fallbackMs = secenekler.fallbackMs ?? 1500;
+  const pollMs = secenekler.pollMs ?? 180;
+  if (mikroJumpMockAktifMi()) {
+    return { ok: true, mesaj: "Mock: kabul formu hazır.", algilandi: true, deneme: 1 };
+  }
+
+  console.log(
+    `[mikro-jump-ac] İrsaliye kabul formu bekleniyor (algı veya ${fallbackMs} ms fallback)…`,
+  );
+  const baslangic = Date.now();
+  let deneme = 0;
+  while (Date.now() - baslangic < fallbackMs) {
+    deneme++;
+    if (mikroJumpIrsaliyeKabulFormuGorunurMu(cfg)) {
+      const beklemeMs = Date.now() - baslangic;
+      console.log(
+        `[mikro-jump-ac] İrsaliye kabul formu algılandı (${deneme}. deneme, ${beklemeMs} ms).`,
+      );
+      await bekle(Math.max(cfg.adimArasiMs, 250));
+      return {
+        ok: true,
+        mesaj: "Kabul formu algılandı.",
+        algilandi: true,
+        deneme,
+        beklemeMs,
+      };
+    }
+    await bekle(pollMs);
+  }
+
+  console.log(
+    `[mikro-jump-ac] Form UI algılanamadı; ${fallbackMs} ms sonra Tab akışına geçiliyor.`,
+  );
+  return {
+    ok: true,
+    mesaj: `Form algılanamadı; ${fallbackMs} ms beklenip devam ediliyor.`,
+    algilandi: false,
+    deneme,
+    beklemeMs: Date.now() - baslangic,
+  };
+}
+
+/**
+ * @returns {{ ok: boolean, metin?: string, mesaj?: string }}
+ */
+export function mikroJumpPanodanOku() {
+  if (mikroJumpMockAktifMi()) {
+    return { ok: true, metin: _mockPanoMetni || "" };
+  }
+  if (mikroJumpMockLogVeAtla("panodan oku")) {
+    return { ok: true, metin: _mockPanoMetni || "" };
+  }
+  try {
+    const cikti = powershellCalistir(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "$t = [System.Windows.Forms.Clipboard]::GetText()",
+        "if ($null -eq $t) { $t = '' }",
+        "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($t))",
+      ].join("; "),
+    );
+    if (!cikti) {
+      return { ok: false, mesaj: "Pano boş veya okunamadı." };
+    }
+    const metin = Buffer.from(cikti, "base64").toString("utf8");
+    return { ok: true, metin };
+  } catch (err) {
+    return { ok: false, mesaj: err?.message || "Pano okunamadı." };
+  }
+}
+
+/**
+ * @param {string} tsv
+ */
+export function mikroJumpGelenIrsaliyeGridTsvGecerliMi(tsv) {
+  const ilk = String(tsv || "")
+    .split(/\r?\n/)
+    .find((l) => l.trim());
+  if (!ilk || !ilk.includes("\t")) return false;
+  const norm = gelenIrsaliyeBaslikNorm(ilk);
+  return (
+    norm.includes("gib id") &&
+    (norm.includes("irsaliyeye bagli") || norm.includes("irsaliyeye bağlı"))
+  );
+}
+
+/**
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+export async function mikroJumpHedefGridPanoyaKopyala(cfg) {
+  if (mikroJumpMockAktifMi()) {
+    if (_mockPanoMetni) {
+      return { ok: true, tsv: _mockPanoMetni };
+    }
+    return { ok: false, mesaj: "Mock pano boş; mikroJumpMockPanosuAyarla kullanın." };
+  }
+
+  const tik = mikroJumpHedefPencereOrtasinaTikla(cfg);
+  if (tik !== "OK") {
+    return { ok: false, mesaj: `Grid ortasına tıklanamadı (${tik}).` };
+  }
+  await bekle(250);
+
+  let tus = mikroJumpSadeceTusGonder("^a");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `Ctrl+A başarısız (${tus}).` };
+  }
+  await bekle(180);
+
+  tus = mikroJumpSadeceTusGonder("^c");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `Ctrl+C başarısız (${tus}).` };
+  }
+  await bekle(300);
+
+  const pano = mikroJumpPanodanOku();
+  if (!pano.ok) {
+    return { ok: false, mesaj: pano.mesaj || "Panodan veri alınamadı." };
+  }
+  const metin = String(pano.metin ?? "").trim();
+  if (!metin) {
+    return { ok: false, mesaj: "Panodan boş veri alındı." };
+  }
+  return { ok: true, tsv: metin };
+}
+
+/**
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ maxSn?: number, minSatir?: number, mockTsv?: string }} [secenekler]
+ */
+export async function mikroJumpGelenIrsaliyeGridBekleVeKopyala(
+  cfg,
+  secenekler = {},
+) {
+  const maxSn = secenekler.maxSn ?? 60;
+  const minSatir = secenekler.minSatir ?? 2;
+
+  if (mikroJumpMockAktifMi()) {
+    const mock = secenekler.mockTsv || _mockPanoMetni;
+    if (mock && mikroJumpGelenIrsaliyeGridTsvGecerliMi(mock)) {
+      const satirlar = mock.split(/\r?\n/).filter((l) => l.trim());
+      return {
+        ok: true,
+        tsv: mock,
+        satirSayisi: Math.max(0, satirlar.length - 1),
+        deneme: 1,
+      };
+    }
+    return {
+      ok: false,
+      mesaj: "Mock grid TSV geçersiz veya eksik.",
+    };
+  }
+
+  const deadline = Date.now() + maxSn * 1000;
+  let deneme = 0;
+  while (Date.now() < deadline) {
+    deneme++;
+    const kopya = await mikroJumpHedefGridPanoyaKopyala(cfg);
+    if (kopya.ok && kopya.tsv && mikroJumpGelenIrsaliyeGridTsvGecerliMi(kopya.tsv)) {
+      const satirlar = kopya.tsv.split(/\r?\n/).filter((l) => l.trim());
+      if (satirlar.length >= minSatir) {
+        console.log(
+          `[mikro-jump-ac] Grid kopyalandı (${satirlar.length - 1} kayıt, ${deneme}. deneme).`,
+        );
+        return {
+          ok: true,
+          tsv: kopya.tsv,
+          satirSayisi: satirlar.length - 1,
+          deneme,
+        };
+      }
+    }
+    await bekle(Math.max(900, cfg.adimArasiMs));
+  }
+  return {
+    ok: false,
+    mesaj: `Grid verisi ${maxSn} sn içinde alınamadı (${deneme} deneme).`,
+  };
+}
+
+/**
+ * Grid odaklıyken yalnızca seçili satırı panoya kopyala (Ctrl+C, Ctrl+A yok).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+export async function mikroJumpHedefGridSeciliSatirPanoyaKopyala(cfg) {
+  if (mikroJumpMockAktifMi()) {
+    const satirlar = String(_mockPanoMetni || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const veri = satirlar.find((l, i) => i > 0 && l.includes("\t")) || "";
+    if (!veri) {
+      return { ok: false, mesaj: "Mock seçili satır boş." };
+    }
+    return { ok: true, tsv: veri };
+  }
+
+  const tik = mikroJumpHedefPencereOrtasinaTikla(cfg);
+  if (tik !== "OK") {
+    return { ok: false, mesaj: `Grid odaklanamadı (${tik}).` };
+  }
+  await bekle(200);
+
+  const tus = mikroJumpSadeceTusGonder("^c");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `Ctrl+C başarısız (${tus}).` };
+  }
+  await bekle(280);
+
+  const pano = mikroJumpPanodanOku();
+  if (!pano.ok) {
+    return { ok: false, mesaj: pano.mesaj || "Seçili satır panodan okunamadı." };
+  }
+  const metin = String(pano.metin ?? "").trim();
+  if (!metin) {
+    return { ok: false, mesaj: "Seçili satır panosu boş." };
+  }
+  return { ok: true, tsv: metin };
+}
+
+/**
+ * @param {string} metin
+ * @param {number} idxGib
+ */
+function gridTekSatirGibIdCikar(metin, idxGib) {
+  const satirlar = String(metin || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (const satir of satirlar) {
+    const norm = gelenIrsaliyeBaslikNorm(satir);
+    if (norm.includes("gib id") && satir.includes("\t")) continue;
+    const hucreler = satir.split("\t");
+    if (idxGib >= 0 && idxGib < hucreler.length) {
+      const gib = String(hucreler[idxGib] ?? "").trim();
+      if (gib) return gib;
+    }
+    for (const h of hucreler) {
+      const t = String(h ?? "").trim();
+      if (/^(ARI|EIR)\d/i.test(t)) return t;
+    }
+  }
+  return "";
+}
+
+/**
+ * Grid ok tuşlarını mesafeye göre toplu/hızlı gönder.
+ * @param {"{DOWN}"|"{UP}"} okTus
+ * @param {number} adet
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+async function mikroJumpGridOkTuslariGonder(okTus, adet) {
+  if (adet <= 0) return "OK";
+
+  let chunk = 1;
+  let aralikMs = 55;
+  let onSleepMs = 40;
+  if (adet > 200) {
+    chunk = 50;
+    aralikMs = 8;
+    onSleepMs = 4;
+  } else if (adet > 80) {
+    chunk = 30;
+    aralikMs = 12;
+    onSleepMs = 5;
+  } else if (adet > 25) {
+    chunk = 15;
+    aralikMs = 18;
+    onSleepMs = 6;
+  } else if (adet > 10) {
+    chunk = 8;
+    aralikMs = 28;
+    onSleepMs = 10;
+  }
+
+  let kalan = adet;
+  while (kalan > 0) {
+    const n = Math.min(chunk, kalan);
+    const tus = mikroJumpSadeceTusGonder(okTus.repeat(n), { onSleepMs });
+    if (tus !== "OK") return tus;
+    kalan -= n;
+    if (kalan > 0) await bekle(aralikMs);
+  }
+  return "OK";
+}
+
+/**
+ * Ctrl+A sonrası çoklu seçimde Ctrl+C her zaman ilk satırı verir; HOME ile tek satıra inilir.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ */
+async function mikroJumpHedefGridIlkSatiraKonumla(cfg) {
+  const tik = mikroJumpHedefPencereOrtasinaTikla(cfg);
+  if (tik !== "OK") {
+    return { ok: false, mesaj: `Grid odaklanamadı (${tik}).` };
+  }
+  await bekle(180);
+
+  let tus = mikroJumpSadeceTusGonder("{HOME}");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `HOME başarısız (${tus}).` };
+  }
+  await bekle(220);
+  return { ok: true };
+}
+
+/**
+ * Ctrl+C ile mevcut index → Space → ok tuşları → Space → Alt+K.
+ * Ok sayısı: hedefIndex - mevcutIndex (ilk satırdan hedefe tam mesafe).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {{ hedefIndex: number, idxGib: number, satirlar: Array<{ gibId: string }>, hedefGibId?: string }} opts
+ */
+export async function mikroJumpHedefGridIndeksIleSatiraGit(cfg, opts = {}) {
+  const hedefIndex = Number(opts.hedefIndex);
+  const idxGib = Number(opts.idxGib);
+  const satirlar = Array.isArray(opts.satirlar) ? opts.satirlar : [];
+
+  if (!Number.isFinite(hedefIndex) || hedefIndex < 0) {
+    return { ok: false, mesaj: "Hedef satır indexi geçersiz." };
+  }
+  if (!satirlar.length) {
+    return { ok: false, mesaj: "Grid satır listesi boş." };
+  }
+
+  if (mikroJumpMockLogVeAtla("grid index navigasyon", String(hedefIndex))) {
+    return {
+      ok: true,
+      mesaj: "Mock: index navigasyonu tamamlandı.",
+      hedefIndex,
+      mevcutIndex: 0,
+      tusSayisi: hedefIndex,
+    };
+  }
+
+  const konum = await mikroJumpHedefGridIlkSatiraKonumla(cfg);
+  if (!konum.ok) {
+    return { ok: false, mesaj: konum.mesaj || "Grid ilk satıra konumlanamadı." };
+  }
+
+  const secili = await mikroJumpHedefGridSeciliSatirPanoyaKopyala(cfg);
+  if (!secili.ok) {
+    return { ok: false, mesaj: secili.mesaj || "Seçili satır kopyalanamadı." };
+  }
+
+  const mevcutGib = gridTekSatirGibIdCikar(secili.tsv, idxGib);
+  let mevcutIndex = -1;
+  if (mevcutGib) {
+    const norm = mevcutGib.toLocaleUpperCase("tr-TR");
+    mevcutIndex = satirlar.findIndex(
+      (s) => s.gibId.toLocaleUpperCase("tr-TR") === norm,
+    );
+  }
+  if (mevcutIndex < 0) {
+    return {
+      ok: false,
+      mesaj: `Seçili satır indexlenemedi (GİB Id: ${mevcutGib || "—"}).`,
+      pano: secili.tsv,
+    };
+  }
+
+  const tusSayisi = hedefIndex - mevcutIndex;
+
+  const yon = tusSayisi > 0 ? "↓" : tusSayisi < 0 ? "↑" : "—";
+  const adet = Math.abs(tusSayisi);
+  console.log(
+    `[mikro-jump-ac] Grid index navigasyon: hedef=${hedefIndex}, mevcut=${mevcutIndex}, ok=${yon}${adet}${adet > 25 ? " (hızlı)" : ""}`,
+  );
+
+  let tus = mikroJumpSadeceTusGonder(" ");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `Space başarısız (${tus}).` };
+  }
+  await bekle(180);
+
+  if (adet > 0) {
+    const okTus = tusSayisi > 0 ? "{DOWN}" : "{UP}";
+    tus = await mikroJumpGridOkTuslariGonder(okTus, adet);
+    if (tus !== "OK") {
+      return { ok: false, mesaj: `Ok tuşları başarısız (${tus}, ${adet} adet).` };
+    }
+  }
+
+  await bekle(120);
+
+  tus = mikroJumpSadeceTusGonder(" ");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `Alt+K öncesi Space başarısız (${tus}).` };
+  }
+  await bekle(160);
+
+  tus = mikroJumpSadeceTusGonder("%k");
+  if (tus !== "OK") {
+    return { ok: false, mesaj: `Alt+K başarısız (${tus}).` };
+  }
+  await bekle(Math.max(cfg.adimArasiMs, 500));
+
+  const hedefGibId =
+    opts.hedefGibId ||
+    satirlar[hedefIndex]?.gibId ||
+    `#${hedefIndex}`;
+  console.log(
+    `[mikro-jump-ac] Grid satırına gidildi (index ${hedefIndex}, ${hedefGibId}); Space + Alt+K gönderildi.`,
+  );
+  return {
+    ok: true,
+    mesaj: `Satır seçildi (index ${hedefIndex}, ${hedefGibId}).`,
+    hedefIndex,
+    mevcutIndex,
+    tusSayisi,
+    mevcutGibId: mevcutGib,
+  };
+}
+
+/** @deprecated Ctrl+F yerine mikroJumpHedefGridIndeksIleSatiraGit kullanın. */
+export async function mikroJumpHedefGridSatiraGit(cfg, gibId) {
+  return {
+    ok: false,
+    mesaj: `Ctrl+F devre dışı; index navigasyonu gerekli (GİB Id: ${gibId}).`,
+  };
+}
+
 /**
  * Gelen faturalar e-Fatura ekranında tarih aralığı + belge no filtresi.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
@@ -935,6 +1547,13 @@ async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev, secenekler = {}) {
  */
 async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler = {}) {
   if (sonuc.durum !== "giris_tamam") return sonuc;
+
+  if (secenekler.hedefEkrandaDur === true) {
+    return {
+      ...sonuc,
+      mesaj: sonuc.mesaj || `Hedef ekran hazır (${cfg.hedefProgramKodu}).`,
+    };
+  }
 
   if (secenekler.topluBaglama) {
     const inlineListe = Array.isArray(secenekler.topluBaglamaListe)
@@ -1275,7 +1894,7 @@ async function mikroJumpPencereyiOneGetirRetry(
  * @param {string} rakamDizisi
  * @returns {"OK"|"FOCUS_FAIL"}
  */
-function mikroJumpSadeceSayilarGonder(rakamDizisi) {
+export function mikroJumpSadeceSayilarGonder(rakamDizisi) {
   const s = String(rakamDizisi ?? "").replace(/\D/g, "");
   if (!s) return "OK";
   if (mikroJumpMockLogVeAtla("rakamlar", s)) return "OK";
@@ -1303,19 +1922,21 @@ function mikroJumpSadeceSayilarGonder(rakamDizisi) {
 /**
  * Odak/tıklama olmadan SendKeys ile metin gönder (aktif pencereye).
  * @param {string} keys
+ * @param {{ onSleepMs?: number }} [secenekler]
  * @returns {"OK"|"FOCUS_FAIL"}
  */
-function mikroJumpSadeceTusGonder(keys) {
+export function mikroJumpSadeceTusGonder(keys, secenekler = {}) {
   const keysEsc = String(keys ?? "").replace(/'/g, "''");
   if (!keysEsc) return "OK";
   if (mikroJumpMockLogVeAtla("SendKeys", keysEsc)) return "OK";
+  const onSleepMs = Number(secenekler.onSleepMs ?? 90);
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
       powershellCalistir(
         [
           "$ErrorActionPreference = 'Stop'",
           "Add-Type -AssemblyName System.Windows.Forms",
-          "Start-Sleep -Milliseconds 90",
+          `Start-Sleep -Milliseconds ${Math.max(0, onSleepMs)}`,
           `[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`,
           "Write-Output 'OK'",
         ].join("; "),
@@ -1324,6 +1945,16 @@ function mikroJumpSadeceTusGonder(keys) {
   } catch {
     return "FOCUS_FAIL";
   }
+}
+
+/**
+ * Metin gönder; isteğe bağlı SendKeys soneki (örn. `{ENTER}`).
+ * @param {string} metin
+ * @param {string} [tus]
+ * @returns {"OK"|"FOCUS_FAIL"}
+ */
+export function mikroJumpMetinVeTusGonder(metin, tus = "") {
+  return mikroJumpSadeceTusGonder(mikroJumpSendKeysMetin(metin) + tus);
 }
 
 /**
@@ -1481,6 +2112,41 @@ function mikroJumpEscGonder() {
 }
 
 /**
+ * Space sonrası program kodunu gönder. SendKeys yerine rakam tuşları (IvmeKeys) —
+ * Mikro program aramasında karakter kaybını azaltır.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {Promise<"OK"|"NO_WINDOW"|"FOCUS_FAIL"|"HATA">}
+ */
+async function mikroJumpHedefProgramKoduGonder(cfg) {
+  const kod = String(cfg.hedefProgramKodu ?? "").trim();
+  if (!kod) return "HATA";
+
+  console.log(`[mikro-jump-ac] program kodu gönderiliyor: ${kod}`);
+
+  const odak = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 5, 350);
+  if (odak !== "OK") {
+    console.warn(
+      "[mikro-jump-ac] program kodu öncesi odak zayıf; rakam tuşları yine deneniyor…",
+    );
+  }
+  await bekle(Math.max(cfg.adimArasiMs, 1000));
+
+  /** @type {"OK"|"NO_WINDOW"|"FOCUS_FAIL"} */
+  let tus;
+  if (/^\d+$/.test(kod)) {
+    console.log(`[mikro-jump-ac] program kodu rakam tuşlarıyla yazılıyor: ${kod}`);
+    tus = mikroJumpSadeceSayilarGonder(kod);
+  } else {
+    tus = mikroJumpOdaklaVeTusGonder(cfg, sendKeysMetinGuvenli(kod), {
+      altMenuAc: false,
+    });
+  }
+  if (tus !== "OK") return tus;
+
+  return "OK";
+}
+
+/**
  * Ana ekrandan space + 360025 ile Gelen faturalar ekranını aç.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {{ ilkAcilis?: boolean, zorlaAc?: boolean }} [secenekler]
@@ -1563,12 +2229,7 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
   }
   await bekle(500);
 
-  console.log(`[mikro-jump-ac] program kodu gönderiliyor: ${cfg.hedefProgramKodu}`);
-  const acSonuc = mikroJumpOdaklaVeTusGonder(
-    cfg,
-    sendKeysMetinGuvenli(cfg.hedefProgramKodu),
-    { altMenuAc: false },
-  );
+  const acSonuc = await mikroJumpHedefProgramKoduGonder(cfg);
   console.log("  kod sonucu:", acSonuc);
   if (acSonuc !== "OK") {
     return {
@@ -2264,7 +2925,7 @@ async function mikroJumpBaslatVeDogrula(cfg, beklemeSn = 8) {
  * @param {number} [beklemeSn]
  * @returns {Promise<boolean>}
  */
-async function mikroJumpTamamenKapat(cfg, beklemeSn = 15) {
+export async function mikroJumpTamamenKapat(cfg, beklemeSn = 15) {
   if (mikroJumpMockAktifMi()) {
     console.log("[mikro-jump-ac][MOCK] Mikro kapatma atlandı");
     return true;

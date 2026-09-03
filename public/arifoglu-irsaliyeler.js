@@ -31,6 +31,17 @@ const pdfCerceve = /** @type {HTMLIFrameElement | null} */ (
 );
 const pdfKapatBtn = document.getElementById("pdf-kapat");
 const pdfBackdrop = document.getElementById("pdf-backdrop");
+const kabulIlerlemeOverlay = document.getElementById("kabul-ilerleme-overlay");
+const kabulIlerlemeBaslik = document.getElementById("kabul-ilerleme-baslik");
+const kabulIlerlemeAlt = document.getElementById("kabul-ilerleme-alt");
+const kabulIlerlemeBar = document.getElementById("kabul-ilerleme-bar");
+const kabulIlerlemeAktifNo = document.getElementById("kabul-ilerleme-aktif-no");
+const kabulIlerlemeAsamalar = document.getElementById("kabul-ilerleme-asamalar");
+
+/** Kabul sürerken diğer irsaliyelere dokunulmasın */
+let kabulIslemKilitli = false;
+
+const KABUL_ASAMA_SIRASI = ["mikro", "giris", "filtre", "grid", "tamam"];
 
 /** @type {{ auth: { kullaniciKodu: string, sifre: string, calismaYili: string } } | null} */
 let oturumAuth = null;
@@ -55,6 +66,12 @@ function apiBaseUrl() {
 function todayYmd() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Bulunduğumuz ayın 1. günü (YYYY-MM-01). */
+function ayinIlkGunuYmd() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
 function authOku() {
@@ -180,6 +197,164 @@ function subeCipleriGuncelleAktif() {
   }
 }
 
+function uiKilitiniGuncelle() {
+  if (yenileBtn) yenileBtn.disabled = kabulIslemKilitli;
+  if (tarihIlk) tarihIlk.disabled = kabulIslemKilitli;
+  if (tarihSon) tarihSon.disabled = kabulIslemKilitli;
+  if (filtreSube) filtreSube.disabled = kabulIslemKilitli;
+  if (arama) arama.disabled = kabulIslemKilitli;
+  if (subeCipleriEl) {
+    for (const b of subeCipleriEl.querySelectorAll("button")) {
+      /** @type {HTMLButtonElement} */ (b).disabled = kabulIslemKilitli;
+    }
+  }
+}
+
+/**
+ * @param {Record<string, string>} durumlar
+ */
+function kabulIlerlemeAsamalariCiz(durumlar) {
+  if (!kabulIlerlemeAsamalar) return;
+  for (const li of kabulIlerlemeAsamalar.querySelectorAll("li[data-asama]")) {
+    const key = String(li.getAttribute("data-asama") || "");
+    li.dataset.durum = String(durumlar[key] || "beklemede");
+  }
+}
+
+/** @param {string} asama */
+function kabulAsamaDurumlari(asama) {
+  const idx = KABUL_ASAMA_SIRASI.indexOf(asama);
+  /** @type {Record<string, string>} */
+  const d = { mikro: "beklemede", giris: "beklemede", filtre: "beklemede", grid: "beklemede" };
+  if (asama === "baslatildi" || idx < 0) {
+    d.mikro = "aktif";
+    return d;
+  }
+  if (asama === "hata") {
+    if (idx >= 0 && idx < KABUL_ASAMA_SIRASI.length - 1) {
+      const aktifKey = KABUL_ASAMA_SIRASI[idx];
+      for (let i = 0; i < idx; i++) d[KABUL_ASAMA_SIRASI[i]] = "tamam";
+      d[aktifKey] = "hata";
+    }
+    return d;
+  }
+  if (asama === "tamam") {
+    for (const k of Object.keys(d)) d[k] = "tamam";
+    return d;
+  }
+  for (let i = 0; i < KABUL_ASAMA_SIRASI.length; i++) {
+    const key = KABUL_ASAMA_SIRASI[i];
+    if (key === "tamam") break;
+    if (i < idx) d[key] = "tamam";
+    else if (i === idx) d[key] = "aktif";
+  }
+  return d;
+}
+
+/** @param {string} asama */
+function kabulIlerlemeYuzde(asama) {
+  const idx = KABUL_ASAMA_SIRASI.indexOf(asama);
+  if (asama === "tamam") return 100;
+  if (asama === "hata") return Math.max(0, idx >= 0 ? Math.round((idx / 4) * 100) : 0);
+  if (idx <= 0) return 8;
+  return Math.min(95, Math.round((idx / 4) * 100));
+}
+
+/**
+ * @param {string} eIrsaliyeID
+ */
+function kabulIlerlemeAc(eIrsaliyeID) {
+  kabulIslemKilitli = true;
+  document.body.classList.add("kabul-islem-kilitli");
+  uiKilitiniGuncelle();
+  tabloyuCiz();
+  if (kabulIlerlemeBaslik) {
+    kabulIlerlemeBaslik.textContent = "e-İrsaliye kabulü işleniyor";
+  }
+  if (kabulIlerlemeAlt) {
+    kabulIlerlemeAlt.textContent =
+      "Adımları buradan takip edebilirsiniz. Bu sırada diğer irsaliyelere dokunamazsınız.";
+  }
+  if (kabulIlerlemeAktifNo) {
+    kabulIlerlemeAktifNo.textContent = `${eIrsaliyeID} — Hazırlanıyor…`;
+  }
+  if (kabulIlerlemeBar) kabulIlerlemeBar.style.width = "0%";
+  kabulIlerlemeAsamalariCiz(kabulAsamaDurumlari("baslatildi"));
+  if (kabulIlerlemeOverlay) kabulIlerlemeOverlay.hidden = false;
+}
+
+/**
+ * @param {{ asama?: string, mesaj?: string, eIrsaliyeID?: string, bitti?: boolean, basarili?: boolean, durum?: string }} j
+ * @param {string} eIrsaliyeID
+ */
+function kabulIlerlemePollGuncelle(j, eIrsaliyeID) {
+  const asama = String(j.asama || "baslatildi");
+  const mesaj = String(j.mesaj || "İşleniyor…");
+  const eid = String(j.eIrsaliyeID || eIrsaliyeID || "—");
+
+  if (kabulIlerlemeAktifNo) {
+    kabulIlerlemeAktifNo.textContent = `${eid} — ${mesaj}`;
+  }
+  if (kabulIlerlemeBar) {
+    kabulIlerlemeBar.style.width = `${kabulIlerlemeYuzde(asama)}%`;
+  }
+  kabulIlerlemeAsamalariCiz(kabulAsamaDurumlari(asama));
+
+  if (j.bitti) {
+    if (kabulIlerlemeBaslik) {
+      kabulIlerlemeBaslik.textContent = j.basarili
+        ? "e-İrsaliye kabulü tamamlandı"
+        : "e-İrsaliye kabulü tamamlanamadı";
+    }
+    if (kabulIlerlemeBar) {
+      kabulIlerlemeBar.style.width = j.basarili ? "100%" : `${kabulIlerlemeYuzde(asama)}%`;
+    }
+  }
+}
+
+function kabulIlerlemeKapat() {
+  kabulIslemKilitli = false;
+  document.body.classList.remove("kabul-islem-kilitli");
+  uiKilitiniGuncelle();
+  tabloyuCiz();
+  if (kabulIlerlemeOverlay) kabulIlerlemeOverlay.hidden = true;
+}
+
+/** @param {number} ms */
+function bekle(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * @param {string} gorevId
+ * @param {string} eIrsaliyeID
+ */
+async function irsaliyeKabulDurumBekle(gorevId, eIrsaliyeID) {
+  const maxMs = 12 * 60 * 1000;
+  const baslangic = Date.now();
+  while (Date.now() - baslangic < maxMs) {
+    await bekle(1500);
+    try {
+      const r = await fetch(
+        `${apiBaseUrl()}/api/arifoglu-irsaliye-kabul-jump-durum/${encodeURIComponent(gorevId)}`,
+      );
+      const j = await r.json();
+      if (!j.basarili) continue;
+      kabulIlerlemePollGuncelle(j, eIrsaliyeID);
+      if (j.bitti) return j;
+    } catch {
+      /* poll devam */
+    }
+  }
+  return {
+    bitti: true,
+    basarili: false,
+    durum: "hata",
+    asama: "hata",
+    mesaj: "Zaman aşımı — işlem tamamlanmadı.",
+  };
+}
+
 function pdfUrlTemizle() {
   if (sonPdfUrl) {
     URL.revokeObjectURL(sonPdfUrl);
@@ -250,6 +425,79 @@ async function irsaliyePdfAc(guid, eIrsaliyeID) {
   }
 }
 
+/**
+ * Mikro Jump 360231 — e-irsaliye kabul akışını başlatır.
+ * @param {string} eIrsaliyeID
+ * @param {number | null | undefined} [magazaNo]
+ * @param {string} [subeAdi]
+ */
+async function irsaliyeKabulBaslat(eIrsaliyeID, magazaNo, subeAdi) {
+  if (kabulIslemKilitli) return;
+
+  const eid = String(eIrsaliyeID || "").trim();
+  const ilk = String(tarihIlk?.value || "").trim();
+  const son = String(tarihSon?.value || "").trim();
+  if (!ilk || !son) {
+    durumYaz("İrsaliye kabul için başlangıç ve bitiş tarihini seçin.", "uyari");
+    return;
+  }
+  if (ilk > son) {
+    durumYaz("Bitiş tarihi başlangıçtan önce olamaz.", "uyari");
+    return;
+  }
+  if (magazaNo == null || !Number.isFinite(Number(magazaNo))) {
+    durumYaz(
+      "Bu irsaliye için depo/mağaza no çözülemedi; önce şube bilgisini yükleyin.",
+      "uyari",
+    );
+    return;
+  }
+
+  kabulIlerlemeAc(eid);
+  durumYaz("");
+
+  try {
+    const r = await fetch(`${apiBaseUrl()}/api/arifoglu-irsaliye-kabul-jump`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ilkTarih: ilk,
+        sonTarih: son,
+        eIrsaliyeID: eid || undefined,
+        magazaNo: Math.trunc(Number(magazaNo)),
+        subeAdi: String(subeAdi || "").trim() || undefined,
+      }),
+    });
+    const j = await r.json();
+    if (!j.basarili) {
+      kabulIlerlemeKapat();
+      durumYaz(j.hata || "Mikro Jump başlatılamadı.", "hata");
+      return;
+    }
+
+    const gorevId = String(j.gorevId || "").trim();
+    if (!gorevId) {
+      kabulIlerlemeKapat();
+      durumYaz("Görev kimliği alınamadı.", "hata");
+      return;
+    }
+
+    const sonuc = await irsaliyeKabulDurumBekle(gorevId, eid);
+    kabulIlerlemePollGuncelle(sonuc, eid);
+    await bekle(sonuc.basarili ? 1200 : 2500);
+    kabulIlerlemeKapat();
+
+    if (sonuc.basarili) {
+      durumYaz(String(sonuc.mesaj || "İrsaliye kabul işlemi tamamlandı."));
+    } else {
+      durumYaz(String(sonuc.mesaj || sonuc.hata || "İrsaliye kabul tamamlanamadı."), "hata");
+    }
+  } catch (e) {
+    kabulIlerlemeKapat();
+    durumYaz(String(/** @type {Error} */ (e)?.message || e), "hata");
+  }
+}
+
 function tabloyuCiz() {
   if (!tabloGovde) return;
   tabloGovde.replaceChildren();
@@ -275,17 +523,38 @@ function tabloyuCiz() {
     tdDepo.textContent = r.magazaNo != null ? String(r.magazaNo) : "—";
 
     const tdPdf = document.createElement("td");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn btn-kucuk";
-    btn.textContent = "PDF";
-    btn.disabled = !guid;
-    btn.title = guid ? "E-irsaliye PDF görüntüle" : "GUID yok";
-    btn.addEventListener("click", (e) => {
+    const islemWrap = document.createElement("div");
+    islemWrap.className = "satir-islem";
+
+    const btnPdf = document.createElement("button");
+    btnPdf.type = "button";
+    btnPdf.className = "btn btn-kucuk";
+    btnPdf.textContent = "PDF";
+    btnPdf.disabled = kabulIslemKilitli || !guid;
+    btnPdf.title = guid ? "E-irsaliye PDF görüntüle" : "GUID yok";
+    btnPdf.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (kabulIslemKilitli) return;
       void irsaliyePdfAc(guid, eid);
     });
-    tdPdf.appendChild(btn);
+
+    const btnKabul = document.createElement("button");
+    btnKabul.type = "button";
+    btnKabul.className = "btn btn-kucuk btn-kabul";
+    btnKabul.textContent = "İrsaliye Kabul";
+    btnKabul.disabled = kabulIslemKilitli;
+    btnKabul.title = kabulIslemKilitli
+      ? "Başka bir kabul işlemi sürüyor"
+      : "Mikro Jump 360231 ile e-irsaliye kabul ekranını aç";
+    btnKabul.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (kabulIslemKilitli) return;
+      void irsaliyeKabulBaslat(eid, r.magazaNo, subeAdi);
+    });
+
+    islemWrap.appendChild(btnPdf);
+    islemWrap.appendChild(btnKabul);
+    tdPdf.appendChild(islemWrap);
 
     tr.appendChild(tdNo);
     tr.appendChild(tdSube);
@@ -296,6 +565,7 @@ function tabloyuCiz() {
 }
 
 async function irsaliyeleriYukle() {
+  if (kabulIslemKilitli) return;
   if (!oturumAuth?.auth) {
     window.location.assign(new URL("index.html", window.location.href).href);
     return;
@@ -388,8 +658,8 @@ function baslat() {
 
   const ot = oturumOku();
   const bugun = todayYmd();
-  const yilBas = `${new Date().getFullYear()}-01-02`;
-  if (tarihIlk) tarihIlk.value = ot?.tarihAraligi?.ilk || yilBas;
+  const ayBas = ayinIlkGunuYmd();
+  if (tarihIlk) tarihIlk.value = ot?.tarihAraligi?.ilk || ayBas;
   if (tarihSon) tarihSon.value = ot?.tarihAraligi?.son || bugun;
 
   yenileBtn?.addEventListener("click", () => void irsaliyeleriYukle());

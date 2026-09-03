@@ -30,6 +30,8 @@ import {
 import {
   irsaliyeSubeXmlDen,
   notMetnindenSubeCoz,
+  MAGAZA_PROJE_KODU,
+  MAGAZA_SRMM_KODU,
 } from "./arifogluSubeCoz.mjs";
 import {
   arifogluIrsaliyeDbGetMap,
@@ -50,6 +52,7 @@ import {
   stokKartGunlukSenkronIsaretle,
   stokKartMetaGet,
   stokKartOzetUpsert,
+  stokKartKodVeyaBarkodBul,
 } from "./stokKartDb.mjs";
 import {
   faturaMariaDbAktifMi,
@@ -337,35 +340,14 @@ const ALIM_SATIM_CHA_SATIR_VARSAYILAN = {
 };
 
 /**
- * Mikro **proje** kodları (`cha_projekodu`) — 1. ekran görüntüsündeki «Kayıt seçimi» liste KODU.
- * Anahtâr `cha_subeno` / SUBE_MAGAZA_NO ile aynı (1→Uğur Mumcu … 13→Esentepe).
+ * Mikro **proje** kodları — Mikro «Kayıt seçimi» KODU sütunu (arifogluSubeCoz.mjs).
  */
-const ALIM_SATIM_PROJE_MAGAZADA_VARSAYILAN = Object.freeze(
-  /** @type {Record<string, string>} */({
-    "1": "MERKEZ",
-    "3": "SOGANLIK2",
-    "5": "MALTEPE",
-    "6": "SANCAKTEPE",
-    "7": "YAKACIK",
-    "11": "MALTEPE*3*",
-    "13": "ESENTEPE",
-  }),
-);
+const ALIM_SATIM_PROJE_MAGAZADA_VARSAYILAN = MAGAZA_PROJE_KODU;
 
 /**
- * Mikro **sorumluluk merkezi** kodları (`cha_srmrkkodu`) — 2. ekrandaki liste KODU (projeden farklı olabilir).
+ * Mikro **sorumluluk merkezi** kodları — 2. ekran KODU sütunu (arifogluSubeCoz.mjs).
  */
-const ALIM_SATIM_SRMM_MAGAZADA_VARSAYILAN = Object.freeze(
-  /** @type {Record<string, string>} */({
-    "1": "MERKEZ",
-    "3": "SOGANLIK2",
-    "5": "MALTEPE",
-    "6": "SANCAKTEPE",
-    "7": "YAKACIK",
-    "11": "MALTEPE *3*",
-    "13": "ESENTEPE",
-  }),
-);
+const ALIM_SATIM_SRMM_MAGAZADA_VARSAYILAN = MAGAZA_SRMM_KODU;
 
 /**
  * Mikro’daki güncel kodlar için anahtarı string mağaza no tutan nesneler (.env ile **üzerine yazılır**).
@@ -566,6 +548,39 @@ function mikroJumpTopluBaglamaDosyasi(gorevId) {
   return path.join(mikroJumpFiltreSinyalDizini(), `toplu-${gorevId}.json`);
 }
 
+/** @param {string} gorevId */
+function mikroJumpArifogluSonucDosyasi(gorevId) {
+  return path.join(mikroJumpFiltreSinyalDizini(), `arifoglu-${gorevId}.json`);
+}
+
+/**
+ * @param {string} gorevId
+ * @param {Record<string, unknown>} veri
+ */
+function mikroJumpArifogluSonucYaz(gorevId, veri) {
+  const id = String(gorevId ?? "").trim();
+  if (!id) return false;
+  const dir = mikroJumpFiltreSinyalDizini();
+  fs.mkdirSync(dir, { recursive: true });
+  /** @type {Record<string, unknown>} */
+  let mevcut = {};
+  try {
+    mevcut = JSON.parse(fs.readFileSync(mikroJumpArifogluSonucDosyasi(id), "utf8"));
+  } catch {
+    /* ilk yazım */
+  }
+  fs.writeFileSync(
+    mikroJumpArifogluSonucDosyasi(id),
+    JSON.stringify({
+      ...mevcut,
+      ...veri,
+      guncelleme: new Date().toISOString(),
+    }),
+    "utf8",
+  );
+  return true;
+}
+
 /**
  * @param {string} gorevId
  * @param {Array<{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }>} faturalar
@@ -673,6 +688,64 @@ function mikroJumpAkisiniBaslat(gorev = {}) {
     });
     child.unref();
     return { baslatildi: true, pid: child.pid, gorevId: gorevId || undefined };
+  } catch (err) {
+    return {
+      baslatildi: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
+    };
+  }
+}
+
+/**
+ * Arifoğlu e-irsaliye kabul — Mikro Jump 360231 otomasyonu.
+ * @param {{ ilkTarih?: string, sonTarih?: string, eIrsaliyeID?: string }} [gorev]
+ * @returns {{ baslatildi: boolean, pid?: number, hata?: string }}
+ */
+function mikroJumpArifogluAkisiniBaslat(gorev = {}) {
+  try {
+    const scriptPath = path.join(__dirname, "scripts", "mikro-jump-arifoglu.mjs");
+    if (!fs.existsSync(scriptPath)) {
+      return { baslatildi: false, hata: `Script bulunamadı: ${scriptPath}` };
+    }
+    const gorevId = String(gorev.gorevId ?? crypto.randomUUID()).trim();
+    /** @type {string[]} */
+    const args = [scriptPath, "--gorev-id", gorevId];
+    const ilk = String(gorev.ilkTarih ?? "").trim();
+    const son = String(gorev.sonTarih ?? "").trim();
+    const eid = String(gorev.eIrsaliyeID ?? gorev.eIrsaliyeId ?? "").trim();
+    const magazaNo = gorev.magazaNo ?? gorev.depoNo;
+    const projeKodu = String(gorev.projeKodu ?? "").trim();
+    const sorumlulukKodu = String(gorev.sorumlulukKodu ?? "").trim();
+    const subeAdi = String(gorev.subeAdi ?? "").trim();
+    if (ilk) args.push("--ilk-tarih", ilk);
+    if (son) args.push("--son-tarih", son);
+    if (eid) args.push("--irsaliye-no", eid);
+    if (magazaNo != null && Number.isFinite(Number(magazaNo))) {
+      args.push("--magaza-no", String(Math.trunc(Number(magazaNo))));
+    }
+    if (subeAdi) args.push("--sube-adi", subeAdi);
+    if (projeKodu) args.push("--proje-kodu", projeKodu);
+    if (sorumlulukKodu) args.push("--sorumluluk-kodu", sorumlulukKodu);
+
+    mikroJumpArifogluSonucYaz(gorevId, {
+      durum: "calisiyor",
+      asama: "baslatildi",
+      mesaj: "Mikro Jump başlatılıyor…",
+      bitti: false,
+      basarili: false,
+      eIrsaliyeID: eid || undefined,
+      ilkTarih: ilk || undefined,
+      sonTarih: son || undefined,
+    });
+
+    const child = spawn(process.execPath, args, {
+      cwd: __dirname,
+      detached: true,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    return { baslatildi: true, pid: child.pid, gorevId };
   } catch (err) {
     return {
       baslatildi: false,
@@ -3835,6 +3908,166 @@ async function mikroStokEksikleriDbSenkron(auth, firmaKodu) {
 }
 
 /**
+ * sto_kod veya barkod ile Mikro’da canlı kart ara (tampon boş barkod sorununa karşı).
+ * @param {{ kullaniciKodu: string, sifre: string, calismaYili?: number, firmaKodu?: string }} auth
+ * @param {string} kodVeyaBarkod
+ * @returns {Promise<{ ozet: Record<string, unknown> | null, kaynak: string }>}
+ */
+async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
+  const ara = String(kodVeyaBarkod ?? "").trim();
+  if (!ara) return { ozet: null, kaynak: "" };
+
+  const cy =
+    Number.parseInt(String(auth.calismaYili ?? new Date().getFullYear()), 10) ||
+    new Date().getFullYear();
+  const firmaKodu =
+    String(auth.firmaKodu ?? FIRMA_KODU).trim() || FIRMA_KODU;
+
+  if (await stokKartDbAktifMi()) {
+    try {
+      const yerel = await stokKartKodVeyaBarkodBul(firmaKodu, cy, ara);
+      if (yerel && String(yerel.sto_kod ?? "").trim()) {
+        return { ozet: yerel, kaynak: "mariadb" };
+      }
+    } catch (e) {
+      console.warn(
+        `[ivmegida][stok-ara] MariaDB: ${e?.message || e}`,
+      );
+    }
+  }
+
+  const mikroGovde = {
+    ApiKey: API_KEY,
+    CalismaYili: cy,
+    FirmaKodu: firmaKodu,
+    KullaniciKodu: auth.kullaniciKodu,
+    Sifre: buildPasswordHash(auth.sifre),
+  };
+  const araEsc = sqlNvarcharGuvenli(ara);
+
+  /** Önce STOKLAR.sto_kod */
+  try {
+    const sqlKod = [
+      "SELECT TOP 5",
+      "  CAST(sto_Guid AS NVARCHAR(40)) AS sto_Guid,",
+      "  CAST(sto_kod AS NVARCHAR(64)) AS sto_kod,",
+      "  CAST(sto_isim AS NVARCHAR(127)) AS sto_isim,",
+      "  CAST(sto_kisa_ismi AS NVARCHAR(50)) AS sto_kisa_ismi,",
+      "  CAST(sto_birim1_ad AS NVARCHAR(10)) AS sto_birim1_ad,",
+      "  sto_perakende_vergi,",
+      "  sto_toptan_vergi,",
+      "  sto_standartmaliyet,",
+      "  sto_pasif_fl,",
+      "  CAST(sto_anagrup_kod AS NVARCHAR(8)) AS sto_anagrup_kod",
+      "FROM STOKLAR WITH (NOLOCK)",
+      "WHERE ISNULL(sto_iptal, 0) = 0",
+      `  AND sto_kod = N'${araEsc}'`,
+    ].join("\n");
+    const { paketGrid, paketJson } = await mikroSqlVeriOkuTwin(
+      mikroGovde,
+      sqlKod,
+    );
+    const { rows } = mikroSqlVeriTwinEnIyiSatirlar(paketGrid, paketJson);
+    for (const row of rows) {
+      const o = mikroStokListesiSatirOzet(row);
+      if (String(o.sto_kod ?? "").trim()) {
+        return { ozet: o, kaynak: "sql_stoklar" };
+      }
+    }
+  } catch (e) {
+    console.warn(`[ivmegida][stok-ara] STOKLAR: ${e?.message || e}`);
+  }
+
+  /** Barkod tabloları (Mikro sürümüne göre isim değişebilir) */
+  const barkodSqlAdaylari = [
+    [
+      "SELECT TOP 5",
+      "  CAST(s.sto_Guid AS NVARCHAR(40)) AS sto_Guid,",
+      "  CAST(s.sto_kod AS NVARCHAR(64)) AS sto_kod,",
+      "  CAST(s.sto_isim AS NVARCHAR(127)) AS sto_isim,",
+      "  CAST(s.sto_kisa_ismi AS NVARCHAR(50)) AS sto_kisa_ismi,",
+      "  CAST(s.sto_birim1_ad AS NVARCHAR(10)) AS sto_birim1_ad,",
+      `  CAST(b.bar_kodu AS NVARCHAR(64)) AS bar_kodu,`,
+      "  s.sto_perakende_vergi,",
+      "  s.sto_toptan_vergi,",
+      "  s.sto_standartmaliyet,",
+      "  s.sto_pasif_fl,",
+      "  CAST(s.sto_anagrup_kod AS NVARCHAR(8)) AS sto_anagrup_kod",
+      "FROM BARKOD_TANIMLARI b WITH (NOLOCK)",
+      "INNER JOIN STOKLAR s WITH (NOLOCK) ON s.sto_kod = b.bar_stokkodu",
+      "WHERE ISNULL(s.sto_iptal, 0) = 0",
+      `  AND b.bar_kodu = N'${araEsc}'`,
+    ].join("\n"),
+    [
+      "SELECT TOP 5",
+      "  CAST(s.sto_Guid AS NVARCHAR(40)) AS sto_Guid,",
+      "  CAST(s.sto_kod AS NVARCHAR(64)) AS sto_kod,",
+      "  CAST(s.sto_isim AS NVARCHAR(127)) AS sto_isim,",
+      "  CAST(s.sto_kisa_ismi AS NVARCHAR(50)) AS sto_kisa_ismi,",
+      "  CAST(s.sto_birim1_ad AS NVARCHAR(10)) AS sto_birim1_ad,",
+      `  CAST(b.bar_kodu AS NVARCHAR(64)) AS bar_kodu,`,
+      "  s.sto_perakende_vergi,",
+      "  s.sto_toptan_vergi,",
+      "  s.sto_standartmaliyet,",
+      "  s.sto_pasif_fl,",
+      "  CAST(s.sto_anagrup_kod AS NVARCHAR(8)) AS sto_anagrup_kod",
+      "FROM BARKODLAR b WITH (NOLOCK)",
+      "INNER JOIN STOKLAR s WITH (NOLOCK) ON s.sto_kod = b.bar_stokkodu",
+      "WHERE ISNULL(s.sto_iptal, 0) = 0",
+      `  AND b.bar_kodu = N'${araEsc}'`,
+    ].join("\n"),
+  ];
+
+  for (const sqlBar of barkodSqlAdaylari) {
+    try {
+      const { paketGrid, paketJson } = await mikroSqlVeriOkuTwin(
+        mikroGovde,
+        sqlBar,
+      );
+      const { rows } = mikroSqlVeriTwinEnIyiSatirlar(paketGrid, paketJson);
+      for (const row of rows) {
+        const o = mikroStokListesiSatirOzet(row);
+        if (!String(o.sto_kod ?? "").trim()) continue;
+        if (!o.bar_kodu) o.bar_kodu = ara;
+        return { ozet: o, kaynak: "sql_barkod" };
+      }
+    } catch {
+      /* tablo adı bu sürümde yok — sonraki aday */
+    }
+  }
+
+  /** StokListesiV2 StokKod filtresi */
+  try {
+    const sayfa = await mikroStokListesiOzetSayfaCek({
+      kullaniciKodu: auth.kullaniciKodu,
+      sifre: auth.sifre,
+      calismaYili: cy,
+      firmaKodu,
+      stokKod: ara,
+      index: 0,
+      size: "50",
+      sort: "-sto_kod",
+      tarihTipi: 2,
+    });
+    if (sayfa.basarili && sayfa.ozet?.length) {
+      const hit =
+        sayfa.ozet.find((o) => String(o.sto_kod ?? "").trim() === ara) ||
+        sayfa.ozet.find(
+          (o) => String(o.bar_kodu ?? "").trim() === ara,
+        ) ||
+        sayfa.ozet[0];
+      if (hit && String(hit.sto_kod ?? "").trim()) {
+        return { ozet: hit, kaynak: "stok_listesi" };
+      }
+    }
+  } catch (e) {
+    console.warn(`[ivmegida][stok-ara] StokListesi: ${e?.message || e}`);
+  }
+
+  return { ozet: null, kaynak: "" };
+}
+
+/**
  * Yeni/güncel tek stok kartını Mikro’dan çekip MariaDB’ye yazar (arka plan).
  * @param {Record<string, unknown>} auth
  * @param {string} firmaKodu
@@ -4256,6 +4489,73 @@ app.post("/api/stok-listesi", async (req, res) => {
       yanit: data,
       hamSatirSayisi,
       ...(ozet != null ? { ozet } : {}),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/**
+ * sto_kod / barkod canlı ara — yerel tamponda barkod eksik olsa bile Mikro’dan bulur.
+ * Gövde: kullaniciKodu, sifre, calismaYili?, kod (veya sto_kod / barkod)
+ */
+app.post("/api/stok-kod-ara", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const sifre = body.sifre ?? "";
+    const cy =
+      Number.parseInt(String(body.calismaYili ?? new Date().getFullYear()), 10) ||
+      new Date().getFullYear();
+    const kod = String(
+      body.kod ?? body.sto_kod ?? body.barkod ?? body.bar_kodu ?? "",
+    ).trim();
+    const firmaKodu =
+      String(body.firmaKodu ?? body.FirmaKodu ?? FIRMA_KODU).trim() ||
+      FIRMA_KODU;
+
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (!kod) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "kod / sto_kod / barkod zorunludur.",
+      });
+    }
+
+    const sonuc = await mikroStokKodVeyaBarkodCanliBul(
+      { kullaniciKodu, sifre, calismaYili: cy, firmaKodu },
+      kod,
+    );
+
+    if (!sonuc.ozet) {
+      return res.json({
+        basarili: true,
+        bulundu: false,
+        kod,
+        ozet: null,
+        kaynak: "",
+      });
+    }
+
+    if (await stokKartDbAktifMi()) {
+      void stokKartOzetUpsert(firmaKodu, cy, sonuc.ozet).catch(() => {});
+    }
+
+    return res.json({
+      basarili: true,
+      bulundu: true,
+      kod,
+      ozet: sonuc.ozet,
+      kaynak: sonuc.kaynak,
     });
   } catch (err) {
     console.error(err);
@@ -6688,11 +6988,45 @@ app.post("/api/stok-kaydet", async (req, res) => {
     }
 
     if (!mikroSatirBasarili(data)) {
+      const hataMetni = String(
+        data?.result?.[0]?.ErrorMessage ||
+          data?.ErrorMessage ||
+          "StokKaydet reddedildi.",
+      );
+      const mevcutMu =
+        /sistemde\s+mevcut|zaten\s+(var|mevcut|kayıtlı|kayitli)|daha\s+önce\s+kayded|duplicate|unique|çakış|cakis/i.test(
+          hataMetni,
+        );
+      if (mevcutMu) {
+        const canli = await mikroStokKodVeyaBarkodCanliBul(
+          { kullaniciKodu, sifre, calismaYili: cy, firmaKodu },
+          barKodu || stoKod,
+        );
+        const mevcutOzet =
+          canli.ozet ||
+          (await mikroStokKodVeyaBarkodCanliBul(
+            { kullaniciKodu, sifre, calismaYili: cy, firmaKodu },
+            stoKod,
+          ).then((x) => x.ozet));
+        if (mevcutOzet && String(mevcutOzet.sto_kod ?? "").trim()) {
+          if (await stokKartDbAktifMi()) {
+            void stokKartOzetUpsert(firmaKodu, cy, mevcutOzet).catch(() => {});
+          }
+          console.log(
+            `[ivmegida][stok-kaydet] Kart zaten mevcut («${stoKod}» → «${mevcutOzet.sto_kod}», kaynak=${canli.kaynak || "ara"}): StokKaydet atlandı.`,
+          );
+          return res.json({
+            basarili: true,
+            zatenMevcut: true,
+            ozet: mevcutOzet,
+            hata: hataMetni,
+            yanit: data,
+          });
+        }
+      }
       return res.status(200).json({
         basarili: false,
-        hata:
-          data?.result?.[0]?.ErrorMessage ||
-          "StokKaydet reddedildi.",
+        hata: hataMetni,
         yanit: data,
       });
     }
@@ -10221,6 +10555,110 @@ app.post("/api/arifoglu-irsaliyeler", async (req, res) => {
     res.status(500).json({
       basarili: false,
       hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/** Arifoğlu e-irsaliye kabul — Mikro Jump 360231 (aç, giriş, tarih filtresi). */
+app.post("/api/arifoglu-irsaliye-kabul-jump", (req, res) => {
+  try {
+    const body = req.body || {};
+    const ilkTarih = String(body.ilkTarih ?? body.tarihIlk ?? "").trim();
+    const sonTarih = String(body.sonTarih ?? body.tarihSon ?? "").trim();
+    const eIrsaliyeID = String(
+      body.eIrsaliyeID ?? body.eIrsaliyeId ?? body.irsaliyeNo ?? "",
+    ).trim();
+    const magazaNoRaw = body.magazaNo ?? body.depoNo;
+    const magazaNo =
+      magazaNoRaw != null && Number.isFinite(Number(magazaNoRaw))
+        ? Math.trunc(Number(magazaNoRaw))
+        : undefined;
+    const projeKodu = String(body.projeKodu ?? "").trim();
+    const sorumlulukKodu = String(body.sorumlulukKodu ?? "").trim();
+    const subeAdi = String(body.subeAdi ?? "").trim();
+
+    if (!ilkTarih || !sonTarih) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Başlangıç ve bitiş tarihi zorunludur.",
+      });
+    }
+    const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
+    if (!ymdRe.test(ilkTarih) || !ymdRe.test(sonTarih)) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Tarihler YYYY-MM-DD olmalı.",
+      });
+    }
+    if (ilkTarih > sonTarih) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "Bitiş tarihi başlangıçtan önce olamaz.",
+      });
+    }
+
+    const mikroJump = mikroJumpArifogluAkisiniBaslat({
+      ilkTarih,
+      sonTarih,
+      eIrsaliyeID,
+      magazaNo,
+      subeAdi: subeAdi || undefined,
+      projeKodu: projeKodu || undefined,
+      sorumlulukKodu: sorumlulukKodu || undefined,
+    });
+    if (!mikroJump.baslatildi) {
+      return res.status(500).json({
+        basarili: false,
+        hata: mikroJump.hata || "Mikro Jump akışı başlatılamadı.",
+      });
+    }
+
+    console.log(
+      `[ivmegida][arifoglu-jump] İrsaliye kabul başlatıldı (pid=${String(mikroJump.pid ?? "?")}, ${eIrsaliyeID || "—"}, ${ilkTarih}→${sonTarih}).`,
+    );
+
+    return res.json({
+      basarili: true,
+      pid: mikroJump.pid,
+      gorevId: mikroJump.gorevId,
+      ilkTarih,
+      sonTarih,
+      eIrsaliyeID: eIrsaliyeID || undefined,
+      mesaj:
+        "Mikro Jump açılıyor; 360231 e-irsaliye ekranında tarih aralığı girilecek.",
+    });
+  } catch (err) {
+    console.error("[ivmegida][arifoglu-jump]", err);
+    return res.status(500).json({
+      basarili: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
+    });
+  }
+});
+
+/** Arifoğlu e-irsaliye kabul — Mikro Jump görev durumu (UI poll). */
+app.get("/api/arifoglu-irsaliye-kabul-jump-durum/:gorevId", (req, res) => {
+  try {
+    const gorevId = String(req.params.gorevId ?? "").trim();
+    if (!gorevId) {
+      return res.status(400).json({ basarili: false, hata: "gorevId gerekli." });
+    }
+    const dosya = mikroJumpArifogluSonucDosyasi(gorevId);
+    if (!fs.existsSync(dosya)) {
+      return res.json({
+        basarili: true,
+        bitti: false,
+        durum: "bekleniyor",
+        mesaj: "Görev henüz başlamadı.",
+      });
+    }
+    const j = JSON.parse(fs.readFileSync(dosya, "utf8"));
+    return res.json({ basarili: true, ...j });
+  } catch (err) {
+    console.error("[ivmegida][arifoglu-jump-durum]", err);
+    return res.status(500).json({
+      basarili: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
     });
   }
 });
