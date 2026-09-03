@@ -2373,6 +2373,7 @@ async function kabulRaporunuKaliciKaydet(sonuc) {
           raporBaslik: `Fatura kabul raporu — ${sonuc.eFaturaID || guid}`,
           raporMetin,
           raporYapi,
+          topluKabul: sonuc?.telegramSustur === true,
         }),
       });
       if (!r.ok) {
@@ -4337,6 +4338,8 @@ async function gelenFaturaTekBelgeKabulEt(uid, kabulOzeti = {}, opts = {}) {
 async function tekFaturaTamKabulIsle(uid, opts = {}) {
   const topluKabulModu = opts.topluKabulModu === true;
   const stokKartiGerekirseErtele = opts.stokKartiGerekirseErtele === true;
+  // Çoklu kabulde per-fatura Telegram mesajı susturulur; toplu akış sonunda tek mesaj atılır.
+  const telegramSustur = opts.telegramSustur === true;
   /** @type {(guid: string, asama: string, mesaj?: string) => void} */
   const onAsama =
     typeof opts.onAsama === "function" ? opts.onAsama : () => {};
@@ -4471,6 +4474,7 @@ async function tekFaturaTamKabulIsle(uid, opts = {}) {
     onAsama(g, "tamam", "Kabul tamamlandı");
     void kabulRaporunuKaliciKaydet({
       ...sonuc,
+      telegramSustur,
       irsaliyeGuncellenenSatir: kabulOzeti.irsaliyeGuncellenenSatir ?? 0,
       irsaliyeSatirOzeti: kabulOzeti.irsaliyeSatirOzeti || [],
       stokKartlariEklenen: sonuc.kabulOzeti?.stokKartlariEklenen || [],
@@ -4652,6 +4656,9 @@ async function topluFaturaKabulAkisi(guidListe) {
     .filter(Boolean);
   if (!liste.length) return;
 
+  // Birden fazla fatura varsa: per-fatura Telegram sustur, sonda tek birleşik mesaj at.
+  const coklukMu = liste.length > 1;
+
   if (!oturum?.auth) {
     alert("Oturum bilgisi yok. Giriş sayfasından tekrar deneyin.");
     return;
@@ -4737,6 +4744,7 @@ async function topluFaturaKabulAkisi(guidListe) {
     asamaBildir(uid, "irsaliye", `Fatura ${sira}/${toplam} · irsaliye…`);
     const son = await tekFaturaTamKabulIsle(uid, {
       topluKabulModu: true,
+      telegramSustur: coklukMu,
       stokKartiGerekirseErtele,
       onAsama: asamaBildir,
     });
@@ -4832,6 +4840,32 @@ async function topluFaturaKabulAkisi(guidListe) {
       .map((s) => String(s.guid || "").trim())
       .filter(Boolean);
     await kabulRaporKayitlariniBekle(okGuidler);
+
+    // Çoklu kabul: tek birleşik Telegram bildirimi (buton günlük excel raporuna bağlanır).
+    if (coklukMu) {
+      const kabulEdilenler = sonuclar
+        .filter((s) => s?.basarili)
+        .map((s) => ({
+          faturaNo: String(s?.eFaturaID ?? "").trim(),
+          cari: String(s?.cariUnvan ?? "").trim(),
+        }))
+        .filter((f) => f.faturaNo);
+      if (kabulEdilenler.length > 0) {
+        try {
+          await fetch(`${apiBaseUrl()}/api/telegram-toplu-bildirim`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kullaniciKodu: oturum.auth.kullaniciKodu,
+              faturalar: kabulEdilenler,
+            }),
+          });
+        } catch (tgErr) {
+          console.warn("[ivmegida][toplu-kabul] telegram bildirimi:", tgErr);
+        }
+      }
+    }
+
     kabulIlerlemeKapat();
     cariListeButonunuAyarla();
     topluKabulOzetiModalGoster(sonuclar);

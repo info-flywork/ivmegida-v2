@@ -155,6 +155,159 @@ const BUNNY_PULL_BASE_URL = String(
   .trim()
   .replace(/\/+$/, "");
 
+// Telegram — fatura kabul raporu bildirimi
+const TELEGRAM_BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
+const TELEGRAM_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID ?? "").trim();
+
+/**
+ * Telegram üzerinden metin mesajı gönderir (HTML biçimli).
+ * Ayar (token/chat) yoksa sessizce atlar; hata fırlatmaz ki asıl akışı bozmasın.
+ * @param {string} metin HTML biçimli mesaj gövdesi
+ * @param {string} [chatId] Hedef chat; verilmezse TELEGRAM_CHAT_ID kullanılır
+ * @returns {Promise<boolean>} gönderim başarılıysa true
+ */
+/** Telegram HTML parse_mode için metni kaçışlar. */
+function telegramHtmlKacis(deger) {
+  return String(deger ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Fatura kabul raporu için göze hitap eden Telegram mesajı üretir.
+ * Kabul edilen belge numaralarını (fatura + irsaliye) liste halinde yazar.
+ * @param {object} p
+ * @param {object|null} p.raporYapi Frontend'in gönderdiği yapı (faturaNo, cari, sube, irsaliyeNolar…)
+ * @param {string} p.eFaturaID raporYapi yoksa yedek fatura numarası
+ * @param {string} p.htmlUrl Raporun tam HTML linki
+ */
+// Yöre carisi Telegram'da bu tam ünvanla gösterilir (Mikro/GİB büyük harf/kısaltma gönderse de).
+const YORE_TELEGRAM_UNVAN = "Yöre Süt Ürünleri Gıda ve İnş. Paz. Tic. A.Ş.";
+
+function telegramKabulRaporMesaji({ raporYapi, eFaturaID, htmlUrl }) {
+  const y = raporYapi && typeof raporYapi === "object" ? raporYapi : {};
+  let cari = String(y.cari ?? "").trim();
+  // Cari Yöre ise, gelen biçimden bağımsız olarak tercih edilen tam ünvanı yaz.
+  if (cari && markaUnvanNormalize(cari).includes("yore sut")) {
+    cari = YORE_TELEGRAM_UNVAN;
+  }
+  const sube = String(y.sube ?? "").trim();
+  const faturaNo = String(y.faturaNo ?? eFaturaID ?? "").trim();
+  const irsaliyeNolar = Array.isArray(y.irsaliyeNolar)
+    ? y.irsaliyeNolar.map((x) => String(x ?? "").trim()).filter(Boolean)
+    : [];
+
+  // Kabul edilen tüm belge numaraları — tekrarları ele, sırayı koru.
+  const numaralar = [...new Set([faturaNo, ...irsaliyeNolar].filter(Boolean))];
+
+  const satirlar = ["🧾 <b>Fatura Kabul Raporu</b>"];
+  if (cari) satirlar.push(`🏢 ${telegramHtmlKacis(cari)}`);
+  if (sube) satirlar.push(`📍 ${telegramHtmlKacis(sube)}`);
+  satirlar.push("");
+
+  if (numaralar.length > 0) {
+    satirlar.push("📋 <b>Kabul edilen fatura/irsaliye numaraları:</b>");
+    for (const no of numaralar) satirlar.push(`• <code>${telegramHtmlKacis(no)}</code>`);
+  } else {
+    satirlar.push("📋 <i>Belge numarası bulunamadı.</i>");
+  }
+
+  // Rapor linki artık metnin içinde değil, mesajın altındaki gerçek butonda.
+  const replyMarkup = htmlUrl
+    ? {
+        inline_keyboard: [
+          [{ text: "📄 Raporu Görüntüle", url: String(htmlUrl) }],
+        ],
+      }
+    : null;
+
+  return { metin: satirlar.join("\n"), replyMarkup };
+}
+
+/**
+ * Çoklu (toplu) fatura kabulü için tek birleşik Telegram mesajı üretir.
+ * Kabul edilen tüm faturaları listeler; buton günlük excel raporuna bağlanır.
+ * @param {object} p
+ * @param {{ faturaNo?: string, cari?: string }[]} p.faturalar Kabul edilen faturalar
+ * @param {string} [p.excelUrl] Günlük kabul excel raporunun URL'si (buton)
+ */
+function telegramTopluKabulMesaji({ faturalar, excelUrl }) {
+  const liste = Array.isArray(faturalar) ? faturalar : [];
+  const faturaNolar = [
+    ...new Set(
+      liste.map((f) => String(f?.faturaNo ?? "").trim()).filter(Boolean),
+    ),
+  ];
+
+  // Tek cari varsa üstte göster; Yöre ise tam ünvanla.
+  const cariler = [
+    ...new Set(liste.map((f) => String(f?.cari ?? "").trim()).filter(Boolean)),
+  ];
+  let cariBaslik = "";
+  if (cariler.length === 1) {
+    cariBaslik = markaUnvanNormalize(cariler[0]).includes("yore sut")
+      ? YORE_TELEGRAM_UNVAN
+      : cariler[0];
+  }
+
+  const satirlar = ["🧾 <b>Fatura Kabul Raporu — Toplu</b>"];
+  if (cariBaslik) satirlar.push(`🏢 ${telegramHtmlKacis(cariBaslik)}`);
+  satirlar.push(`✅ <b>${faturaNolar.length}</b> fatura kabul edildi`, "");
+
+  if (faturaNolar.length > 0) {
+    satirlar.push("📋 <b>Kabul edilen fatura numaraları:</b>");
+    for (const no of faturaNolar) satirlar.push(`• <code>${telegramHtmlKacis(no)}</code>`);
+  } else {
+    satirlar.push("📋 <i>Fatura numarası bulunamadı.</i>");
+  }
+
+  const replyMarkup = excelUrl
+    ? {
+        inline_keyboard: [
+          [{ text: "Günlük Raporu Görüntüle", url: String(excelUrl) }],
+        ],
+      }
+    : null;
+
+  return { metin: satirlar.join("\n"), replyMarkup };
+}
+
+async function telegramMesajGonder(metin, secenekler = {}) {
+  const chatId = secenekler.chatId || TELEGRAM_CHAT_ID;
+  const replyMarkup = secenekler.replyMarkup || null;
+  if (!TELEGRAM_BOT_TOKEN || !chatId) return false;
+  try {
+    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+    const yanit = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: metin,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      }),
+    });
+    if (!yanit.ok) {
+      console.warn(
+        "[ivmegida][telegram]",
+        yanit.status,
+        await yanit.text().catch(() => ""),
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(
+      "[ivmegida][telegram] gönderim hatası:",
+      err instanceof Error ? err.message : String(err ?? ""),
+    );
+    return false;
+  }
+}
+
 function bunnyStorageBaseUrl() {
   const sub = BUNNY_STORAGE_REGION
     ? `${BUNNY_STORAGE_REGION}.storage.bunnycdn.com`
@@ -9172,13 +9325,66 @@ app.post("/api/kabul-rapor-kaydet", async (req, res) => {
         (gunlukExcel?.url ? ` gunluk=${gunlukExcel.url}` : ""),
     );
 
+    // Telegram bildirimi — özet + rapor butonu. Hata olsa bile kabul akışını bozmaz.
+    // Çoklu kabulde per-fatura mesaj gönderilmez; toplu akış sonunda tek birleşik
+    // mesaj /api/telegram-toplu-bildirim üzerinden atılır.
+    const topluKabul = b.topluKabul === true || b.topluKabul === "true";
+    let telegramGonderildi = false;
+    if (!topluKabul) {
+      const { metin: tgMetin, replyMarkup: tgButon } = telegramKabulRaporMesaji({
+        raporYapi,
+        eFaturaID,
+        htmlUrl: rapor.bunny.htmlUrl,
+      });
+      telegramGonderildi = await telegramMesajGonder(tgMetin, {
+        replyMarkup: tgButon,
+      });
+    }
+
     return res.json({
       basarili: true,
       rapor,
       gunlukExcel,
+      telegramGonderildi,
     });
   } catch (err) {
     console.error("[ivmegida][kabul-rapor-kaydet]", err);
+    return res.status(500).json({
+      basarili: false,
+      hata: err instanceof Error ? err.message : String(err ?? ""),
+    });
+  }
+});
+
+/**
+ * Çoklu (toplu) fatura kabulü sonrası TEK birleşik Telegram bildirimi.
+ * Yeni rapor/excel üretmez; buton, zaten oluşan günlük kabul excel raporuna bağlanır.
+ * Gövde: kullaniciKodu, faturalar: [{ faturaNo, cari? }]
+ */
+app.post("/api/telegram-toplu-bildirim", async (req, res) => {
+  try {
+    const b = req.body || {};
+    const kk = String(b.kullaniciKodu ?? b.kullanici_kodu ?? "").trim();
+    const faturalar = Array.isArray(b.faturalar) ? b.faturalar : [];
+    if (!kk) {
+      return res.status(400).json({ basarili: false, hata: "kullaniciKodu zorunludur." });
+    }
+    if (faturalar.length === 0) {
+      return res.json({ basarili: true, telegramGonderildi: false, atlandi: "fatura yok" });
+    }
+
+    // Günlük excel raporunun URL'si — yan etkisiz (dosya yeniden üretilmez).
+    const excelUrl = bunnyPublicUrl(gunlukExcelBunnyYolu(kk, istanbulYmd()));
+
+    const { metin, replyMarkup } = telegramTopluKabulMesaji({ faturalar, excelUrl });
+    const telegramGonderildi = await telegramMesajGonder(metin, { replyMarkup });
+
+    console.log(
+      `[ivmegida][telegram-toplu] ${faturalar.length} fatura · gonderildi=${telegramGonderildi}`,
+    );
+    return res.json({ basarili: true, telegramGonderildi });
+  } catch (err) {
+    console.error("[ivmegida][telegram-toplu-bildirim]", err);
     return res.status(500).json({
       basarili: false,
       hata: err instanceof Error ? err.message : String(err ?? ""),
