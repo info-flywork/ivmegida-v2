@@ -2549,6 +2549,118 @@ function mikroJumpAnimsaticiVarsaKapat(cfg, etiket = "") {
 }
 
 /**
+ * Mikro içindeki webview çerez / gizlilik banner'ı açık mı?
+ * (consentmanager.net — «Gizliliğinize önem veriyoruz!» / «Hepsini kabul et»)
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {boolean}
+ */
+export function mikroJumpGizlilikBanneriVarMi(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output '0'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "for ($i = 0; $i -lt $wins.Count; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $baslik = [string]$w.Current.Name",
+        "  $blBaslik = $baslik.ToLowerInvariant()",
+        "  if ($blBaslik.Contains('gizliliğinize') -or $blBaslik.Contains('gizliliginize')) { Write-Output '1'; exit }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  $metin = $baslik",
+        "  $ust = [Math]::Min($nodes.Count, 220)",
+        "  for ($j = 0; $j -lt $ust; $j++) { $n = $nodes.Item($j).Current.Name; if ($n) { $metin += ' ' + $n } }",
+        "  $bl = $metin.ToLowerInvariant()",
+        "  $hepsini = $bl.Contains('hepsini kabul')",
+        "  $gizlilik = $bl.Contains('gizliliğinize') -or $bl.Contains('gizliliginize') -or $bl.Contains('gizlilik')",
+        "  $cerez = $bl.Contains('cookie') -or $bl.Contains('consentmanager') -or $bl.Contains('çerez') -or $bl.Contains('cerez')",
+        "  if ($hepsini -and ($gizlilik -or $cerez)) { Write-Output '1'; exit }",
+        "}",
+        "Write-Output '0'",
+      ].join("; "),
+    );
+    return cikti === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Çerez / gizlilik banner'ındaki «Hepsini kabul et» butonunu tetikler.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {"KAPATILDI"|"YOK"|"HATA"}
+ */
+export function mikroJumpGizlilikBanneriniKapat(cfg) {
+  if (!mikroJumpGizlilikBanneriVarMi(cfg)) return "YOK";
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  try {
+    const cikti = powershellCalistir(
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -AssemblyName UIAutomationClient",
+        "Add-Type -AssemblyName UIAutomationTypes",
+        `$procs = Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue`,
+        "if (-not $procs) { Write-Output 'YOK'; exit }",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+        "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+        "$btn = $null",
+        "for ($i = 0; $i -lt $wins.Count -and -not $btn; $i++) {",
+        "  $w = $wins.Item($i)",
+        "  $winPid = [string]$w.Current.ProcessId",
+        "  if (-not $pidSet.ContainsKey($winPid)) { continue }",
+        "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+        "  for ($j = 0; $j -lt $nodes.Count; $j++) {",
+        "    $nd = $nodes.Item($j)",
+        "    $nm = $nd.Current.Name",
+        "    if (-not $nm) { continue }",
+        "    $nl = $nm.ToLowerInvariant()",
+        "    if ($nl.Contains('hepsini kabul')) { $btn = $nd; break }",
+        "  }",
+        "}",
+        "if (-not $btn) { Write-Output 'YOK'; exit }",
+        "$pat = $null",
+        "try { $pat = $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) } catch { $pat = $null }",
+        "if ($pat) { $pat.Invoke(); Start-Sleep -Milliseconds 400; Write-Output 'KAPATILDI'; exit }",
+        "Write-Output 'HATA'",
+      ].join("; "),
+    );
+    if (cikti === "KAPATILDI" || cikti === "YOK") return cikti;
+    return "HATA";
+  } catch {
+    return "HATA";
+  }
+}
+
+/**
+ * Gizlilik / çerez banner'ı açıksa «Hepsini kabul et» ile kapat (loglu, mock'ta atlar).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [etiket]
+ * @returns {"KAPATILDI"|"YOK"|"HATA"}
+ */
+export function mikroJumpGizlilikBanneriVarsaKapat(cfg, etiket = "") {
+  if (mikroJumpMockAktifMi()) return "YOK";
+  const sonuc = mikroJumpGizlilikBanneriniKapat(cfg);
+  if (sonuc === "KAPATILDI") {
+    console.log(
+      `[mikro-jump-ac] Gizlilik/çerez banner kapatıldı (Hepsini kabul et)${etiket ? ` — ${etiket}` : ""}.`,
+    );
+  } else if (sonuc === "HATA") {
+    console.warn(
+      "[mikro-jump-ac] Gizlilik/çerez banner tespit edildi ama kapatılamadı (buton bulunamadı / invoke edilemedi).",
+    );
+  }
+  return sonuc;
+}
+
+/**
  * Açılışta bazen gelen «Sürüm Yenilikleri» (17.07c vb.) penceresi açık mı?
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
@@ -2785,6 +2897,8 @@ async function mikroJumpAcilisEngelleriniKapat(cfg, etiket = "") {
   await mikroJumpSurumSorusuVarsaKapat(cfg, etiket);
   if (mikroJumpHedefEkrandaMi(cfg)) return;
   mikroJumpAnimsaticiVarsaKapat(cfg, etiket);
+  if (mikroJumpHedefEkrandaMi(cfg)) return;
+  mikroJumpGizlilikBanneriVarsaKapat(cfg, etiket);
   if (mikroJumpHedefEkrandaMi(cfg)) return;
   await mikroJumpSurumYenilikleriVarsaKapat(cfg, etiket);
 }
@@ -3190,21 +3304,40 @@ export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
     console.log("  pencere başlıkları:", basliklar.join(" | "));
   }
 
+  // Bilinmeyen ekran: önce bilinen engelleri bir kez daha kapatmayı dene
+  // (çerez banner vb. ana ekranı maskeliyorsa yeniden başlatmaya gerek kalmaz).
+  if (asama === "bilinmiyor") {
+    await mikroJumpAcilisEngelleriniKapat(
+      cfg,
+      "bilinmiyor sonrası ikinci deneme",
+    );
+    asama = mikroJumpAsamaTespit(cfg);
+    console.log(
+      `[mikro-jump-ac] bilinmiyor sonrası yeniden aşama: ${asama} (${ASAMA_ETIKET[asama]})`,
+    );
+  }
+
   // Bilinmeyen ekran: güvenli toparlama için Mikro'yu tamamen kapatıp yeniden aç.
   if (asama === "bilinmiyor") {
     const yenidenBaslatmaSayisi = Number(secenekler._yenidenBaslatmaSayisi || 0);
+    const guncelBasliklar = mikroJumpTumPencereBasliklari(cfg.processName);
+    const bilinmeyenBaslik =
+      guncelBasliklar[0] ||
+      basliklar[0] ||
+      mikroJumpAnaPencereBasligi(cfg.processName) ||
+      "—";
     if (yenidenBaslatmaSayisi >= 2) {
       return {
         durum: "hata",
         mesaj:
           `Bilinmeyen ekran ${yenidenBaslatmaSayisi} kez Mikro yeniden başlatılmasına ` +
-          "rağmen aşılamadı; manuel kontrol gerekiyor.",
-        baslik: basliklar[0] || mikroJumpAnaPencereBasligi(cfg.processName),
+          `rağmen aşılamadı; manuel kontrol gerekiyor. Pencere: «${bilinmeyenBaslik}».`,
+        baslik: bilinmeyenBaslik,
         asama,
       };
     }
     console.warn(
-      `[mikro-jump-ac] Bilinmeyen ekran tespit edildi — Mikro tamamen kapatılıp yeniden açılacak ` +
+      `[mikro-jump-ac] Bilinmeyen ekran tespit edildi («${bilinmeyenBaslik}») — Mikro tamamen kapatılıp yeniden açılacak ` +
         `(deneme ${yenidenBaslatmaSayisi + 1}/2).`,
     );
     const kapatildi = await mikroJumpTamamenKapat(cfg);

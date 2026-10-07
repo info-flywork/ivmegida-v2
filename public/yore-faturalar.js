@@ -223,6 +223,10 @@ const emptyMsg = document.getElementById("empty-msg");
 const metaFiltre = document.getElementById("meta-filtre");
 const sayacMetin = document.getElementById("sayac-metin");
 const heroUnvan = document.getElementById("hero-unvan");
+const bannerToplamTutar = document.getElementById("banner-toplam-tutar");
+const bannerSonTarih = document.getElementById("banner-son-tarih");
+const LISTE_YENILE_BTN_HTML =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.3" /><path d="M21 3v6h-6" /></svg> Listeyi güncelle';
 const tarihIlk = document.getElementById("tarih-ilk");
 const tarihSon = document.getElementById("tarih-son");
 const listeYenileBtn = document.getElementById("liste-yenile-btn");
@@ -806,6 +810,10 @@ function dahiliStokHareketApiUrl() {
   return `${apiBaseUrl()}/api/dahili-stok-hareket-duzelt`;
 }
 
+function dahiliStokHareketGuidSilApiUrl() {
+  return `${apiBaseUrl()}/api/dahili-stok-hareket-guid-sil`;
+}
+
 function stokKaydetApiUrl() {
   return `${apiBaseUrl()}/api/stok-kaydet`;
 }
@@ -982,8 +990,9 @@ function stokKaydetOnayModalIptal(mesaj) {
 
 /**
  * Taslağı forma yazar ve kullanıcı onayını bekler.
+ * Aynı adlı mevcut kart varsa operatör onu seçebilir; yeni kart ancak ayrıca onaylanırsa açılır.
  * @param {Record<string, unknown>} taslak
- * @param {{ satirIndex?: number, toplamSatir?: number, hataMetni?: string, urun?: string }} meta
+ * @param {{ satirIndex?: number, toplamSatir?: number, hataMetni?: string, urun?: string, adaylar?: { sto_kod?: string, sto_isim?: string, sto_birim1_ad?: string, bar_kodu?: string, sto_Guid?: string }[] }} meta
  */
 function stokKaydetOnayModalBekle(taslak, meta = {}) {
   return new Promise((resolve) => {
@@ -998,12 +1007,50 @@ function stokKaydetOnayModalBekle(taslak, meta = {}) {
       meta.toplamSatir != null ? String(meta.toplamSatir) : "?";
     const urun = String(meta.urun ?? taslak.sto_isim ?? "").trim();
     const hata = String(meta.hataMetni ?? "").trim();
+    const adaylar = Array.isArray(meta.adaylar) ? meta.adaylar : [];
 
     if (stokKaydetOnayBaglam) {
       stokKaydetOnayBaglam.textContent =
-        `Fatura satırı ${sat}/${top}. Mikro’da stok bulunamadı; aşağıdaki kart StokKaydetV2 ile oluşturulacak.` +
+        (adaylar.length
+          ? `Fatura satırı ${sat}/${top}. Bu kod Mikro’da yok; aynı adlı mevcut kart varsa onu seçin. Yeni kart yalnızca alttaki formu onaylarsanız açılır.`
+          : `Fatura satırı ${sat}/${top}. Mikro’da stok bulunamadı; aşağıdaki kart StokKaydetV2 ile oluşturulacak.`) +
         (urun ? ` Ürün: «${urun.slice(0, 120)}».` : "") +
         (hata ? ` Hata: ${hata.slice(0, 220)}` : "");
+    }
+
+    const adayKutu = document.getElementById("stok-kaydet-onay-adaylar");
+    const adayListe = document.getElementById("stok-kaydet-onay-aday-liste");
+    if (adayListe) adayListe.replaceChildren();
+    if (adayKutu) adayKutu.hidden = adaylar.length === 0;
+    if (adayListe) {
+      for (const a of adaylar) {
+        const kod = String(a?.sto_kod ?? "").trim();
+        if (!kod) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-stok-kaydet-aday";
+        const isim = String(a.sto_isim ?? "").trim();
+        const birim = String(a.sto_birim1_ad ?? "").trim();
+        btn.textContent = `${kod}${isim ? ` — ${isim}` : ""}${birim ? ` (${birim})` : ""}`;
+        btn.addEventListener("click", () => {
+          const coz = stokKaydetOnayResolver;
+          stokKaydetOnayResolver = null;
+          stokKaydetOnayModalKapat();
+          if (coz) {
+            coz({
+              onaylandi: true,
+              mevcutKart: {
+                sto_kod: kod,
+                sto_isim: isim,
+                sto_birim1_ad: birim,
+                sto_Guid: String(a.sto_Guid ?? "").trim(),
+                bar_kodu: String(a.bar_kodu ?? "").trim(),
+              },
+            });
+          }
+        });
+        adayListe.appendChild(btn);
+      }
     }
 
     if (stokKaydetOnayInpKod)
@@ -5996,13 +6043,80 @@ function cariListeApiUrl() {
   return `${apiBaseUrl()}/api/cari-listesi`;
 }
 
+function isoTarihTrNokta(iso) {
+  const s = String(iso || "").trim().slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return "";
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
+function bannerOzetGuncelle() {
+  let toplam = 0;
+  let tutarToplam = 0;
+  let tutarAdet = 0;
+  let sonIso = "";
+
+  for (const kont of tumFaturaGridKonteynerleri()) {
+    for (const art of kont.querySelectorAll("article.fatura-kart")) {
+      if (art.dataset.listeDisi === "1" || art.hidden) continue;
+      toplam += 1;
+      const guid = String(art.dataset.guid || "").trim();
+      const meta = guid ? asistanXmlMetaCache.get(guid) : null;
+      const lm = meta?.legalMonetary;
+      const tut =
+        lm?.payable != null && Number.isFinite(Number(lm.payable))
+          ? Number(lm.payable)
+          : lm?.taxInclusive != null && Number.isFinite(Number(lm.taxInclusive))
+            ? Number(lm.taxInclusive)
+            : null;
+      if (tut != null && paraTrySayilir(lm?.currency)) {
+        tutarToplam += tut;
+        tutarAdet += 1;
+      }
+      const iso = String(meta?.issueDateIso || "").trim().slice(0, 10);
+      if (iso && (!sonIso || iso > sonIso)) sonIso = iso;
+
+      const tarihEl = art.querySelector('[data-ek="fatura-tarih"]');
+      if (tarihEl) tarihEl.textContent = iso ? isoTarihTrNokta(iso) : "";
+      const tutarEl = art.querySelector('[data-ek="fatura-tutar"]');
+      if (tutarEl) {
+        tutarEl.textContent =
+          tut != null && paraTrySayilir(lm?.currency)
+            ? `₺ ${tut.toLocaleString("tr-TR", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}`
+            : "—";
+      }
+    }
+  }
+
+  if (bannerToplamTutar) {
+    bannerToplamTutar.textContent =
+      tutarAdet > 0
+        ? `₺ ${tutarToplam.toLocaleString("tr-TR", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`
+        : toplam > 0
+          ? "…"
+          : "—";
+  }
+  if (bannerSonTarih) {
+    bannerSonTarih.textContent = sonIso ? isoTarihTrNokta(sonIso) || "—" : "—";
+  }
+}
+
 function sayacMetniAyarla(gorunur, toplam) {
   if (!sayacMetin) return;
   if (toplam > 0 && gorunur !== toplam) {
-    sayacMetin.textContent = `${gorunur} / ${toplam} fatura`;
+    sayacMetin.textContent = `${gorunur}`;
+    sayacMetin.title = `${gorunur} / ${toplam} fatura (filtre)`;
   } else {
-    sayacMetin.textContent = `${toplam} fatura`;
+    sayacMetin.textContent = `${toplam}`;
+    sayacMetin.title = `${toplam} fatura`;
   }
+  bannerOzetGuncelle();
 }
 
 function tarihKontrolleriniAktif(aktif) {
@@ -7250,10 +7364,25 @@ function kartOlustur(k) {
   const inner = document.createElement("div");
   inner.className = "fatura-kart-inner";
 
+  const ust = document.createElement("div");
+  ust.className = "fatura-kart-ust";
+
   const tip = document.createElement("span");
   tip.className = `fatura-tip ${tipCss}`;
   tip.textContent = k.faturaTipi || "—";
 
+  const tarihEl = document.createElement("span");
+  tarihEl.className = "fatura-kart-tarih";
+  tarihEl.dataset.ek = "fatura-tarih";
+  tarihEl.textContent = "";
+
+  ust.appendChild(tip);
+  ust.appendChild(tarihEl);
+
+  const govde = document.createElement("div");
+  govde.className = "fatura-kart-govde";
+
+  const govdeSol = document.createElement("div");
   const no = document.createElement("p");
   no.className = "fatura-no";
   no.textContent = k.eFaturaID || "—";
@@ -7262,8 +7391,24 @@ function kartOlustur(k) {
   cari.className = "fatura-cari";
   cari.textContent = k.cariUnvan || "";
 
+  govdeSol.appendChild(no);
+  govdeSol.appendChild(cari);
+
+  const pdfRozet = document.createElement("div");
+  pdfRozet.className = "fatura-kart-pdf-rozet";
+  pdfRozet.setAttribute("aria-hidden", "true");
+  pdfRozet.textContent = "PDF";
+
+  govde.appendChild(govdeSol);
+  govde.appendChild(pdfRozet);
+
   const hint = document.createElement("p");
   hint.className = "fatura-kart-hint";
+
+  const tutarEl = document.createElement("p");
+  tutarEl.className = "fatura-kart-tutar-satir-ana";
+  tutarEl.dataset.ek = "fatura-tutar";
+  tutarEl.textContent = "—";
 
   const aks = document.createElement("div");
   aks.className = "fatura-aksiyonlar";
@@ -7288,6 +7433,13 @@ function kartOlustur(k) {
     "XML ↔ Mikro irsaliye senkronu (kabul yok). Stok/miktar/fiyat/vergi karşılaştırılır; fark IrsaliyeDuzeltV2 ile güncellenir, eksik kalem eklenir.";
   btnIrSync.dataset.ac = "irsaliye-sync";
 
+  const btnKabul = document.createElement("button");
+  btnKabul.type = "button";
+  btnKabul.className = "fatura-btn fatura-btn-kabul";
+  btnKabul.dataset.ac = "fatura-kabul";
+  btnKabul.textContent = "Fatura kabul";
+  btnKabul.disabled = !guid;
+
   if (!guid) {
     hint.textContent = "GUID eksik — yeniden giriş yapın.";
     hint.style.color = "var(--muted)";
@@ -7306,10 +7458,10 @@ function kartOlustur(k) {
   aks.appendChild(btnPdf);
   aks.appendChild(btnXml);
   aks.appendChild(btnIrSync);
+  aks.appendChild(btnKabul);
 
-  inner.appendChild(tip);
-  inner.appendChild(no);
-  inner.appendChild(cari);
+  inner.appendChild(ust);
+  inner.appendChild(govde);
 
   if (guid) {
     const ir = document.createElement("p");
@@ -7342,11 +7494,7 @@ function kartOlustur(k) {
     secCb.title =
       "Üstteki yeşil «Seçilenleri Mikro’da kabul et» düğmesiyle birlikte kullanın";
     secLbl.appendChild(secCb);
-    secLbl.appendChild(
-      document.createTextNode(
-        " Toplu listeye ekle (mor kutudaki seçimler + yeşil onay)",
-      ),
-    );
+    secLbl.appendChild(document.createTextNode(" Toplu listeye ekle"));
 
     const mikroEvrOniz = document.createElement("p");
     mikroEvrOniz.className = "fatura-kart-ek fatura-kart-mikro-evrak";
@@ -7357,20 +7505,14 @@ function kartOlustur(k) {
     kabulTxt.className = "fatura-kart-kabul-metin";
     kabulTxt.textContent =
       "«Fatura kabul» tıklanınca önce İrsaliye (Mikro satırları), ardından gelen fatura kabulü otomatik gider; işlem bitince özet penceresi açılır. Mikro’daki iç evrak sırası GİB numarasının son 5 hanesi değildir — kabul sonrası burada gösterilir.";
-    const btnKabul = document.createElement("button");
-    btnKabul.type = "button";
-    btnKabul.className = "fatura-btn fatura-btn-kabul";
-    btnKabul.dataset.ac = "fatura-kabul";
-    btnKabul.textContent = "Fatura kabul";
-    btnKabul.disabled = false;
 
     kabulWrap.appendChild(secLbl);
     kabulWrap.appendChild(mikroEvrOniz);
     kabulWrap.appendChild(kabulTxt);
-    kabulWrap.appendChild(btnKabul);
     inner.appendChild(kabulWrap);
   }
 
+  inner.appendChild(tutarEl);
   inner.appendChild(hint);
   inner.appendChild(aks);
   art.appendChild(inner);
@@ -7982,9 +8124,9 @@ function stokKoduEslestirmeVaryantlari(s) {
   if (/^\d+$/.test(base)) {
     const sifirsiz = base.replace(/^0+/, "") || "0";
     v.add(sifirsiz);
-    const uz = Math.max(base.length, sifirsiz.length, 4);
-    v.add(sifirsiz.padStart(uz, "0"));
-    v.add(base.padStart(uz, "0"));
+    for (const uz of [4, 5, 6, 8]) {
+      if (sifirsiz.length < uz) v.add(sifirsiz.padStart(uz, "0"));
+    }
   }
   return v;
 }
@@ -8127,26 +8269,25 @@ let stokListeOzetiBarkodHarita = null;
  * @param {string} barkodHam
  */
 function stokBarkoddanMikroKod(barkodHam) {
-  const b = String(barkodHam ?? "").trim();
-  if (!b) return "";
-  const key = stokKoduNormalizeEslestir(b);
-  if (stokListeOzetiHarita?.has(key)) {
-    const hit = stokListeOzetiHarita.get(key);
-    return String(hit?.sto_kod ?? "").trim() || b;
+  const hit = tamponStokKartiniBul(barkodHam);
+  return hit ? String(hit.sto_kod ?? "").trim() : "";
+}
+
+/**
+ * Tamponda sto_kod veya barkod. Sayısal kodda baştaki sıfır farkını da dener.
+ * @param {string} stokHam
+ * @returns {StokListeOzetiGirdi | null}
+ */
+function tamponStokKartiniBul(stokHam) {
+  const ham = String(stokHam ?? "").trim();
+  if (!ham) return null;
+  for (const v of stokKoduEslestirmeVaryantlari(ham)) {
+    const byKod = stokListeOzetiHarita?.get(v);
+    if (byKod?.sto_kod) return byKod;
+    const byBar = stokListeOzetiBarkodHarita?.get(v);
+    if (byBar?.sto_kod) return byBar;
   }
-  const byBar = stokListeOzetiBarkodHarita?.get(key);
-  if (byBar) return String(byBar.sto_kod ?? "").trim();
-  if (stokListeOzetiTumSatirlar?.length) {
-    for (const e of stokListeOzetiTumSatirlar) {
-      const bar = String(
-        /** @type {{ bar_kodu?: string }} */(e).bar_kodu ?? "",
-      ).trim();
-      if (bar && stokKoduNormalizeEslestir(bar) === key) {
-        return String(e.sto_kod ?? "").trim();
-      }
-    }
-  }
-  return "";
+  return null;
 }
 
 /**
@@ -8154,11 +8295,7 @@ function stokBarkoddanMikroKod(barkodHam) {
  * @param {string} stoKodCanon
  */
 function mikroStokKartiMevcutMu(stoKodCanon) {
-  const kod = String(stoKodCanon ?? "").trim();
-  if (!kod) return false;
-  const key = stokKoduNormalizeEslestir(kod);
-  if (!key || !stokListeOzetiHarita) return false;
-  return stokListeOzetiHarita.has(key);
+  return !!tamponStokKartiniBul(stoKodCanon)?.sto_kod;
 }
 
 /**
@@ -8166,16 +8303,7 @@ function mikroStokKartiMevcutMu(stoKodCanon) {
  * @param {string} stokHam
  */
 function faturaStokKoduTampondaMi(stokHam) {
-  const ham = String(stokHam ?? "").trim();
-  if (!ham) return false;
-  if (mikroStokKartiMevcutMu(ham)) return true;
-  if (ebBarkodGibiMi(ham)) {
-    const key = stokKoduNormalizeEslestir(ham);
-    if (stokListeOzetiBarkodHarita?.has(key)) return true;
-    const mk = stokBarkoddanMikroKod(ham);
-    if (mk && mikroStokKartiMevcutMu(mk)) return true;
-  }
-  return false;
+  return !!tamponStokKartiniBul(stokHam)?.sto_kod;
 }
 
 /**
@@ -8252,11 +8380,7 @@ async function mikroStokCanliAraVeTamponaYaz(auth, kodVeyaBarkod) {
   const kod = String(kodVeyaBarkod ?? "").trim();
   if (!kod || !auth?.kullaniciKodu) return null;
   if (faturaStokKoduTampondaMi(kod)) {
-    const mk = stokBarkoddanMikroKod(kod) || kod;
-    const hit =
-      stokListeOzetiHarita?.get(stokKoduNormalizeEslestir(mk)) ||
-      stokListeOzetiBarkodHarita?.get(stokKoduNormalizeEslestir(kod));
-    return hit || null;
+    return tamponStokKartiniBul(kod);
   }
   try {
     const r = await fetch(stokKodAraApiUrl(), {
@@ -8290,6 +8414,79 @@ async function mikroStokCanliAraVeTamponaYaz(auth, kodVeyaBarkod) {
   } catch (e) {
     console.warn("[ivmegida][stok-ara] istek hatası:", e?.message || e);
     return null;
+  }
+}
+
+/**
+ * Tamponda ürün adı birebir uyan kartlar (en fazla 8).
+ * @param {string} urun
+ * @returns {StokListeOzetiGirdi[]}
+ */
+function stokTamponIsimAdaylari(urun) {
+  const n = urunIsmiNormalizeEslestir(urun);
+  if (!n || n.length < 3 || !stokListeOzetiTumSatirlar?.length) return [];
+  /** @type {StokListeOzetiGirdi[]} */
+  const out = [];
+  const seen = new Set();
+  for (const e of stokListeOzetiTumSatirlar) {
+    const ad = urunIsmiNormalizeEslestir(e.sto_isim);
+    const kisa = urunIsmiNormalizeEslestir(e.sto_kisa_ismi);
+    if (ad !== n && kisa !== n) continue;
+    const kod = String(e.sto_kod ?? "").trim();
+    if (!kod || seen.has(stokKoduNormalizeEslestir(kod))) continue;
+    seen.add(stokKoduNormalizeEslestir(kod));
+    out.push(e);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/**
+ * Kod bulunamadığında aynı adlı mevcut kartlar. Önce tampon, yoksa Mikro.
+ * @param {{ kullaniciKodu: string, sifre: string, calismaYili: number }} auth
+ * @param {string} urun
+ * @returns {Promise<StokListeOzetiGirdi[]>}
+ */
+async function mikroStokIsimAdaylariGetir(auth, urun) {
+  const yerel = stokTamponIsimAdaylari(urun);
+  if (yerel.length || !auth?.kullaniciKodu) return yerel;
+  const ad = String(urun ?? "").replace(/\s+/g, " ").trim();
+  if (ad.length < 3) return [];
+  try {
+    const r = await fetch(stokKodAraApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kullaniciKodu: auth.kullaniciKodu,
+        sifre: auth.sifre,
+        calismaYili: auth.calismaYili,
+        yalnizIsim: true,
+        urunAdi: ad,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    const ham = Array.isArray(j?.adaylar) ? j.adaylar : [];
+    /** @type {StokListeOzetiGirdi[]} */
+    const out = [];
+    for (const row of ham) {
+      const o = /** @type {Record<string, unknown>} */ (row);
+      const sto_kod = String(o.sto_kod ?? "").trim();
+      if (!sto_kod) continue;
+      out.push({
+        sto_kod,
+        sto_Guid: stokOzetKaydindanStoGuidAl(o),
+        sto_isim: String(o.sto_isim ?? "").trim(),
+        sto_kisa_ismi: String(o.sto_kisa_ismi ?? "").trim(),
+        sto_birim1_ad: String(o.sto_birim1_ad ?? "").trim(),
+        ...(String(o.bar_kodu ?? "").trim()
+          ? { bar_kodu: String(o.bar_kodu).trim() }
+          : {}),
+      });
+    }
+    return out;
+  } catch (e) {
+    console.warn("[ivmegida][stok-isim] istek hatası:", e?.message || e);
+    return [];
   }
 }
 
@@ -9250,14 +9447,9 @@ async function stokOzetiFaturaKaleminden(k, auth) {
   const urunNorm = urunIsmiNormalizeEslestir(k.urun);
   const acikUblKodu = Boolean(xmlStokFromUbl) || ebBarkodGibiMi(xmlStok);
 
-  if (kodKey && stokListeOzetiHarita) {
-    const byKod = stokListeOzetiHarita.get(kodKey);
+  if (xmlStok) {
+    const byKod = tamponStokKartiniBul(xmlStok);
     if (byKod) return byKod;
-  }
-
-  if (ebBarkodGibiMi(xmlStok) && stokListeOzetiBarkodHarita) {
-    const byBar = stokListeOzetiBarkodHarita.get(kodKey);
-    if (byBar) return byBar;
   }
 
   /** UBL/barkod açıkken ürün adıyla başka stoğa eşleme yapma — eksik kart açılabilsin */
@@ -9342,7 +9534,7 @@ function sthGuidSqlSatirlardanBul(
     }
     adaylar.push(g);
   }
-  if (miktar > 0) return "";
+  /* Miktar farklı olsa da aynı stok satırına bağla → IrsaliyeDuzelt günceller (yanlışlıkla «ekle» olmasın). */
   return adaylar[0] ?? "";
 }
 
@@ -9415,7 +9607,7 @@ function sthGuidSqlSatirlardanBulEvrakta(
     }
     adaylar.push(g);
   }
-  if (miktar > 0) return "";
+  /* Miktar farklı olsa da aynı stok+evrak satırına bağla → Duzelt günceller. */
   return adaylar[0] ?? "";
 }
 
@@ -10843,6 +11035,128 @@ function irsaliyeGuidBoslukDoldur(
 }
 /* ========== IRSALIYE_GUID_BOSLUK_DOLDUR sonu ========== */
 
+/** Faturada eşleşmeyen Sql irsaliye satırlarını DahiliStokHareketGuidSilV2 ile sil. */
+const IRSALIYE_FAZLA_SATIR_SIL_AKTIF = true;
+
+/**
+ * @param {{
+ *   auth: { kullaniciKodu: string, sifre: string, calismaYili: number },
+ *   sqlSatirlar: unknown[],
+ *   kullanilanSthGuid: Set<string>,
+ *   irsaliyeListe: string[],
+ *   irsaliyeSatirPaketleri: { miktar: number, canonStok?: string, xmlStok?: string }[],
+ *   islemAdimlari: string[],
+ * }} ctx
+ * @returns {Promise<{ silinen: number, guidler: string[], hata?: string }>}
+ */
+async function irsaliyeFazlaSqlSatirlariSil(ctx) {
+  const {
+    auth,
+    sqlSatirlar,
+    kullanilanSthGuid,
+    irsaliyeListe,
+    irsaliyeSatirPaketleri,
+    islemAdimlari,
+  } = ctx;
+  if (!IRSALIYE_FAZLA_SATIR_SIL_AKTIF) {
+    return { silinen: 0, guidler: [] };
+  }
+  if (!auth?.kullaniciKodu || !Array.isArray(sqlSatirlar) || !sqlSatirlar.length) {
+    return { silinen: 0, guidler: [] };
+  }
+
+  /** @type {Set<string>} */
+  const izinliEvrak = new Set();
+  for (const no of irsaliyeListe || []) {
+    const p = irsaliyeSeriSiraParse(no);
+    if (p) izinliEvrak.add(`${String(p.seri).toUpperCase()}|${Math.trunc(p.sira)}`);
+  }
+  if (!izinliEvrak.size) return { silinen: 0, guidler: [] };
+
+  /** Fatura XML kalemlerinde geçen stok kodları (aynı kod farklı yazımla). */
+  /** @type {Set<string>} */
+  const faturaStokNorm = new Set();
+  for (const p of irsaliyeSatirPaketleri || []) {
+    if (!(Number(p.miktar) > 0)) continue;
+    for (const ham of [p.canonStok, p.xmlStok]) {
+      const t = String(ham ?? "").trim();
+      if (!t) continue;
+      faturaStokNorm.add(t);
+      const n = stokKoduNormalizeEslestir(t);
+      if (n) faturaStokNorm.add(n);
+    }
+  }
+
+  /** @type {{ guid: string, stok: string, evrakEtiket: string }[]} */
+  const adaylar = [];
+  for (const row of sqlSatirlar) {
+    const rec = /** @type {Record<string, unknown>} */ (row);
+    const guid = mikroSatirGuidNormalize(rec.sth_Guid ?? rec.STH_GUID ?? "");
+    if (!guid || kullanilanSthGuid.has(guid)) continue;
+    const ev = mikroSqlSatirEvrakAnahtari(rec);
+    if (!ev || !izinliEvrak.has(ev)) continue;
+    const stok = String(rec.sth_stok_kod ?? rec.sth_Stok_Kod ?? "").trim() || "—";
+    const stokNorm = stokKoduNormalizeEslestir(stok);
+    if (
+      faturaStokNorm.has(stok) ||
+      (stokNorm && faturaStokNorm.has(stokNorm))
+    ) {
+      continue;
+    }
+    adaylar.push({
+      guid,
+      stok,
+      evrakEtiket: evrakAnahtariEtiket(ev),
+    });
+  }
+
+  if (!adaylar.length) return { silinen: 0, guidler: [] };
+
+  const ozet = adaylar
+    .slice(0, 6)
+    .map((a) => `«${a.stok}» (${a.evrakEtiket}, ${a.guid.slice(0, 8)}…)`)
+    .join("; ");
+  islemAdimlari.push(
+    `[Fazla Sql satır] ${adaylar.length} kalem faturada eşleşmedi — DahiliStokHareketGuidSilV2 denenecek: ${ozet}${adaylar.length > 6 ? "…" : ""}.`,
+  );
+
+  /** @type {string[]} */
+  const guidler = adaylar.map((a) => a.guid);
+  try {
+    const resp = await fetch(dahiliStokHareketGuidSilApiUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kullaniciKodu: auth.kullaniciKodu,
+        sifre: auth.sifre,
+        calismaYili: auth.calismaYili,
+        sth_Guids: guidler,
+      }),
+    });
+    const son = await resp.json().catch(() => ({}));
+    if (!son?.basarili) {
+      const hata =
+        mikroApiJsonHataMetni(son) ||
+        String(son.hata || "DahiliStokHareketGuidSilV2 başarısız.").slice(0, 320);
+      islemAdimlari.push(`  GuidSil reddi: ${hata}`);
+      if (/faturas[ıi]\s*kesilmi[sş]/i.test(hata)) {
+        islemAdimlari.push(
+          "  Not: İrsaliye faturaya bağlandıysa Mikro GuidSil satır silemez; test/fazla kalemi Jump’tan irsaliye faturası kesilmeden önce kaldırın veya Mikro’da evrak kilidini çözün.",
+        );
+      }
+      return { silinen: 0, guidler, hata };
+    }
+    islemAdimlari.push(
+      `  GuidSil OK: ${Number(son.silinenAdet) || guidler.length} satır silindi (Mikro SqlVeri yenilenmeli).`,
+    );
+    return { silinen: Number(son.silinenAdet) || guidler.length, guidler };
+  } catch (e) {
+    const hata = String(e?.message || e);
+    islemAdimlari.push(`  GuidSil ağ hatası: ${hata}`);
+    return { silinen: 0, guidler, hata };
+  }
+}
+
 /**
  * @param {string} guid
  * @param {ReturnType<typeof ublSatirOku>[]} satirlar
@@ -11016,6 +11330,52 @@ function irsaliyeKaydetCokluSatirGrupla(satirEl, irsaliyeListe) {
     };
   }
   return { ok: true, gruplar };
+}
+
+/**
+ * Yalnızca Mikro’da eksik olan irsaliye nolarına ait fatura satırlarını gruplar.
+ * Var olan irsaliyedeki kalemlere dokunulmaz; yanlış belgeye ekleme olmaz.
+ * @param {Element[]} satirEl
+ * @param {string[]} eksikIrsaliyeListe
+ * @returns {Map<string, Element[]>}
+ */
+function irsaliyeEksikBelgelerIcinSatirGrupla(satirEl, eksikIrsaliyeListe) {
+  /** @type {Map<string, Element[]>} */
+  const gruplar = new Map();
+  const eksik = Array.isArray(eksikIrsaliyeListe) ? eksikIrsaliyeListe : [];
+  if (!eksik.length) return gruplar;
+  const lines = Array.isArray(satirEl) ? satirEl : [];
+  for (let i = 0; i < lines.length; i++) {
+    const el = lines[i];
+    const k = ublSatirOku(el);
+    const miktarF = ebSatirSayiyaCevir(k.qty);
+    const miktar =
+      miktarF != null && Number.isFinite(miktarF) ? miktarF : 0;
+    if (!(miktar > 0)) continue;
+    const refs = ublSatirIrsaliyeNolari(el);
+    let hedef = "";
+    for (const r of refs) {
+      hedef = irsaliyeNoListedeEsles(r, eksik);
+      if (hedef) break;
+    }
+    if (!hedef) continue;
+    if (!gruplar.has(hedef)) gruplar.set(hedef, []);
+    gruplar.get(hedef)?.push(el);
+  }
+  return gruplar;
+}
+
+/**
+ * Fatura irsaliye listesinde Mikro Sql’de karşılığı olmayan belgeler.
+ * @param {string[]} irsaliyeListe
+ * @param {unknown[]} sqlSatirlar
+ * @returns {string[]}
+ */
+function irsaliyeMikrodaOlmayanlariListele(irsaliyeListe, sqlSatirlar) {
+  const map = mikroIrsaliyeEvrakMapOlustur(irsaliyeListe, sqlSatirlar);
+  return (Array.isArray(irsaliyeListe) ? irsaliyeListe : [])
+    .map((x) => String(x ?? "").trim())
+    .filter((ir) => ir && !map[ir]);
 }
 
 /**
@@ -14075,6 +14435,7 @@ async function irsaliyeSatirStokKartiAcVeKaydet(ctx) {
         hataMetni.trim() ||
         `Stok kodu «${dahiliStokKod}» Mikro stok listesinde bulunamadı.`,
       urun: String(k.urun || ""),
+      adaylar: await mikroStokIsimAdaylariGetir(auth, String(k.urun || "")),
     },
   );
   if (!onaySon.onaylandi) {
@@ -14083,6 +14444,23 @@ async function irsaliyeSatirStokKartiAcVeKaydet(ctx) {
       "Yeni stok kartı kaydı iptal edildi; irsaliye güncellemesi durduruldu.";
     islemAdimlari.push(`  ${iptalMesaj}`);
     return { basarili: false, iptal: true, hata: iptalMesaj };
+  }
+  const secilen = onaySon.mevcutKart;
+  if (secilen && String(secilen.sto_kod ?? "").trim()) {
+    const gercekKod = String(secilen.sto_kod).trim();
+    stokOzetiniTamponaEkle(
+      /** @type {Record<string, unknown>} */ ({
+        sto_kod: gercekKod,
+        sto_isim: secilen.sto_isim,
+        sto_birim1_ad: secilen.sto_birim1_ad,
+        sto_Guid: secilen.sto_Guid,
+        bar_kodu: secilen.bar_kodu,
+      }),
+    );
+    islemAdimlari.push(
+      `  Mevcut kart seçildi: «${gercekKod}» — StokKaydet atlandı.`,
+    );
+    return { basarili: true, sto_kod: gercekKod, zatenMevcut: true };
   }
 
   if (durum) {
@@ -14596,6 +14974,159 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
       }
     }
 
+    // Kısmi eksik: faturada birden fazla irsaliye var, bazısı Mikro’da duruyor bazısı yok.
+    // Yok olanları kendi Despatch satırlarıyla IrsaliyeKaydet; var olana kalem yapıştırma.
+    if (
+      irsaliyeListe.length > 0 &&
+      sqlSatirlar.length > 0 &&
+      jSat.basarili !== false
+    ) {
+      const eksikIrlar = irsaliyeMikrodaOlmayanlariListele(
+        irsaliyeListe,
+        sqlSatirlar,
+      );
+      if (eksikIrlar.length > 0) {
+        const eksikGruplar = irsaliyeEksikBelgelerIcinSatirGrupla(
+          satirEl,
+          eksikIrlar,
+        );
+        if (eksikGruplar.size > 0) {
+          if (secenekler.stokKartiGerekirseErtele) {
+            islemAdimlari.push(
+              `Mikro’da eksik ${eksikIrlar.length} irsaliye («${eksikIrlar.join("», «")}») — IrsaliyeKaydet onayı gerekiyor; toplu kabulde SONA ERTELENDİ.`,
+            );
+            return {
+              basarili: false,
+              ertelendi: true,
+              irsaliyeKaydetGerekli: true,
+              hata: "Eksik irsaliye(ler) için IrsaliyeKaydet onayı gerekiyor; fatura sona bırakıldı.",
+              irsaliyeGuncellenenSatir: 0,
+              islemAdimlari,
+              irsaliyeSatirOzeti,
+              stokKartlariEklenen,
+            };
+          }
+
+          islemAdimlari.push(
+            `[İrsaliyeKaydet] Kısmi eksik: Mikro’da yok «${[...eksikGruplar.keys()].join("», «")}» — satır Despatch eşlemesi ile Kaydet (var olan irsaliyelere eklenmez).`,
+          );
+
+          let kismiKaydetHata = "";
+          for (const [irNo, irSatirlar] of eksikGruplar) {
+            const kaydetSon = await irsaliyeMikrodaYoksaKaydet({
+              auth: oturum.auth,
+              irsaliyeNo: irNo,
+              siparisHam,
+              issueDateIso: issueIsoBelgeErken,
+              satirEl: irSatirlar,
+              durum,
+              islemAdimlari,
+              card,
+              baglam: `Mikro’da irsaliye «${irNo}» yok; faturadaki diğer irsaliye(ler) duruyor. Bu belgeyi Kaydet ile oluşturun — kalemler var olan irsaliyeye eklenmez.`,
+            });
+            if (!kaydetSon.basarili) {
+              kismiKaydetHata =
+                kaydetSon.hata ||
+                `«${irNo}» için IrsaliyeKaydet başarısız.`;
+              break;
+            }
+          }
+
+          if (kismiKaydetHata) {
+            sqlUyari = kismiKaydetHata;
+            islemAdimlari.push(`[İrsaliyeKaydet] Akış durdu: ${sqlUyari}`);
+            if (durum) {
+              durum.textContent = sqlUyari;
+              durum.classList.add("fatura-kart-irsaliye-durum-hata");
+            }
+            return {
+              basarili: false,
+              hata: sqlUyari,
+              irsaliyeGuncellenenSatir: 0,
+              islemAdimlari,
+              irsaliyeSatirOzeti,
+              stokKartlariEklenen,
+            };
+          }
+
+          for (let deneme = 0; deneme < 3; deneme++) {
+            if (deneme > 0) {
+              await new Promise((r) => setTimeout(r, 400 * deneme));
+            }
+            try {
+              const rYenile = await fetch(irsaliyeSatirlariApiUrl(), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  kullaniciKodu: oturum.auth.kullaniciKodu,
+                  sifre: oturum.auth.sifre,
+                  calismaYili: oturum.auth.calismaYili,
+                  irsaliyeNos: irsaliyeListe,
+                }),
+              });
+              const jYenile = await rYenile.json().catch(() => ({}));
+              if (
+                Array.isArray(jYenile?.satirlar) &&
+                jYenile.satirlar.length > 0
+              ) {
+                sqlSatirlar = jYenile.satirlar;
+                jSat = jYenile;
+                sqlUyari = "";
+                try {
+                  guidPlan =
+                    irsaliyeListe.length > 1
+                      ? mikroXmlCokluIrsaliyeEslestir(
+                        satirEl,
+                          /** @type {Record<string, unknown>[]} */(sqlSatirlar),
+                        irsaliyeListe,
+                      )
+                      : mikroXmlIrsaliyeSatirlariEslestir(
+                        satirEl,
+                          /** @type {Record<string, unknown>[]} */(sqlSatirlar),
+                      );
+                } catch (e) {
+                  sqlUyari = String(e?.message || e);
+                }
+                islemAdimlari.push(
+                  `[İrsaliyeKaydet] Sql yenileme (kısmi): ${sqlSatirlar.length} satır görüldü.`,
+                );
+                break;
+              }
+            } catch (_) {
+              /* sonraki deneme */
+            }
+          }
+
+          const hâlâEksik = irsaliyeMikrodaOlmayanlariListele(
+            irsaliyeListe,
+            sqlSatirlar,
+          );
+          if (hâlâEksik.length > 0) {
+            const h =
+              `Eksik irsaliye Kaydet sonrası hâlâ Mikro’da yok: «${hâlâEksik.join("», «")}». ` +
+              `Kalemler var olan irsaliyeye eklenmeyecek.`;
+            islemAdimlari.push(`[İrsaliyeKaydet] ${h}`);
+            if (durum) {
+              durum.textContent = h;
+              durum.classList.add("fatura-kart-irsaliye-durum-hata");
+            }
+            return {
+              basarili: false,
+              hata: h,
+              irsaliyeGuncellenenSatir: 0,
+              islemAdimlari,
+              irsaliyeSatirOzeti,
+              stokKartlariEklenen,
+            };
+          }
+        } else {
+          islemAdimlari.push(
+            `Uyarı: Mikro’da eksik irsaliye(ler) «${eksikIrlar.join("», «")}» ama satır Despatch eşlemesi yok — bu belgelere otomatik Kaydet/ekleme yapılmaz (yanlış irsaliyeye yapıştırılmaz).`,
+          );
+        }
+      }
+    }
+
     if (irsaliyeListe.length > 0) {
       islemAdimlari.push(
         sqlSatirlar.length > 0
@@ -14697,10 +15228,52 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
     }
 
     /**
+     * Eksik satır hangi irsaliye evrakına yazılacak?
+     * Öncelik: satırın kendi DespatchDocumentReference’ı.
+     * Satırda irsaliye ref varsa başka belgeye (komşu / listedeki ilk) yapıştırılmaz.
      * @param {number} pi
-     * @returns {{ seri: string, sira: number, evrakKey: string } | null}
+     * @returns {{ seri: string, sira: number, evrakKey: string, irsaliyeNo?: string } | null}
      */
     function eksikSatirIcinHedefEvrakBul(pi) {
+      const pak = irsaliyeSatirPaketleri[pi];
+      const el = pak?.el;
+      const satirRefs = el ? ublSatirIrsaliyeNolari(el) : [];
+
+      for (const r of satirRefs) {
+        const irNo =
+          irsaliyeNoListedeEsles(r, irsaliyeListe) || String(r || "").trim();
+        if (!irNo) continue;
+        const mapHit = irsaliyeEvrakMap[irNo];
+        if (mapHit?.sth_evrakno_seri != null && mapHit?.sth_evrakno_sira != null) {
+          const ev = `${String(mapHit.sth_evrakno_seri).trim().toUpperCase()}|${Math.trunc(Number(mapHit.sth_evrakno_sira))}`;
+          const ss = evrakAnahtarindanSeriSira(ev);
+          if (ss) return { ...ss, evrakKey: ev, irsaliyeNo: irNo };
+        }
+        const parsed = irsaliyeSeriSiraParse(irNo);
+        if (parsed) {
+          const ev = `${parsed.seri.toUpperCase()}|${parsed.sira}`;
+          const sqlVar = (Array.isArray(sqlSatirlar) ? sqlSatirlar : []).some(
+            (row) =>
+              mikroSqlSatirEvrakAnahtari(
+                /** @type {Record<string, unknown>} */ (row),
+              ) === ev,
+          );
+          if (sqlVar) {
+            return {
+              seri: parsed.seri,
+              sira: parsed.sira,
+              evrakKey: ev,
+              irsaliyeNo: irNo,
+            };
+          }
+          /* Bu irsaliye Mikro’da yok — var olana yapıştırma; Kaydet kaçırıldıysa dur. */
+          return null;
+        }
+      }
+
+      /* Satırda açık irsaliye ref var ama çözülemedi → yanlış belgeye düşme. */
+      if (satirRefs.length > 0) return null;
+
       const prev = irsaliyeSatirPaketleri[pi - 1];
       const next = irsaliyeSatirPaketleri[pi + 1];
       const prevG = prev?.mikroGuid ? mikroSatirGuidNormalize(prev.mikroGuid) : "";
@@ -14717,15 +15290,17 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         const ss = evrakAnahtarindanSeriSira(ev);
         if (ss) return { ...ss, evrakKey: ev };
       }
-      // Sql eşlemesi / komşu GUID yoksa XML matbu irsaliye no’dan seri-sıra kullan.
-      for (const ham of irsaliyeListe) {
-        const p = irsaliyeSeriSiraParse(ham);
-        if (!p) continue;
-        return {
-          seri: p.seri,
-          sira: p.sira,
-          evrakKey: `${p.seri.toUpperCase()}|${p.sira}`,
-        };
+      /* Tek irsaliyeli faturalarda matbu no; çokluda ref yoksa tahmin etme. */
+      if (irsaliyeListe.length === 1) {
+        const p = irsaliyeSeriSiraParse(irsaliyeListe[0]);
+        if (p) {
+          return {
+            seri: p.seri,
+            sira: p.sira,
+            evrakKey: `${p.seri.toUpperCase()}|${p.sira}`,
+            irsaliyeNo: irsaliyeListe[0],
+          };
+        }
       }
       return null;
     }
@@ -14892,6 +15467,46 @@ async function irsaliyeKalemleriArkaPlanda(guid, secenekler = {}) {
         islemAdimlari.push(
           `İrsaliye Sql’de stok yok (${irsaliyedeOlmayan.length} kalem): ${ornek}${irsaliyedeOlmayan.length > 8 ? "…" : ""} — StokKaydet / eksik satır ekleme denenecek.`,
         );
+      }
+
+      if (oturum?.auth) {
+        const fazlaSil = await irsaliyeFazlaSqlSatirlariSil({
+          auth: oturum.auth,
+          sqlSatirlar,
+          kullanilanSthGuid,
+          irsaliyeListe,
+          irsaliyeSatirPaketleri,
+          islemAdimlari,
+        });
+        if (fazlaSil.silinen > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, IRSALIYE_SYNC_SATIR_BEKLEME_MS),
+          );
+          try {
+            const rYenile = await fetch(irsaliyeSatirlariApiUrl(), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                kullaniciKodu: oturum.auth.kullaniciKodu,
+                sifre: oturum.auth.sifre,
+                calismaYili: oturum.auth.calismaYili,
+                irsaliyeNos: irsaliyeListe,
+              }),
+            });
+            const jYenile = await rYenile.json().catch(() => ({}));
+            if (jYenile?.basarili && Array.isArray(jYenile.satirlar)) {
+              sqlSatirlar.length = 0;
+              sqlSatirlar.push(...jYenile.satirlar);
+              islemAdimlari.push(
+                `[Fazla Sql satır] SqlVeri yenilendi: ${jYenile.satirlar.length} satır.`,
+              );
+            }
+          } catch (eYenile) {
+            islemAdimlari.push(
+              `[Fazla Sql satır] SqlVeri yenileme hatası: ${String(eYenile?.message || eYenile)}`,
+            );
+          }
+        }
       }
     }
 
@@ -16701,10 +17316,9 @@ async function listeyiTarihleYenile() {
   }
   if (!tarihFormunuDogrula()) return;
   const btn = listeYenileBtn;
-  const oncekiMetin = btn?.textContent ?? "";
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Yükleniyor…";
+    btn.innerHTML = "Yükleniyor…";
   }
   try {
     const r = await fetch(yoreListeApiUrl(), {
@@ -16758,7 +17372,7 @@ async function listeyiTarihleYenile() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = oncekiMetin;
+      btn.innerHTML = LISTE_YENILE_BTN_HTML;
     }
   }
 }

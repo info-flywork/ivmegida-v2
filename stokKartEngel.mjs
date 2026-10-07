@@ -33,9 +33,9 @@ export function stokKoduEslestirmeVaryantlari(s) {
   if (/^\d+$/.test(base)) {
     const sifirsiz = base.replace(/^0+/, "") || "0";
     v.add(sifirsiz);
-    const uz = Math.max(base.length, sifirsiz.length, 6);
-    v.add(sifirsiz.padStart(uz, "0"));
-    v.add(base.padStart(uz, "0"));
+    for (const uz of [4, 5, 6, 8]) {
+      if (sifirsiz.length < uz) v.add(sifirsiz.padStart(uz, "0"));
+    }
   }
   return v;
 }

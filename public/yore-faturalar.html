@@ -12,22 +12,28 @@
     />
     <style>
       :root {
-        --bg: #f0f4f8;
+        --bg: #f4f7f5;
         --surface: #ffffff;
-        --text: #0f172a;
-        --muted: #64748b;
-        --border: #e2e8f0;
-        --teal: #0f766e;
-        --teal-bright: #14b8a6;
-        --violet: #6d28d9;
-        --violet-soft: #ede9fe;
-        --teal-soft: #ccfbf1;
-        --radius: 16px;
-        --radius-sm: 10px;
+        --text: #0f1f17;
+        --muted: #5b6b63;
+        --border: #d7e5dc;
+        --green: #0b6b3a;
+        --green-dark: #08532d;
+        --green-mid: #12804a;
+        --green-soft: #e8f5ee;
+        --green-soft-2: #f3faf6;
+        --green-border: #a8d4b8;
+        --teal: var(--green);
+        --teal-bright: var(--green-mid);
+        --violet: var(--green);
+        --violet-soft: var(--green-soft);
+        --teal-soft: var(--green-soft);
+        --radius: 18px;
+        --radius-sm: 12px;
         --font: "Plus Jakarta Sans", system-ui, sans-serif;
-        --max: 1120px;
-        --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
-        --shadow-lg: 0 20px 50px -12px rgba(15, 23, 42, 0.12);
+        --max: 1520px;
+        --shadow: 0 1px 3px rgba(11, 107, 58, 0.06);
+        --shadow-lg: 0 18px 44px -16px rgba(11, 107, 58, 0.14);
       }
 
       * {
@@ -53,9 +59,9 @@
         pointer-events: none;
         z-index: 0;
         background:
-          radial-gradient(900px 480px at 0% 0%, rgba(20, 184, 166, 0.11), transparent 60%),
-          radial-gradient(700px 400px at 100% 10%, rgba(109, 40, 217, 0.08), transparent 55%),
-          linear-gradient(180deg, #f8fafc 0%, var(--bg) 45%);
+          radial-gradient(900px 480px at 0% 0%, rgba(11, 107, 58, 0.08), transparent 60%),
+          radial-gradient(700px 400px at 100% 8%, rgba(168, 212, 184, 0.22), transparent 55%),
+          linear-gradient(180deg, #fafcfb 0%, var(--bg) 45%);
       }
 
       .layout {
@@ -75,11 +81,21 @@
         margin-bottom: 1.75rem;
       }
 
-      .ust-bar-sag {
+      .ust-bar-sol {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.5rem;
+        gap: 0.45rem;
         align-items: center;
+      }
+
+      .geri-ikon {
+        padding: 0.55rem 0.7rem;
+        min-width: 2.4rem;
+        justify-content: center;
+      }
+
+      .geri-ikon span {
+        margin: 0;
       }
 
       .geri {
@@ -131,93 +147,142 @@
 
       .sayfa-kahraman {
         margin-top: 0.25rem;
-        padding: 1.35rem 1.5rem 1.5rem;
-        border-radius: var(--radius);
-        background: linear-gradient(
-          145deg,
-          rgba(255, 255, 255, 0.97) 0%,
-          #fff 38%,
-          rgba(248, 250, 252, 0.95) 100%
-        );
-        border: 1px solid rgba(226, 232, 240, 0.95);
+        padding: 1.35rem 1.4rem 1.25rem;
+        border-radius: 22px;
+        background:
+          radial-gradient(
+            520px 280px at 72% 35%,
+            rgba(184, 230, 201, 0.55),
+            transparent 70%
+          ),
+          linear-gradient(135deg, #f7fcf9 0%, #eef8f2 48%, #fbfefc 100%);
+        border: 1.5px solid var(--green-border);
         box-shadow:
-          0 10px 40px -18px rgba(15, 23, 42, 0.12),
-          0 0 0 1px rgba(255, 255, 255, 0.7) inset;
+          0 14px 40px -22px rgba(11, 107, 58, 0.28),
+          0 0 0 1px rgba(255, 255, 255, 0.75) inset;
         position: relative;
         overflow: hidden;
       }
 
-      .sayfa-kahraman::before {
-        content: "";
-        position: absolute;
-        left: 0;
-        top: 0;
-        bottom: 0;
-        width: 5px;
-        background: linear-gradient(
-          180deg,
-          var(--teal-bright),
-          var(--violet)
-        );
-        border-radius: var(--radius) 0 0 var(--radius);
+      .kahraman-ust {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(200px, 0.75fr) minmax(240px, 0.95fr);
+        gap: 1rem 1.25rem;
+        align-items: start;
+        position: relative;
+        z-index: 1;
+      }
+
+      .kahraman-sol {
+        min-width: 0;
+        padding-right: 0.25rem;
+      }
+
+      .kahraman-etiket-satir {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+      }
+
+      .kahraman-etiket-ikon {
+        width: 1.55rem;
+        height: 1.55rem;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--green-soft);
+        color: var(--green);
+        flex-shrink: 0;
+      }
+
+      .kahraman-etiket-ikon svg {
+        width: 0.95rem;
+        height: 0.95rem;
       }
 
       .sayfa-kahraman-etiket {
         margin: 0;
-        font-size: 0.7rem;
+        font-size: 0.68rem;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.14em;
-        color: var(--teal);
+        color: var(--green);
       }
 
       .sayfa-kahraman-unvan {
-        margin: 0.45rem 0 0;
-        font-size: clamp(1.15rem, 2.8vw, 1.45rem);
+        margin: 0.55rem 0 0;
+        font-size: clamp(1.2rem, 2.6vw, 1.55rem);
         font-weight: 700;
-        letter-spacing: -0.025em;
-        line-height: 1.35;
-        color: var(--text);
-        max-width: 48rem;
+        letter-spacing: -0.03em;
+        line-height: 1.28;
+        color: #0a2e1c;
+        max-width: 36rem;
       }
 
       .sayfa-kahraman-aciklama {
-        margin: 0.65rem 0 0;
+        margin: 0.7rem 0 0;
         color: var(--muted);
-        font-size: 0.875rem;
+        font-size: 0.84rem;
         line-height: 1.55;
-        max-width: 40rem;
+        max-width: 34rem;
       }
 
-      .ozet-panel {
-        margin-top: 1.25rem;
+      .kahraman-gorsel {
+        position: relative;
+        min-height: 168px;
+        border-radius: 18px;
+        align-self: stretch;
+        background:
+          linear-gradient(
+            105deg,
+            rgba(247, 252, 249, 0.92) 0%,
+            rgba(247, 252, 249, 0.15) 28%,
+            transparent 55%
+          ),
+          url("./assets/yore-banner-sut.jpg") right center / cover no-repeat;
+        box-shadow: 0 10px 28px -18px rgba(11, 107, 58, 0.35);
+        overflow: hidden;
       }
 
-      .ozet-panel-satir {
+      .kahraman-gorsel::after {
+        content: "";
+        position: absolute;
+        inset: auto -12% -28% auto;
+        width: 140px;
+        height: 140px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(168, 212, 184, 0.55),
+          transparent 70%
+        );
+        pointer-events: none;
+      }
+
+      .kahraman-sag {
         display: flex;
-        flex-wrap: wrap;
+        flex-direction: column;
         gap: 0.85rem;
-        align-items: stretch;
+        min-width: 0;
       }
 
-      .ozet-kutu {
-        flex: 1 1 200px;
-        min-width: min(100%, 180px);
-        padding: 0.85rem 1rem;
-        border-radius: var(--radius-sm);
-        background: rgba(255, 255, 255, 0.92);
-        border: 1px solid var(--border);
-        box-shadow: var(--shadow);
+      .kahraman-kontrol {
+        padding: 0.75rem 0.9rem;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.82);
+        border: 1px solid rgba(168, 212, 184, 0.65);
+        backdrop-filter: blur(6px);
       }
 
       .ozet-kutu-baslik {
         display: block;
-        font-size: 0.65rem;
+        font-size: 0.62rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: #64748b;
-        margin-bottom: 0.4rem;
+        letter-spacing: 0.1em;
+        color: var(--green);
+        margin-bottom: 0.35rem;
       }
 
       .ozet-kutu-deger {
@@ -230,20 +295,17 @@
       }
 
       .ozet-kutu-deger-vurgu {
-        font-size: 1rem;
+        font-size: 1.35rem;
         font-weight: 700;
-        color: var(--teal);
+        color: var(--text);
         font-variant-numeric: tabular-nums;
-      }
-
-      .ozet-kutu-tarih {
-        flex: 1.4 1 280px;
+        letter-spacing: -0.02em;
       }
 
       .tarih-dizi {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.65rem;
+        gap: 0.55rem;
         align-items: flex-end;
       }
 
@@ -255,8 +317,9 @@
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.05em;
-        color: #64748b;
+        color: var(--muted);
         min-width: 0;
+        flex: 1 1 7.5rem;
       }
 
       .tarih-dizi label .tarih-etiket-metin {
@@ -269,48 +332,60 @@
         font-weight: 500;
         padding: 0.45rem 0.55rem;
         border: 1px solid var(--border);
-        border-radius: 9px;
+        border-radius: 10px;
         background: #fff;
         color: var(--text);
         min-height: 2.4rem;
+        width: 100%;
         transition:
           border-color 0.15s ease,
           box-shadow 0.15s ease;
       }
 
       .tarih-dizi input[type="date"]:hover {
-        border-color: #cbd5e1;
+        border-color: var(--green-border);
       }
 
       .tarih-dizi input[type="date"]:focus {
         outline: none;
-        border-color: rgba(15, 118, 110, 0.45);
-        box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.2);
+        border-color: rgba(11, 107, 58, 0.5);
+        box-shadow: 0 0 0 3px rgba(11, 107, 58, 0.15);
       }
 
       .btn-liste-yenile {
         font: inherit;
         font-size: 0.8125rem;
         font-weight: 600;
-        padding: 0.5rem 1rem;
+        padding: 0.55rem 1rem;
         min-height: 2.4rem;
-        border-radius: 9px;
-        border: 1px solid rgba(15, 118, 110, 0.35);
-        background: linear-gradient(180deg, var(--teal), #0d9488);
+        border-radius: 11px;
+        border: 1px solid transparent;
+        background: var(--green);
         color: #fff;
         cursor: pointer;
         white-space: nowrap;
-        box-shadow: 0 2px 10px -4px rgba(15, 118, 110, 0.45);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4rem;
+        box-shadow: 0 4px 14px -4px rgba(11, 107, 58, 0.55);
         transition:
           transform 0.12s ease,
           box-shadow 0.15s ease,
-          filter 0.15s ease;
+          background 0.15s ease;
+        flex: 1 1 100%;
+      }
+
+      .btn-liste-yenile svg {
+        width: 0.95rem;
+        height: 0.95rem;
+        flex-shrink: 0;
       }
 
       .btn-liste-yenile:hover:not(:disabled) {
-        filter: brightness(1.05);
+        background: var(--green-dark);
         transform: translateY(-1px);
-        box-shadow: 0 6px 18px -6px rgba(15, 118, 110, 0.45);
+        box-shadow: 0 8px 20px -6px rgba(11, 107, 58, 0.5);
       }
 
       .btn-liste-yenile:active:not(:disabled) {
@@ -323,15 +398,88 @@
         transform: none;
       }
 
+      .kahraman-istatistik {
+        margin-top: 1.1rem;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.75rem;
+        position: relative;
+        z-index: 1;
+      }
+
+      .istat-kart {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.85rem 1rem;
+        border-radius: 14px;
+        background: #fff;
+        border: 1px solid rgba(215, 229, 220, 0.95);
+        box-shadow: 0 4px 16px -10px rgba(15, 31, 23, 0.2);
+        min-width: 0;
+      }
+
+      .istat-ikon {
+        width: 2.35rem;
+        height: 2.35rem;
+        border-radius: 11px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--green-soft);
+        color: var(--green);
+        flex-shrink: 0;
+      }
+
+      .istat-ikon svg {
+        width: 1.15rem;
+        height: 1.15rem;
+      }
+
+      .istat-kart .ozet-kutu-baslik {
+        margin-bottom: 0.15rem;
+        color: var(--muted);
+        letter-spacing: 0.04em;
+        text-transform: none;
+        font-size: 0.78rem;
+        font-weight: 600;
+      }
+
+      .istat-kart .ozet-kutu-deger-vurgu {
+        margin: 0;
+        line-height: 1.2;
+      }
+
+      @media (max-width: 980px) {
+        .kahraman-ust {
+          grid-template-columns: 1fr;
+        }
+
+        .kahraman-gorsel {
+          min-height: 150px;
+          order: 3;
+        }
+
+        .kahraman-sag {
+          order: 2;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .kahraman-istatistik {
+          grid-template-columns: 1fr;
+        }
+      }
+
       .btn-cari-listesi {
         font: inherit;
         font-size: 0.8125rem;
         font-weight: 600;
         padding: 0.55rem 1rem;
         border-radius: 999px;
-        border: 1px solid rgba(109, 40, 217, 0.35);
+        border: 1px solid rgba(11, 107, 58, 0.28);
         background: var(--surface);
-        color: var(--violet);
+        color: var(--green);
         cursor: pointer;
         white-space: nowrap;
         box-shadow: var(--shadow);
@@ -342,8 +490,8 @@
       }
 
       .btn-cari-listesi:hover:not(:disabled) {
-        background: var(--violet-soft);
-        border-color: rgba(109, 40, 217, 0.5);
+        background: var(--green-soft);
+        border-color: rgba(11, 107, 58, 0.45);
         transform: translateY(-1px);
       }
 
@@ -380,20 +528,6 @@
 
       .gecmis-kabul-bekleyen-rozet[hidden] {
         display: none !important;
-      }
-
-      .ozet-kutu-sayac {
-        flex: 0 1 140px;
-        text-align: center;
-      }
-
-      .ozet-kutu-sayac .ozet-kutu-baslik {
-        text-align: center;
-      }
-
-      .ozet-kutu-sayac .ozet-kutu-deger {
-        margin: 0;
-        text-align: center;
       }
 
       .grid-wrap {
@@ -1394,14 +1528,15 @@
 
       .fatura-kart {
         position: relative;
-        border-radius: var(--radius);
+        border-radius: 16px;
         background: var(--surface);
-        border: 1px solid var(--border);
-        box-shadow: var(--shadow);
+        border: 1px solid rgba(215, 229, 220, 0.95);
+        box-shadow: 0 6px 22px -14px rgba(15, 31, 23, 0.28);
         overflow: hidden;
         transition:
           box-shadow 0.2s ease,
-          transform 0.2s ease;
+          transform 0.2s ease,
+          border-color 0.15s ease;
       }
 
       .fatura-kart::before {
@@ -1411,13 +1546,14 @@
         top: 0;
         bottom: 0;
         width: 4px;
-        background: linear-gradient(180deg, var(--teal-bright), var(--teal));
-        border-radius: var(--radius) 0 0 var(--radius);
+        background: linear-gradient(180deg, var(--green-mid), var(--green));
+        border-radius: 16px 0 0 16px;
       }
 
       .fatura-kart:hover {
-        box-shadow: var(--shadow-lg);
+        box-shadow: 0 14px 30px -16px rgba(11, 107, 58, 0.28);
         transform: translateY(-2px);
+        border-color: var(--green-border);
       }
 
       .fatura-kart-inner {
@@ -2442,10 +2578,42 @@
 
       #stok-kaydet-onay-modal .cari-modal-panel {
         max-width: 34rem;
+        height: auto;
+        max-height: min(92vh, 880px);
+      }
+
+      #stok-kaydet-onay-modal .cari-modal-body {
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+      }
+
+      #stok-kaydet-onay-modal .stok-kaydet-onay-arac {
+        position: sticky;
+        bottom: 0;
+        z-index: 3;
+        margin-top: 0.75rem;
+        padding: 0.75rem 0 0.15rem;
+        background: linear-gradient(
+          180deg,
+          rgba(248, 250, 252, 0) 0%,
+          #f8fafc 28%
+        );
+        border-top: 1px solid #e2e8f0;
       }
 
       #irsaliye-kaydet-onay-modal .cari-modal-panel {
         max-width: 52rem;
+        height: auto;
+        max-height: min(92vh, 880px);
+      }
+
+      #irsaliye-kaydet-onay-modal .cari-modal-body {
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
       }
 
       .irsaliye-kaydet-onay-form {
@@ -2541,6 +2709,42 @@
       .stok-kaydet-onay-form select:focus {
         outline: 2px solid #3b82f6;
         outline-offset: 1px;
+      }
+
+      .stok-kaydet-onay-adaylar {
+        margin: 0 0 0.85rem;
+        padding: 0.65rem 0.7rem;
+        border: 1px solid #bbf7d0;
+        border-radius: 8px;
+        background: #f0fdf4;
+      }
+
+      .stok-kaydet-onay-adaylar p {
+        margin: 0 0 0.45rem;
+        font-size: 0.82rem;
+        color: #166534;
+      }
+
+      .stok-kaydet-onay-aday-liste {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+      }
+
+      .btn-stok-kaydet-aday {
+        text-align: left;
+        padding: 0.45rem 0.65rem;
+        border: 1px solid #86efac;
+        border-radius: 8px;
+        background: #fff;
+        color: #14532d;
+        font: inherit;
+        font-size: 0.82rem;
+        cursor: pointer;
+      }
+
+      .btn-stok-kaydet-aday:hover {
+        background: #dcfce7;
       }
 
       .stok-kaydet-onay-muh {
@@ -3590,14 +3794,20 @@
         color: var(--muted);
       }
     </style>
+    <link rel="stylesheet" href="./yore-dashboard.css?v=202610011755" />
   </head>
   <body>
     <div class="ambient" aria-hidden="true"></div>
     <div class="layout">
       <div class="ust-bar">
-        <a class="geri" href="markalar.html"
-          ><span aria-hidden="true">←</span> Markalara dön</a
-        >
+        <div class="ust-bar-sol">
+          <a class="geri geri-ikon" href="markalar.html" aria-label="Markalara dön"
+            ><span aria-hidden="true">←</span></a
+          >
+          <a class="geri" href="markalar.html"
+            ><span aria-hidden="true">←</span> Markalara dön</a
+          >
+        </div>
         <div class="ust-bar-sag">
           <button
             type="button"
@@ -3628,26 +3838,49 @@
       </div>
 
       <header class="sayfa-kahraman">
-        <p class="sayfa-kahraman-etiket">Gelen e-Faturalar</p>
-        <h1 class="sayfa-kahraman-unvan" id="hero-unvan">
-          Yöre Süt Ürünleri Gıda ve İnşaat Pazarlama Sanayi Ticaret A.Ş.
-        </h1>
-        <p class="sayfa-kahraman-aciklama">
-          Aşağıda yalnızca seçili tedarikçi ünvanına ait e-faturalar listelenir.
-          <strong>PDF</strong> görüntüleyebilir,
-          <strong>Kalemler</strong> ile satır detayına bakabilirsiniz. İşlenmiş
-          arşiv için üstteki <strong>Geçmiş faturalar</strong> sayfasını açın.
-          Dönem tarihlerini değiştirip listeyi Mikro üzerinden yeniden
-          çekebilirsiniz.
-        </p>
-        <div class="ozet-panel">
-          <div class="ozet-panel-satir">
-            <div class="ozet-kutu">
-              <span class="ozet-kutu-baslik">Tedarikçi ünvanı</span>
+        <div class="kahraman-blob kahraman-blob-sol" aria-hidden="true"></div>
+        <div class="kahraman-blob kahraman-blob-sag" aria-hidden="true"></div>
+        <div class="kahraman-ust">
+          <div class="kahraman-sol">
+            <div class="kahraman-etiket-satir">
+              <span class="kahraman-etiket-ikon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 2v6h6" />
+                  <path d="M8 13h8" />
+                  <path d="M8 17h5" />
+                </svg>
+              </span>
+              <p class="sayfa-kahraman-etiket">GELEN E-FATURALAR</p>
+            </div>
+            <h1 class="sayfa-kahraman-unvan" id="hero-unvan">
+              Yöre Süt Ürünleri Gıda ve İnşaat Pazarlama Sanayi Ticaret A.Ş.
+            </h1>
+            <p class="sayfa-kahraman-aciklama">
+              Aşağıda yalnızca seçili tedarikçi ünvanına ait e-faturalar listelenir.
+              <strong>PDF</strong> görüntüleyebilir,
+              <strong>Kalemler</strong> ile satır detayına bakabilirsiniz. İşlenmiş
+              arşiv için üstteki <strong>Geçmiş faturalar</strong> sayfasını açın.
+              Dönem tarihlerini değiştirip listeyi Mikro üzerinden yeniden
+              çekebilirsiniz.
+            </p>
+          </div>
+          <div class="kahraman-gorsel-wrap" aria-hidden="true">
+            <img
+              class="kahraman-gorsel-img"
+              src="./assets/yore-banner-sut.jpg?v=202610011720"
+              alt=""
+              width="640"
+              height="640"
+            />
+          </div>
+          <div class="kahraman-sag">
+            <div class="kahraman-tedarikci">
+              <span class="ozet-kutu-baslik">TEDARİKÇİ ÜNVANI</span>
               <span class="ozet-kutu-deger" id="meta-filtre">—</span>
             </div>
-            <div class="ozet-kutu ozet-kutu-tarih">
-              <span class="ozet-kutu-baslik">Dönem (GİB aralığı)</span>
+            <div class="kahraman-donem">
+              <span class="ozet-kutu-baslik">DÖNEM (GİB ARALIĞI)</span>
               <div class="tarih-dizi">
                 <label>
                   <span class="tarih-etiket-metin">Başlangıç</span>
@@ -3657,16 +3890,56 @@
                   <span class="tarih-etiket-metin">Bitiş</span>
                   <input type="date" id="tarih-son" name="tarih-son" />
                 </label>
-                <button type="button" class="btn-liste-yenile" id="liste-yenile-btn">
-                  Listeyi güncelle
-                </button>
               </div>
+              <button type="button" class="btn-liste-yenile" id="liste-yenile-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.6-6.3" />
+                  <path d="M21 3v6h-6" />
+                </svg>
+                Listeyi güncelle
+              </button>
             </div>
-            <div class="ozet-kutu ozet-kutu-sayac">
-              <span class="ozet-kutu-baslik">Kayıt sayısı</span>
-              <p class="ozet-kutu-deger ozet-kutu-deger-vurgu" id="sayac-metin">
-                0 fatura
-              </p>
+          </div>
+        </div>
+        <div class="kahraman-istatistik" aria-label="Liste özeti">
+          <div class="istat-kart">
+            <span class="istat-ikon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+              </svg>
+            </span>
+            <div>
+              <span class="ozet-kutu-baslik">Toplam fatura</span>
+              <p class="ozet-kutu-deger ozet-kutu-deger-vurgu" id="sayac-metin">0</p>
+            </div>
+          </div>
+          <div class="istat-kart">
+            <span class="istat-ikon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <ellipse cx="12" cy="6" rx="6" ry="2.5" />
+                <path d="M6 6v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V6" />
+                <path d="M6 10v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-4" />
+                <path d="M6 14v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-4" />
+              </svg>
+            </span>
+            <div>
+              <span class="ozet-kutu-baslik">Toplam tutar</span>
+              <p class="ozet-kutu-deger ozet-kutu-deger-vurgu" id="banner-toplam-tutar">—</p>
+            </div>
+          </div>
+          <div class="istat-kart">
+            <span class="istat-ikon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4" />
+                <path d="M8 2v4" />
+                <path d="M3 10h18" />
+              </svg>
+            </span>
+            <div>
+              <span class="ozet-kutu-baslik">Son fatura tarihi</span>
+              <p class="ozet-kutu-deger ozet-kutu-deger-vurgu" id="banner-son-tarih">—</p>
             </div>
           </div>
         </div>
@@ -3682,13 +3955,7 @@
               aria-label="Toplu seçim araçları"
             >
               <span class="grid-secim-etiket">Toplu seçim</span>
-              <button
-                type="button"
-                class="btn-grid-secim btn-grid-secim-sec"
-                id="grid-gorunurleri-sec"
-                disabled
-                title="Görünür kartlarda «Toplu işlemde seç» kutularını işaretler"
-              >
+                <button type="button" class="btn-grid-secim btn-grid-secim-sec" id="grid-gorunurleri-sec" disabled title="Görünür kartlarda «Toplu işlemde seç» kutularını işaretler">
                 <span class="btn-grid-ikon" aria-hidden="true">☑</span>
                 Görünürleri seç
               </button>
@@ -3751,7 +4018,7 @@
               title="Son kabul edilen faturalar için Mikro Jump bağlama akışını yeniden başlatır"
             >
               <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">↻</span>
-              Jump bağlamayı yeniden başlat
+              Jump yeniden
             </button>
           </div>
         </div>
@@ -4089,6 +4356,10 @@
         </div>
         <div class="cari-modal-body">
           <p id="stok-kaydet-onay-baglam" class="cari-modal-aciklama"></p>
+          <div id="stok-kaydet-onay-adaylar" class="stok-kaydet-onay-adaylar" hidden>
+            <p>Aynı adlı mevcut kartlar. Birini seçersen yeni kart açılmaz.</p>
+            <div id="stok-kaydet-onay-aday-liste" class="stok-kaydet-onay-aday-liste"></div>
+          </div>
           <form
             id="stok-kaydet-onay-form"
             class="stok-kaydet-onay-form"
@@ -4483,6 +4754,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202608261525"></script>
+    <script src="./yore-faturalar.js?v=202610011640"></script>
   </body>
 </html>

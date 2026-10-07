@@ -53,6 +53,7 @@ import {
   stokKartMetaGet,
   stokKartOzetUpsert,
   stokKartKodVeyaBarkodBul,
+  stokKartIsimleBul,
 } from "./stokKartDb.mjs";
 import {
   faturaMariaDbAktifMi,
@@ -945,6 +946,27 @@ function mikroDahiliStokHareketUrlCoz() {
 }
 
 const API_DAHILI_STOK_HAREKET_URL = mikroDahiliStokHareketUrlCoz();
+
+/** Mikro DahiliStokHareketGuidSilV2 — irsaliyede faturada olmayan sth_Guid satırını siler. */
+function mikroDahiliStokHareketGuidSilUrlCoz() {
+  const explicit = String(
+    process.env.API_DAHILI_STOK_HAREKET_GUID_SIL_URL ?? "",
+  ).trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+  try {
+    const u = new URL(API_IRSALIYE_DUZELT_URL);
+    u.pathname = u.pathname.replace(
+      /\/[^/]+$/i,
+      "/DahiliStokHareketGuidSilV2",
+    );
+    return u.href.replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
+
+const API_DAHILI_STOK_HAREKET_GUID_SIL_URL =
+  mikroDahiliStokHareketGuidSilUrlCoz();
 
 /**
  * SqlVeri irsaliye sorgusu — istekte evrakTipIn yoksa bunlar kullanılır.
@@ -4096,12 +4118,33 @@ async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
     KullaniciKodu: auth.kullaniciKodu,
     Sifre: buildPasswordHash(auth.sifre),
   };
-  const araEsc = sqlNvarcharGuvenli(ara);
+  const varyantlar = [...stokKoduEslestirmeVaryantlari(ara)];
+  if (!varyantlar.includes(ara)) varyantlar.unshift(ara);
+  const inListe = varyantlar
+    .map((v) => `N'${sqlNvarcharGuvenli(v)}'`)
+    .join(", ");
 
-  /** Önce STOKLAR.sto_kod */
+  /**
+   * @param {Record<string, unknown>[]} rows
+   */
+  function stokAdayTercihEt(rows) {
+    const want = ara.toLocaleUpperCase("tr-TR");
+    /** @type {Record<string, unknown> | null} */
+    let ilk = null;
+    for (const row of rows) {
+      const o = mikroStokListesiSatirOzet(row);
+      const kod = String(o.sto_kod ?? "").trim();
+      if (!kod) continue;
+      if (!ilk) ilk = o;
+      if (kod.toLocaleUpperCase("tr-TR") === want) return o;
+    }
+    return ilk;
+  }
+
+  /** Önce STOKLAR.sto_kod (baştaki sıfır varyantları dahil) */
   try {
     const sqlKod = [
-      "SELECT TOP 5",
+      "SELECT TOP 8",
       "  CAST(sto_Guid AS NVARCHAR(40)) AS sto_Guid,",
       "  CAST(sto_kod AS NVARCHAR(64)) AS sto_kod,",
       "  CAST(sto_isim AS NVARCHAR(127)) AS sto_isim,",
@@ -4114,18 +4157,16 @@ async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
       "  CAST(sto_anagrup_kod AS NVARCHAR(8)) AS sto_anagrup_kod",
       "FROM STOKLAR WITH (NOLOCK)",
       "WHERE ISNULL(sto_iptal, 0) = 0",
-      `  AND sto_kod = N'${araEsc}'`,
+      `  AND sto_kod IN (${inListe})`,
     ].join("\n");
     const { paketGrid, paketJson } = await mikroSqlVeriOkuTwin(
       mikroGovde,
       sqlKod,
     );
     const { rows } = mikroSqlVeriTwinEnIyiSatirlar(paketGrid, paketJson);
-    for (const row of rows) {
-      const o = mikroStokListesiSatirOzet(row);
-      if (String(o.sto_kod ?? "").trim()) {
-        return { ozet: o, kaynak: "sql_stoklar" };
-      }
+    const o = stokAdayTercihEt(rows);
+    if (o && String(o.sto_kod ?? "").trim()) {
+      return { ozet: o, kaynak: "sql_stoklar" };
     }
   } catch (e) {
     console.warn(`[ivmegida][stok-ara] STOKLAR: ${e?.message || e}`);
@@ -4149,10 +4190,10 @@ async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
       "FROM BARKOD_TANIMLARI b WITH (NOLOCK)",
       "INNER JOIN STOKLAR s WITH (NOLOCK) ON s.sto_kod = b.bar_stokkodu",
       "WHERE ISNULL(s.sto_iptal, 0) = 0",
-      `  AND b.bar_kodu = N'${araEsc}'`,
+      `  AND b.bar_kodu IN (${inListe})`,
     ].join("\n"),
     [
-      "SELECT TOP 5",
+      "SELECT TOP 8",
       "  CAST(s.sto_Guid AS NVARCHAR(40)) AS sto_Guid,",
       "  CAST(s.sto_kod AS NVARCHAR(64)) AS sto_kod,",
       "  CAST(s.sto_isim AS NVARCHAR(127)) AS sto_isim,",
@@ -4167,7 +4208,7 @@ async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
       "FROM BARKODLAR b WITH (NOLOCK)",
       "INNER JOIN STOKLAR s WITH (NOLOCK) ON s.sto_kod = b.bar_stokkodu",
       "WHERE ISNULL(s.sto_iptal, 0) = 0",
-      `  AND b.bar_kodu = N'${araEsc}'`,
+      `  AND b.bar_kodu IN (${inListe})`,
     ].join("\n"),
   ];
 
@@ -4203,12 +4244,14 @@ async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
       tarihTipi: 2,
     });
     if (sayfa.basarili && sayfa.ozet?.length) {
-      const hit =
-        sayfa.ozet.find((o) => String(o.sto_kod ?? "").trim() === ara) ||
-        sayfa.ozet.find(
-          (o) => String(o.bar_kodu ?? "").trim() === ara,
-        ) ||
-        sayfa.ozet[0];
+      const varyantSet = new Set(
+        varyantlar.map((v) => String(v).toLocaleUpperCase("tr-TR")),
+      );
+      const hit = sayfa.ozet.find((o) =>
+        varyantSet.has(String(o.sto_kod ?? "").trim().toLocaleUpperCase("tr-TR")),
+      ) || sayfa.ozet.find((o) =>
+        varyantSet.has(String(o.bar_kodu ?? "").trim().toLocaleUpperCase("tr-TR")),
+      );
       if (hit && String(hit.sto_kod ?? "").trim()) {
         return { ozet: hit, kaynak: "stok_listesi" };
       }
@@ -4218,6 +4261,71 @@ async function mikroStokKodVeyaBarkodCanliBul(auth, kodVeyaBarkod) {
   }
 
   return { ozet: null, kaynak: "" };
+}
+
+/**
+ * Ürün adı birebir uyan mevcut kartlar (yeni kart açmadan önce operatör seçimi).
+ * @param {{ kullaniciKodu: string, sifre: string, calismaYili?: number, firmaKodu?: string }} auth
+ * @param {string} urunAdi
+ * @returns {Promise<Record<string, unknown>[]>}
+ */
+async function mikroStokIsimAdaylariBul(auth, urunAdi) {
+  const ad = String(urunAdi ?? "").replace(/\s+/g, " ").trim();
+  if (ad.length < 3) return [];
+  const cy =
+    Number.parseInt(String(auth.calismaYili ?? new Date().getFullYear()), 10) ||
+    new Date().getFullYear();
+  const firmaKodu =
+    String(auth.firmaKodu ?? FIRMA_KODU).trim() || FIRMA_KODU;
+
+  if (await stokKartDbAktifMi()) {
+    try {
+      const yerel = await stokKartIsimleBul(firmaKodu, cy, ad);
+      if (yerel.length) return yerel;
+    } catch (e) {
+      console.warn(`[ivmegida][stok-isim] MariaDB: ${e?.message || e}`);
+    }
+  }
+
+  const mikroGovde = {
+    ApiKey: API_KEY,
+    CalismaYili: cy,
+    FirmaKodu: firmaKodu,
+    KullaniciKodu: auth.kullaniciKodu,
+    Sifre: buildPasswordHash(auth.sifre),
+  };
+  const adEsc = sqlNvarcharGuvenli(ad);
+  const sql = [
+    "SELECT TOP 8",
+    "  CAST(sto_Guid AS NVARCHAR(40)) AS sto_Guid,",
+    "  CAST(sto_kod AS NVARCHAR(64)) AS sto_kod,",
+    "  CAST(sto_isim AS NVARCHAR(127)) AS sto_isim,",
+    "  CAST(sto_kisa_ismi AS NVARCHAR(50)) AS sto_kisa_ismi,",
+    "  CAST(sto_birim1_ad AS NVARCHAR(10)) AS sto_birim1_ad,",
+    "  sto_perakende_vergi,",
+    "  sto_toptan_vergi,",
+    "  sto_standartmaliyet,",
+    "  sto_pasif_fl,",
+    "  CAST(sto_anagrup_kod AS NVARCHAR(8)) AS sto_anagrup_kod",
+    "FROM STOKLAR WITH (NOLOCK)",
+    "WHERE ISNULL(sto_iptal, 0) = 0",
+    `  AND (LTRIM(RTRIM(sto_isim)) = N'${adEsc}' OR LTRIM(RTRIM(sto_kisa_ismi)) = N'${adEsc}')`,
+  ].join("\n");
+  try {
+    const { paketGrid, paketJson } = await mikroSqlVeriOkuTwin(mikroGovde, sql);
+    const { rows } = mikroSqlVeriTwinEnIyiSatirlar(paketGrid, paketJson);
+    /** @type {Record<string, unknown>[]} */
+    const out = [];
+    for (const row of rows) {
+      const o = mikroStokListesiSatirOzet(row);
+      if (!String(o.sto_kod ?? "").trim()) continue;
+      out.push(o);
+    }
+    return out;
+  } catch (e) {
+    console.warn(`[ivmegida][stok-isim] STOKLAR: ${e?.message || e}`);
+    return [];
+  }
 }
 
 /**
@@ -4675,6 +4783,24 @@ app.post("/api/stok-kod-ara", async (req, res) => {
       return res.status(400).json({
         basarili: false,
         hata: "Kullanıcı kodu zorunludur.",
+      });
+    }
+    if (body.yalnizIsim === true) {
+      const urunAdi = String(body.urunAdi ?? body.sto_isim ?? "").trim();
+      if (!urunAdi) {
+        return res.status(400).json({
+          basarili: false,
+          hata: "urunAdi zorunludur.",
+        });
+      }
+      const adaylar = await mikroStokIsimAdaylariBul(
+        { kullaniciKodu, sifre, calismaYili: cy, firmaKodu },
+        urunAdi,
+      );
+      return res.json({
+        basarili: true,
+        bulundu: false,
+        adaylar,
       });
     }
     if (!kod) {
@@ -7417,6 +7543,136 @@ app.post("/api/dahili-stok-hareket-duzelt", async (req, res) => {
       basarili: true,
       yanit: data,
       gonderilenSatir: satir,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/**
+ * Mikro DahiliStokHareketGuidSilV2 — faturada eşleşmeyen irsaliye satırını siler.
+ * Gövde: kullaniciKodu, sifre, calismaYili, sth_Guid veya sth_Guids[] (en fazla 40).
+ * @see https://apidocs.mikro.com.tr/apis/stok/paths/~1api~1apimethods~1dahilistokhareketguidsilv2/post
+ */
+app.post("/api/dahili-stok-hareket-guid-sil", async (req, res) => {
+  try {
+    if (!API_DAHILI_STOK_HAREKET_GUID_SIL_URL) {
+      return res.status(503).json({
+        basarili: false,
+        hata:
+          "Guid sil API adresi yok: API_DAHILI_STOK_HAREKET_GUID_SIL_URL veya geçerli API_IRSALIYE tabanı gerekli.",
+      });
+    }
+
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const sifre = body.sifre ?? "";
+    const cy = Number.parseInt(String(body.calismaYili), 10) || 2026;
+    const firmaKodu =
+      String(body.firmaKodu ?? body.FirmaKodu ?? FIRMA_KODU).trim() ||
+      FIRMA_KODU;
+
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "kullaniciKodu zorunludur.",
+      });
+    }
+
+    const hamListe = Array.isArray(body.sth_Guids)
+      ? body.sth_Guids
+      : body.sth_Guid != null
+        ? [body.sth_Guid]
+        : [];
+    /** @type {string[]} */
+    const guids = [];
+    const seen = new Set();
+    for (const raw of hamListe) {
+      const g = guidStringTemizleVeDogrula(raw);
+      if (!g || seen.has(g)) continue;
+      seen.add(g);
+      guids.push(g);
+    }
+
+    if (guids.length === 0) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "En az bir geçerli sth_Guid gerekli (sth_Guid veya sth_Guids).",
+      });
+    }
+    if (guids.length > 40) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "En fazla 40 sth_Guid tek istekte silinebilir.",
+      });
+    }
+
+    const mikro = {
+      ApiKey: API_KEY || "",
+      CalismaYili: cy,
+      FirmaKodu: firmaKodu,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: buildPasswordHash(sifre),
+      evraklar: [
+        {
+          satirlar: guids.map((sth_Guid) => ({ sth_Guid })),
+        },
+      ],
+    };
+
+    console.log(
+      "[ivmegida][dahili-stok-hareket-guid-sil] → Mikro",
+      API_DAHILI_STOK_HAREKET_GUID_SIL_URL,
+      guids.length,
+      "guid",
+    );
+
+    const upstream = await fetch(API_DAHILI_STOK_HAREKET_GUID_SIL_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, */*",
+      },
+      body: JSON.stringify({ Mikro: mikro }),
+    });
+
+    const text = await upstream.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({
+        basarili: false,
+        hata: "DahiliStokHareketGuidSilV2 isteği başarısız (HTTP).",
+        yanit: data,
+        sth_Guids: guids,
+      });
+    }
+
+    if (!mikroSatirBasarili(data)) {
+      return res.status(200).json({
+        basarili: false,
+        hata:
+          data?.result?.[0]?.ErrorMessage ||
+          "DahiliStokHareketGuidSilV2 reddedildi.",
+        yanit: data,
+        sth_Guids: guids,
+      });
+    }
+
+    return res.json({
+      basarili: true,
+      silinenAdet: guids.length,
+      sth_Guids: guids,
+      yanit: data,
     });
   } catch (err) {
     console.error(err);

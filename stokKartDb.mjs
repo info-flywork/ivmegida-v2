@@ -3,6 +3,7 @@
  * .env: MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD, MARIADB_DATABASE
  */
 import mysql from "mysql2/promise";
+import { stokKoduEslestirmeVaryantlari } from "./stokKartEngel.mjs";
 
 /** @type {import("mysql2/promise").Pool | null} */
 let pool = null;
@@ -207,8 +208,51 @@ export async function stokKartKodVeyaBarkodBul(
 ) {
   const ham = String(kodVeyaBarkod ?? "").trim();
   if (!ham) return null;
+  const varyantlar = [...stokKoduEslestirmeVaryantlari(ham)];
+  if (!varyantlar.length) return null;
   const p = poolAl();
   if (!p) return null;
+  await stokKartDbSemasiniOlustur();
+  const fk = String(firmaKodu ?? "").trim();
+  const cy = Number(calismaYili) || new Date().getFullYear();
+  const ph = varyantlar.map(() => "?").join(", ");
+  const [rows] = await p.query(
+    `SELECT sto_kod, sto_guid, sto_isim, sto_kisa_ismi, sto_birim1_ad, bar_kodu,
+            sto_perakende_vergi, sto_toptan_vergi, sto_standartmaliyet, sto_pasif_fl, sto_anagrup_kod
+     FROM stok_kartlari
+     WHERE firma_kodu = ? AND calisma_yili = ?
+       AND (
+         UPPER(sto_kod) IN (${ph})
+         OR UPPER(IFNULL(bar_kodu, '')) IN (${ph})
+       )
+     LIMIT 8`,
+    [fk, cy, ...varyantlar, ...varyantlar],
+  );
+  const liste = /** @type {Record<string, unknown>[]} */ (rows);
+  if (!liste.length) return null;
+  const istenen = new Set(varyantlar);
+  const exactKod = liste.find((r) =>
+    istenen.has(String(r.sto_kod ?? "").trim().toLocaleUpperCase("tr-TR")),
+  );
+  const exactHam = liste.find(
+    (r) => String(r.sto_kod ?? "").trim().toLocaleUpperCase("tr-TR") ===
+      ham.toLocaleUpperCase("tr-TR"),
+  );
+  return stokKartSatirOzetMap(exactHam || exactKod || liste[0]);
+}
+
+/**
+ * Ürün adı birebir (boşluklar sade) uyan kartlar. Yeni kart açmadan önce seçim listesi.
+ * @param {string} firmaKodu
+ * @param {number} calismaYili
+ * @param {string} urunAdi
+ * @returns {Promise<Record<string, unknown>[]>}
+ */
+export async function stokKartIsimleBul(firmaKodu, calismaYili, urunAdi) {
+  const ad = String(urunAdi ?? "").replace(/\s+/g, " ").trim();
+  if (ad.length < 3) return [];
+  const p = poolAl();
+  if (!p) return [];
   await stokKartDbSemasiniOlustur();
   const fk = String(firmaKodu ?? "").trim();
   const cy = Number(calismaYili) || new Date().getFullYear();
@@ -217,14 +261,16 @@ export async function stokKartKodVeyaBarkodBul(
             sto_perakende_vergi, sto_toptan_vergi, sto_standartmaliyet, sto_pasif_fl, sto_anagrup_kod
      FROM stok_kartlari
      WHERE firma_kodu = ? AND calisma_yili = ?
-       AND (sto_kod = ? OR bar_kodu = ?)
-     LIMIT 5`,
-    [fk, cy, ham, ham],
+       AND (
+         UPPER(TRIM(sto_isim)) = UPPER(?)
+         OR UPPER(TRIM(IFNULL(sto_kisa_ismi, ''))) = UPPER(?)
+       )
+     LIMIT 8`,
+    [fk, cy, ad, ad],
   );
-  const liste = /** @type {Record<string, unknown>[]} */ (rows);
-  if (!liste.length) return null;
-  const exactKod = liste.find((r) => String(r.sto_kod ?? "").trim() === ham);
-  return stokKartSatirOzetMap(exactKod || liste[0]);
+  return /** @type {Record<string, unknown>[]} */ (rows).map((row) =>
+    stokKartSatirOzetMap(row),
+  );
 }
 
 /**
