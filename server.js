@@ -663,6 +663,14 @@ function mikroJumpFiltreSinyalDizini() {
  * @param {string} gorevId
  * @param {{ gibIlkTarih?: string, gibSonTarih?: string, faturaBelgeNo?: string }} gorev
  */
+/** Mikro Jump / belge no — harfler büyük (ES12026000002729). */
+function mikroFaturaBelgeNoBuyukHarf(no) {
+  return String(no ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+}
+
 function mikroJumpFiltreSinyaliYaz(gorevId, gorev) {
   const id = String(gorevId ?? "").trim();
   if (!id) return false;
@@ -674,7 +682,7 @@ function mikroJumpFiltreSinyaliYaz(gorevId, gorev) {
     JSON.stringify({
       gibIlkTarih: String(gorev.gibIlkTarih ?? "").trim(),
       gibSonTarih: String(gorev.gibSonTarih ?? "").trim(),
-      faturaBelgeNo: String(gorev.faturaBelgeNo ?? "").trim(),
+      faturaBelgeNo: mikroFaturaBelgeNoBuyukHarf(gorev.faturaBelgeNo),
       hazir: true,
       zaman: new Date().toISOString(),
     }),
@@ -746,7 +754,7 @@ function mikroJumpTopluBaglamaGoreviYaz(gorevId, faturalar) {
     .map((f) => ({
       gibIlkTarih: String(f?.gibIlkTarih ?? "").trim(),
       gibSonTarih: String(f?.gibSonTarih ?? "").trim(),
-      faturaBelgeNo: String(f?.faturaBelgeNo ?? "").trim(),
+      faturaBelgeNo: mikroFaturaBelgeNoBuyukHarf(f?.faturaBelgeNo),
     }))
     .filter((f) => f.gibIlkTarih && f.gibSonTarih && f.faturaBelgeNo);
   if (!liste.length) return false;
@@ -828,18 +836,27 @@ function mikroJumpAkisiniBaslat(gorev = {}) {
     } else {
       const gibIlk = String(gorev.gibIlkTarih ?? "").trim();
       const gibSon = String(gorev.gibSonTarih ?? "").trim();
-      const faturaNo = String(gorev.faturaBelgeNo ?? "").trim();
+      const faturaNo = mikroFaturaBelgeNoBuyukHarf(gorev.faturaBelgeNo);
       if (gibIlk) args.push("--gib-ilk", gibIlk);
       if (gibSon) args.push("--gib-son", gibSon);
       if (faturaNo) args.push("--fatura-no", faturaNo);
     }
 
+    const logDir = mikroJumpFiltreSinyalDizini();
+    fs.mkdirSync(logDir, { recursive: true });
+    const logDosya = path.join(logDir, "jump-console.log");
+    const logFd = fs.openSync(logDosya, "a");
+    fs.writeSync(
+      logFd,
+      `\n===== jump start ${new Date().toISOString()} pid=? args=${args.slice(1).join(" ")} =====\n`,
+    );
     const child = spawn(process.execPath, args, {
       cwd: __dirname,
       detached: true,
       windowsHide: true,
-      stdio: "ignore",
+      stdio: ["ignore", logFd, logFd],
     });
+    fs.writeSync(logFd, `===== jump pid=${String(child.pid ?? "?")} =====\n`);
     child.unref();
     return { baslatildi: true, pid: child.pid, gorevId: gorevId || undefined };
   } catch (err) {
@@ -8247,9 +8264,9 @@ app.post("/api/mikro-jump-toplu-baglama", (req, res) => {
       .map((f) => ({
         gibIlkTarih: String(f?.gibIlkTarih ?? f?.gibTarihIlk ?? "").trim(),
         gibSonTarih: String(f?.gibSonTarih ?? f?.gibTarihSon ?? "").trim(),
-        faturaBelgeNo: String(
+        faturaBelgeNo: mikroFaturaBelgeNoBuyukHarf(
           f?.faturaBelgeNo ?? f?.faturaNo ?? f?.belgeNo ?? "",
-        ).trim(),
+        ),
       }))
       .filter((f) => f.gibIlkTarih && f.gibSonTarih && f.faturaBelgeNo);
 
@@ -8421,9 +8438,9 @@ app.post("/api/irsaliyeden-fatura-olustur", async (req, res) => {
       process.env.IRSALIYEDEN_FATURA_KAPAYAN_CARI ??
       ALIM_SATIM_CARI_KOD,
     ).trim();
-    const belNo = String(
+    const belNo = mikroFaturaBelgeNoBuyukHarf(
       body.faturaBelgeNo ?? body.Fatura_Belge_No ?? "",
-    ).trim();
+    );
     const gibEvrakCoz = gibFaturaNoEvrakKimligiCoz(belNo);
     const serVars = String(
       body.faturaEvraknoSeri ??

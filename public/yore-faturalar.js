@@ -1672,13 +1672,25 @@ function jumpBaglamaSonListeOku() {
       .map((f) => ({
         gibIlkTarih: String(f?.gibIlkTarih ?? "").trim(),
         gibSonTarih: String(f?.gibSonTarih ?? "").trim(),
-        faturaBelgeNo: String(f?.faturaBelgeNo ?? "").trim(),
+        faturaBelgeNo: mikroFaturaBelgeNoBuyukHarf(f?.faturaBelgeNo),
         cariUnvan: String(f?.cariUnvan ?? "").trim(),
       }))
       .filter((f) => f.gibIlkTarih && f.gibSonTarih && f.faturaBelgeNo);
   } catch {
     return [];
   }
+}
+
+/**
+ * Mikro’da fatura belge no harfleri büyük olmalı (örn. ES12026000002729).
+ * @param {unknown} no
+ * @returns {string}
+ */
+function mikroFaturaBelgeNoBuyukHarf(no) {
+  return String(no ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
 }
 
 /**
@@ -1689,7 +1701,7 @@ function jumpBaglamaSonListeKaydet(faturalar) {
     .map((f) => ({
       gibIlkTarih: String(f?.gibIlkTarih ?? "").trim(),
       gibSonTarih: String(f?.gibSonTarih ?? "").trim(),
-      faturaBelgeNo: String(f?.faturaBelgeNo ?? "").trim(),
+      faturaBelgeNo: mikroFaturaBelgeNoBuyukHarf(f?.faturaBelgeNo),
       cariUnvan: String(f?.cariUnvan ?? "").trim(),
     }))
     .filter((f) => f.gibIlkTarih && f.gibSonTarih && f.faturaBelgeNo);
@@ -4797,7 +4809,7 @@ async function topluFaturaKabulAkisi(guidListe) {
     });
     sonucMap.set(uid, son);
     if (son?.basarili) {
-      const belgeNo = String(son.eFaturaID ?? "").trim();
+      const belgeNo = mikroFaturaBelgeNoBuyukHarf(son.eFaturaID);
       if (
         belgeNo &&
         belgeNo !== "—" &&
@@ -7136,7 +7148,7 @@ function alimSatimEvragiSatirKurgula(guid) {
     satir: {
       cha_tarihi,
       cha_subeno,
-      gibFaturaNo: eFaturaID,
+      gibFaturaNo: gibEvrak.gibNo || mikroFaturaBelgeNoBuyukHarf(eFaturaID),
       cha_evrakno_seri: gibEvrak.seri,
       cha_evrakno_sira: gibEvrak.sira,
       /* cha_projekodu / cha_srmrkkodu: köprü sunucuda mağaza→Mikro listeleri ile doldurulur */
@@ -11684,7 +11696,7 @@ async function irsaliyedenFaturaTekBelge(uid, irliste, ctx) {
     irsaliyeNos: irliste,
     kapayanHesapKodu: MIKRO_KAPAYAN_CARI_KOD,
     issueDateIso,
-    faturaBelgeNo: belgeNo,
+    faturaBelgeNo: mikroFaturaBelgeNoBuyukHarf(belgeNo),
     topluKabulAkisi: !!topluKabulAkisi,
     ...(stokOnKontrolMuafKodlar.length
       ? { stokOnKontrolMuafKodlar }

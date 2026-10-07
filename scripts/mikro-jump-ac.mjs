@@ -31,6 +31,7 @@
 
 import { execSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -44,6 +45,9 @@ import dotenv from "dotenv";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, "..", ".env") });
+
+/** Haberler popup debug log (stdio ignore olduğu için dosyaya da yazılır). */
+const HABERLER_LOG_DOSYA = join(__dirname, "..", "tmp", "mikro-jump", "haberler-debug.log");
 
 const VARSAYILAN = {
   processName: "MikroJump",
@@ -84,7 +88,7 @@ const PS_WIN_FOCUS_ENSURE = `if (-not ('IvmeWinFocus' -as [type])) { ${PS_WIN_FO
 
 /** Win32 keybd_event ile Alt+E / Alt+B / Sağ Ok / Enter (SendKeys çakışmalarını azaltır). */
 const PS_KEYS_ALT_E_TYPE =
-  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; private static void AltTus(byte vk) { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void AltE() { AltTus(0x45); } public static void AltB() { AltTus(0x42); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } public static void EscTus() { keybd_event(0x1B, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x1B, 0, KEYUP, UIntPtr.Zero); } public static void RakamTus(char ch) { byte vk = (byte)ch; keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); } }'";
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; private static void AltTus(byte vk) { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void AltE() { AltTus(0x45); } public static void AltB() { AltTus(0x42); } public static void AltF4() { AltTus(0x73); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } public static void EscTus() { keybd_event(0x1B, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x1B, 0, KEYUP, UIntPtr.Zero); } public static void RakamTus(char ch) { byte vk = (byte)ch; keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); } }'";
 
 const PS_KEYS_ALT_E_ENSURE = `if (-not ('IvmeKeys' -as [type])) { ${PS_KEYS_ALT_E_TYPE} }`;
 
@@ -93,6 +97,180 @@ const PS_MOUSE_SOL_TIK_TYPE =
   "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeMouse { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect); [DllImport(\"user32.dll\")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X, int Y); [DllImport(\"user32.dll\")] public static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo); public const int LEFTDOWN = 0x0002; public const int LEFTUP = 0x0004; public static void SolTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(100); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void CiftTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(120); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); System.Threading.Thread.Sleep(180); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void SecVeCiftTik(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(120); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); System.Threading.Thread.Sleep(200); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); System.Threading.Thread.Sleep(180); mouse_event(LEFTDOWN, 0, 0, 0, 0); mouse_event(LEFTUP, 0, 0, 0, 0); } public static void ClientOrtasinaTikla(IntPtr h) { RECT r; GetClientRect(h, out r); var pt = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 }; ClientToScreen(h, ref pt); SolTik(pt.X, pt.Y); } public static void EkrandaSolTik(int x, int y) { SolTik(x, y); } public static void EkrandaCiftTik(int x, int y) { CiftTik(x, y); } public static void EkrandaSecVeCiftTik(int x, int y) { SecVeCiftTik(x, y); } }'";
 
 const PS_MOUSE_SOL_TIK_ENSURE = `if (-not ('IvmeMouse' -as [type])) { ${PS_MOUSE_SOL_TIK_TYPE} }`;
+
+/** Win32 EnumWindows — başlığında «haberler» geçen görünür pencere (popup HWND). */
+const PS_ENUM_HABER_TYPE =
+  "Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class IvmeEnumHaber { public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam); [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid); [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder s, int n); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r); public static IntPtr Bul(int[] pids) { IntPtr found = IntPtr.Zero; EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; uint pid; GetWindowThreadProcessId(h, out pid); bool ok=false; for (int i=0;i<pids.Length;i++) if (pids[i]==(int)pid){ok=true;break;} if (!ok) return true; var sb=new StringBuilder(512); GetWindowText(h,sb,512); var t=sb.ToString().ToLowerInvariant(); if (t.IndexOf(\"haberler\")>=0 || (t.IndexOf(\"mikro\")>=0 && t.IndexOf(\"haber\")>=0)) { found=h; return false; } return true; }, IntPtr.Zero); return found; } public static string Merkez(IntPtr h) { RECT r; if (!GetWindowRect(h, out r)) return \"\"; if ((r.Right-r.Left)<40 || (r.Bottom-r.Top)<40) return \"\"; return ((r.Left+r.Right)/2).ToString() + \",\" + ((r.Top+r.Bottom)/2).ToString(); } }'";
+
+const PS_ENUM_HABER_ENSURE = `if (-not ('IvmeEnumHaber' -as [type])) { ${PS_ENUM_HABER_TYPE} }`;
+
+/**
+ * Haberler popup tanı: Win32 pencereler + Enum HWND + UIA eşleşmeler.
+ * Tek satır JSON yazar: HABER_JSON|{...}
+ */
+const PS_HABER_TANI = [
+  "Add-Type -AssemblyName UIAutomationClient",
+  "Add-Type -AssemblyName UIAutomationTypes",
+  "$yontem = 'yok'",
+  "$hwndStr = '0'",
+  "$baslik = ''",
+  "$merkez = ''",
+  "$uiaListe = New-Object System.Collections.Generic.List[string]",
+  "$winListe = New-Object System.Collections.Generic.List[string]",
+  "foreach ($pp in $procs) {",
+  "  $t = [string]$pp.MainWindowTitle",
+  "  $mh = [int64]$pp.MainWindowHandle",
+  "  $winListe.Add(('pid=' + $pp.Id + ' hwnd=' + $mh + ' title=' + ($t -replace '[\\|\\r\\n]', ' ')))",
+  "}",
+  "$h = [IvmeEnumHaber]::Bul($pids)",
+  "if ($h -ne [IntPtr]::Zero) {",
+  "  $yontem = 'enum_hwnd'",
+  "  $hwndStr = [string]([int64]$h)",
+  "  $sb = New-Object System.Text.StringBuilder 512",
+  "  [void][IvmeEnumHaber]::GetWindowText($h, $sb, 512)",
+  "  $baslik = $sb.ToString()",
+  "  $merkez = [IvmeEnumHaber]::Merkez($h)",
+  "}",
+  "$root = [System.Windows.Automation.AutomationElement]::RootElement",
+  "$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+  "for ($i = 0; $i -lt $wins.Count; $i++) {",
+  "  $w = $wins.Item($i)",
+  "  if (-not $pidSet.ContainsKey([string]$w.Current.ProcessId)) { continue }",
+  "  $bn = [string]$w.Current.Name",
+  "  $bnL = $bn.ToLowerInvariant()",
+  "  try { $wh = [int64]$w.Current.NativeWindowHandle } catch { $wh = 0 }",
+  "  if ($bnL.Contains('haberler') -or ($bnL.Contains('mikro') -and $bnL.Contains('haber'))) {",
+  "    $uiaListe.Add(('top name=' + ($bn -replace '[\\|\\r\\n]', ' ') + ' hwnd=' + $wh))",
+  "    if ($yontem -eq 'yok' -and $wh -ne 0) { $yontem = 'uia_top_hwnd'; $hwndStr = [string]$wh; $baslik = $bn; $h = [IntPtr]$wh; $merkez = [IvmeEnumHaber]::Merkez($h) }",
+  "  }",
+  "  $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+  "  $ust = [Math]::Min($nodes.Count, 500)",
+  "  for ($j = 0; $j -lt $ust; $j++) {",
+  "    $nd = $nodes.Item($j)",
+  "    $nm = [string]$nd.Current.Name",
+  "    if (-not $nm) { continue }",
+  "    $nmL = $nm.ToLowerInvariant()",
+  "    $eslesen = $nmL.Contains('haberler') -or ($nmL.Contains('mikro') -and $nmL.Contains('haber')) -or $nmL.Contains('haberleri guncelle') -or $nmL.Contains('haberleri güncelle')",
+  "    if (-not $eslesen) { continue }",
+  "    try { $nh = [int64]$nd.Current.NativeWindowHandle } catch { $nh = 0 }",
+  "    $rect = $nd.Current.BoundingRectangle",
+  "    $rx = [int]$rect.X; $ry = [int]$rect.Y; $rw = [int]$rect.Width; $rh = [int]$rect.Height",
+  "    $uiaListe.Add(('desc name=' + ($nm -replace '[\\|\\r\\n]', ' ') + ' hwnd=' + $nh + ' rect=' + $rx + ',' + $ry + ',' + $rw + 'x' + $rh))",
+  "    $guncelle = $nmL.Contains('guncelle') -or $nmL.Contains('güncelle')",
+  "    if ($yontem -eq 'yok' -and -not $guncelle) {",
+  "      if ($nh -ne 0) { $yontem = 'uia_desc_hwnd'; $hwndStr = [string]$nh; $baslik = $nm; $h = [IntPtr]$nh; $merkez = [IvmeEnumHaber]::Merkez($h) }",
+  "      elseif ($rw -gt 20 -and $rh -gt 20) { $yontem = 'uia_desc_rect'; $baslik = $nm; $merkez = ([int]($rx + $rw/2)).ToString() + ',' + ([int]($ry + $rh/2)).ToString() }",
+  "    }",
+  "  }",
+  "}",
+  "$varMi = if ($yontem -ne 'yok') { '1' } else { '0' }",
+  "$procCsv = ($winListe -join ' || ')",
+  "$uiaCsv = ($uiaListe -join ' || ')",
+  "Write-Output ('HABER_JSON|var=' + $varMi + '|yontem=' + $yontem + '|hwnd=' + $hwndStr + '|baslik=' + ($baslik -replace '[\\|\\r\\n]', ' ') + '|merkez=' + $merkez + '|procSayisi=' + $procs.Count + '|pencereler=' + $procCsv + '|uia=' + $uiaCsv)",
+].join("; ");
+
+/** @param {string} msg */
+function haberLog(msg) {
+  const satir = `[mikro-jump-ac][haberler] ${msg}`;
+  console.log(satir);
+  try {
+    mkdirSync(dirname(HABERLER_LOG_DOSYA), { recursive: true });
+    appendFileSync(
+      HABERLER_LOG_DOSYA,
+      `${new Date().toISOString()} ${satir}\n`,
+      "utf8",
+    );
+  } catch {
+    /* log dosyası yazılamazsa sessiz geç */
+  }
+}
+
+/**
+ * PowerShell HABER_JSON satırını parse et.
+ * @param {string} cikti
+ */
+function haberJsonParse(cikti) {
+  const ham = String(cikti ?? "").trim();
+  const satir =
+    ham
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .reverse()
+      .find((s) => s.startsWith("HABER_JSON|")) || "";
+  /** @type {Record<string, string>} */
+  const o = {
+    var: "0",
+    yontem: "yok",
+    hwnd: "0",
+    baslik: "",
+    merkez: "",
+    procSayisi: "0",
+    pencereler: "",
+    uia: "",
+    ham,
+  };
+  if (!satir) return o;
+  for (const parca of satir.slice("HABER_JSON|".length).split("|")) {
+    const ix = parca.indexOf("=");
+    if (ix < 0) continue;
+    o[parca.slice(0, ix)] = parca.slice(ix + 1);
+  }
+  return o;
+}
+
+/**
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [asama]
+ */
+function mikroJumpHaberlerPopupTani(cfg, asama = "") {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  const etiket = asama ? ` (${asama})` : "";
+  try {
+    const cikti = powershellCalistir(
+      [
+        PS_ENUM_HABER_ENSURE,
+        `$procs = @(Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue)`,
+        "if (-not $procs -or $procs.Count -lt 1) { Write-Output 'HABER_JSON|var=0|yontem=yok|hwnd=0|baslik=|merkez=|procSayisi=0|pencereler=(process yok)|uia='; exit }",
+        "$pids = @($procs | ForEach-Object { [int]$_.Id })",
+        "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+        "$h = [IntPtr]::Zero",
+        PS_HABER_TANI,
+      ].join("; "),
+    );
+    const t = haberJsonParse(cikti);
+    haberLog(`tanı${etiket}: var=${t.var} yöntem=${t.yontem} hwnd=${t.hwnd}`);
+    haberLog(`  başlık: ${t.baslik || "(boş)"}`);
+    haberLog(`  merkez: ${t.merkez || "(yok)"}`);
+    haberLog(`  process sayısı: ${t.procSayisi}`);
+    if (t.pencereler) {
+      for (const w of t.pencereler.split(" || ").filter(Boolean)) {
+        haberLog(`  pencere: ${w}`);
+      }
+    }
+    if (t.uia) {
+      for (const u of t.uia.split(" || ").filter(Boolean)) {
+        haberLog(`  uia: ${u}`);
+      }
+    } else {
+      haberLog("  uia: (eşleşme yok)");
+    }
+    return t;
+  } catch (e) {
+    haberLog(`tanı${etiket} HATA: ${e?.message || e}`);
+    return {
+      var: "0",
+      yontem: "hata",
+      hwnd: "0",
+      baslik: "",
+      merkez: "",
+      procSayisi: "0",
+      pencereler: "",
+      uia: "",
+      ham: String(e?.message || e),
+    };
+  }
+}
 
 /** En iyi Mikro penceresini seç (handle var, başlığı uzun olanı tercih et). */
 const PS_EN_IYI_PENCERE =
@@ -293,13 +471,25 @@ function argAllValues(name) {
 }
 
 /**
+ * Mikro’da fatura belge no harfleri büyük olmalı (örn. ES12026000002729).
+ * @param {unknown} no
+ * @returns {string}
+ */
+export function mikroJumpFaturaBelgeNoNormalize(no) {
+  return String(no ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+}
+
+/**
  * Fatura kabulünden gelen Jump görevi (CLI: --gib-ilk --gib-son --fatura-no).
  * @returns {{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string } | null}
  */
 export function mikroJumpGorevArgvOku() {
   const gibIlkTarih = argVal("gib-ilk");
   const gibSonTarih = argVal("gib-son");
-  const faturaBelgeNo = argVal("fatura-no");
+  const faturaBelgeNo = mikroJumpFaturaBelgeNoNormalize(argVal("fatura-no"));
   if (!gibIlkTarih && !gibSonTarih && !faturaBelgeNo) return null;
   return { gibIlkTarih, gibSonTarih, faturaBelgeNo };
 }
@@ -346,7 +536,7 @@ export function mikroJumpTopluDenemeListeOku() {
   return belgeler.map((faturaBelgeNo) => ({
     gibIlkTarih,
     gibSonTarih,
-    faturaBelgeNo,
+    faturaBelgeNo: mikroJumpFaturaBelgeNoNormalize(faturaBelgeNo),
   }));
 }
 
@@ -382,7 +572,7 @@ function mikroJumpTopluBaglamaListeOku(gorevId) {
       .map((f) => ({
         gibIlkTarih: String(f?.gibIlkTarih ?? "").trim(),
         gibSonTarih: String(f?.gibSonTarih ?? "").trim(),
-        faturaBelgeNo: String(f?.faturaBelgeNo ?? "").trim(),
+        faturaBelgeNo: mikroJumpFaturaBelgeNoNormalize(f?.faturaBelgeNo),
       }))
       .filter((f) => f.gibIlkTarih && f.gibSonTarih && f.faturaBelgeNo);
   } catch {
@@ -419,7 +609,7 @@ async function mikroJumpFiltreSinyaliBekle(cfg, gorevId) {
         const gorev = {
           gibIlkTarih: String(veri?.gibIlkTarih ?? "").trim(),
           gibSonTarih: String(veri?.gibSonTarih ?? "").trim(),
-          faturaBelgeNo: String(veri?.faturaBelgeNo ?? "").trim(),
+          faturaBelgeNo: mikroJumpFaturaBelgeNoNormalize(veri?.faturaBelgeNo),
         };
         if (!gorev.gibIlkTarih || !gorev.gibSonTarih || !gorev.faturaBelgeNo) {
           return { ok: false, hata: "sinyal_eksik" };
@@ -740,9 +930,9 @@ function mikroJumpHedefUiMetinAl(cfg) {
  * @param {string} faturaNo
  */
 function mikroJumpFaturaListedeGorunurMu(cfg, faturaNo) {
-  const no = String(faturaNo ?? "").trim();
+  const no = mikroJumpFaturaBelgeNoNormalize(faturaNo);
   if (!no) return false;
-  const metin = mikroJumpHedefUiMetinAl(cfg);
+  const metin = String(mikroJumpHedefUiMetinAl(cfg) || "").toUpperCase();
   return metin.includes(no);
 }
 
@@ -1403,7 +1593,7 @@ export async function mikroJumpHedefGridSatiraGit(cfg, gibId) {
 async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev, secenekler = {}) {
   const ilkTus = mikroJumpTarihTusDizisi(gorev?.gibIlkTarih ?? "");
   const sonTus = mikroJumpTarihTusDizisi(gorev?.gibSonTarih ?? "");
-  const faturaNo = String(gorev?.faturaBelgeNo ?? "").trim();
+  const faturaNo = mikroJumpFaturaBelgeNoNormalize(gorev?.faturaBelgeNo);
   if (!ilkTus || !sonTus || !faturaNo) {
     return {
       durum: "hata",
@@ -2661,6 +2851,215 @@ export function mikroJumpGizlilikBanneriVarsaKapat(cfg, etiket = "") {
 }
 
 /**
+ * «Mikro'dan haberler..» popup'ı açık mı? (Win32 başlık + UIA yedek)
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [asama] log etiketi
+ * @returns {boolean}
+ */
+export function mikroJumpHaberlerPopupVarMi(cfg, asama = "") {
+  const t = mikroJumpHaberlerPopupTani(cfg, asama || "varMi");
+  return t.var === "1";
+}
+
+/**
+ * Haberler popup: tanı → odak → ortasına tık → Alt+F4 / Esc (her adım loglanır).
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @returns {Promise<"KAPATILDI"|"YOK"|"HATA">}
+ */
+export async function mikroJumpHaberlerPopupunuKapat(cfg) {
+  const adEsc = cfg.processName.replace(/'/g, "''");
+  haberLog("—— kapatma başlıyor ——");
+  const once = mikroJumpHaberlerPopupTani(cfg, "kapat-öncesi");
+  if (once.var !== "1") {
+    haberLog("sonuç: YOK (popup yok)");
+    return "YOK";
+  }
+
+  /**
+   * @param {'AltF4'|'Esc'} tus
+   * @param {string} denemeAdi
+   */
+  function kapatBetigi(tus, denemeAdi) {
+    return [
+      "$ErrorActionPreference = 'Stop'",
+      PS_ENUM_HABER_ENSURE,
+      PS_WIN_FOCUS_ENSURE,
+      PS_KEYS_ALT_E_ENSURE,
+      PS_MOUSE_SOL_TIK_ENSURE,
+      "Add-Type -AssemblyName System.Windows.Forms",
+      "Add-Type -AssemblyName UIAutomationClient",
+      "Add-Type -AssemblyName UIAutomationTypes",
+      `$procs = @(Get-Process -Name '${adEsc}' -ErrorAction SilentlyContinue)`,
+      "if (-not $procs -or $procs.Count -lt 1) { Write-Output 'KAPAT_LOG|durum=YOK|neden=process_yok'; exit }",
+      "$pids = @($procs | ForEach-Object { [int]$_.Id })",
+      "$pidSet = @{}; foreach ($pp in $procs) { $pidSet[[string]$pp.Id] = $true }",
+      "$h = [IntPtr]::Zero",
+      "$yontem = 'yok'",
+      "$baslik = ''",
+      "$cx = 0; $cy = 0",
+      "$h = [IvmeEnumHaber]::Bul($pids)",
+      "if ($h -ne [IntPtr]::Zero) {",
+      "  $yontem = 'enum_hwnd'",
+      "  $sb = New-Object System.Text.StringBuilder 512",
+      "  [void][IvmeEnumHaber]::GetWindowText($h, $sb, 512)",
+      "  $baslik = $sb.ToString()",
+      "  $merkez = [IvmeEnumHaber]::Merkez($h)",
+      "  if ($merkez -and $merkez.Contains(',')) { $par=$merkez.Split(','); $cx=[int]$par[0]; $cy=[int]$par[1] }",
+      "}",
+      "if ($h -eq [IntPtr]::Zero) {",
+      "  $root = [System.Windows.Automation.AutomationElement]::RootElement",
+      "  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)",
+      "  for ($i = 0; $i -lt $wins.Count -and $yontem -eq 'yok'; $i++) {",
+      "    $w = $wins.Item($i)",
+      "    if (-not $pidSet.ContainsKey([string]$w.Current.ProcessId)) { continue }",
+      "    $bn = ([string]$w.Current.Name).ToLowerInvariant()",
+      "    try { $wh = [int64]$w.Current.NativeWindowHandle } catch { $wh = 0 }",
+      "    if (($bn.Contains('haberler') -or ($bn.Contains('mikro') -and $bn.Contains('haber'))) -and $wh -ne 0) {",
+      "      $h = [IntPtr]$wh; $yontem = 'uia_top_hwnd'; $baslik = [string]$w.Current.Name",
+      "      $merkez = [IvmeEnumHaber]::Merkez($h)",
+      "      if ($merkez -and $merkez.Contains(',')) { $par=$merkez.Split(','); $cx=[int]$par[0]; $cy=[int]$par[1] }",
+      "      break",
+      "    }",
+      "    $nodes = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)",
+      "    $ust = [Math]::Min($nodes.Count, 500)",
+      "    for ($j = 0; $j -lt $ust; $j++) {",
+      "      $nd = $nodes.Item($j)",
+      "      $nm = [string]$nd.Current.Name",
+      "      if (-not $nm) { continue }",
+      "      $nmL = $nm.ToLowerInvariant()",
+      "      if ($nmL.Contains('guncelle') -or $nmL.Contains('güncelle')) { continue }",
+      "      if (-not ($nmL.Contains('haberler') -or ($nmL.Contains('mikro') -and $nmL.Contains('haber')))) { continue }",
+      "      $baslik = $nm",
+      "      try { $nh = [int64]$nd.Current.NativeWindowHandle } catch { $nh = 0 }",
+      "      $rect = $nd.Current.BoundingRectangle",
+      "      if ($nh -ne 0) {",
+      "        $h = [IntPtr]$nh; $yontem = 'uia_desc_hwnd'",
+      "        $merkez = [IvmeEnumHaber]::Merkez($h)",
+      "        if ($merkez -and $merkez.Contains(',')) { $par=$merkez.Split(','); $cx=[int]$par[0]; $cy=[int]$par[1] }",
+      "      } elseif ($rect.Width -gt 20 -and $rect.Height -gt 20) {",
+      "        $yontem = 'uia_desc_rect'",
+      "        $cx = [int]($rect.X + $rect.Width / 2)",
+      "        $cy = [int]($rect.Y + $rect.Height / 2)",
+      "      }",
+      "      break",
+      "    }",
+      "  }",
+      "}",
+      "if ($yontem -eq 'yok') {",
+      "  $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds",
+      "  $cx = [int]($scr.X + $scr.Width / 2)",
+      "  $cy = [int]($scr.Y + $scr.Height / 2)",
+      "  $yontem = 'ekran_ortasi_yedek'",
+      "}",
+      "if ($cx -eq 0 -and $cy -eq 0) {",
+      "  $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds",
+      "  $cx = [int]($scr.X + $scr.Width / 2)",
+      "  $cy = [int]($scr.Y + $scr.Height / 2)",
+      "}",
+      "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h); Start-Sleep -Milliseconds 280 }",
+      "[IvmeMouse]::EkrandaSolTik($cx, $cy)",
+      "Start-Sleep -Milliseconds 200",
+      "if ($h -ne [IntPtr]::Zero) { [IvmeWinFocus]::Odakla($h); Start-Sleep -Milliseconds 120 }",
+      tus === "Esc" ? "[IvmeKeys]::EscTus()" : "[IvmeKeys]::AltF4()",
+      "Start-Sleep -Milliseconds 550",
+      `Write-Output ('KAPAT_LOG|durum=OK|deneme=${denemeAdi}|tus=${tus}|yontem=' + $yontem + '|hwnd=' + [string]([int64]$h) + '|baslik=' + ($baslik -replace '[\\|\\r\\n]', ' ') + '|tik=' + $cx + ',' + $cy)`,
+    ].join("; ");
+  }
+
+  /** @param {string} cikti */
+  function kapatLogYaz(cikti) {
+    const ham = String(cikti ?? "").trim();
+    const satir =
+      ham
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .reverse()
+        .find((s) => s.startsWith("KAPAT_LOG|")) || ham;
+    haberLog(`PS kapat çıktı: ${satir}`);
+    return satir;
+  }
+
+  try {
+    haberLog("deneme-1: HWND/UIA bul → tık → Alt+F4");
+    let cikti = powershellCalistir(kapatBetigi("AltF4", "1-AltF4"));
+    kapatLogYaz(cikti);
+
+    for (let i = 0; i < 6; i++) {
+      const kontrol = mikroJumpHaberlerPopupTani(cfg, `doğrula-1.${i + 1}`);
+      if (kontrol.var !== "1") {
+        haberLog(`sonuç: KAPATILDI (deneme-1 sonrası, doğrula ${i + 1})`);
+        return "KAPATILDI";
+      }
+      await bekle(220);
+    }
+
+    haberLog("deneme-2: hâlâ açık → Esc");
+    cikti = powershellCalistir(kapatBetigi("Esc", "2-Esc"));
+    kapatLogYaz(cikti);
+    await bekle(350);
+    {
+      const kontrol = mikroJumpHaberlerPopupTani(cfg, "doğrula-2");
+      if (kontrol.var !== "1") {
+        haberLog("sonuç: KAPATILDI (deneme-2 Esc sonrası)");
+        return "KAPATILDI";
+      }
+    }
+
+    haberLog("deneme-3: hâlâ açık → tekrar Alt+F4");
+    cikti = powershellCalistir(kapatBetigi("AltF4", "3-AltF4"));
+    kapatLogYaz(cikti);
+    await bekle(400);
+    const son = mikroJumpHaberlerPopupTani(cfg, "doğrula-son");
+    if (son.var !== "1") {
+      haberLog("sonuç: KAPATILDI (deneme-3 sonrası)");
+      return "KAPATILDI";
+    }
+    haberLog("sonuç: HATA (3 denemeden sonra hâlâ açık)");
+    return "HATA";
+  } catch (e) {
+    haberLog(`sonuç: HATA (exception: ${e?.message || e})`);
+    return "HATA";
+  }
+}
+
+/**
+ * Haberler popup açıksa kapat; sonra ana Jump penceresini öne alıp akışa devam et.
+ * @param {ReturnType<typeof yapilandirmaOku>} cfg
+ * @param {string} [etiket]
+ * @returns {Promise<"KAPATILDI"|"YOK"|"HATA">}
+ */
+export async function mikroJumpHaberlerPopupVarsaKapat(cfg, etiket = "") {
+  if (mikroJumpMockAktifMi()) {
+    haberLog(`atlandı (MOCK)${etiket ? ` — ${etiket}` : ""}`);
+    return "YOK";
+  }
+  haberLog(`—— kontrol${etiket ? ` @ ${etiket}` : ""} ——`);
+  const tani = mikroJumpHaberlerPopupTani(cfg, etiket || "kontrol");
+  if (tani.var !== "1") {
+    haberLog(`popup yok${etiket ? ` (${etiket})` : ""} → devam`);
+    return "YOK";
+  }
+  haberLog(
+    `popup VAR → kapatılacak (yöntem adayı=${tani.yontem}, hwnd=${tani.hwnd})${etiket ? ` @ ${etiket}` : ""}`,
+  );
+  const sonuc = await mikroJumpHaberlerPopupunuKapat(cfg);
+  if (sonuc === "KAPATILDI") {
+    haberLog(`kapatıldı OK${etiket ? ` — ${etiket}` : ""}`);
+    const odak = await mikroJumpPencereyiOneGetirRetry(cfg.processName, 8, 300);
+    haberLog(`ana Jump odak sonucu: ${odak} — işleme devam`);
+    await bekle(500);
+  } else if (sonuc === "HATA") {
+    haberLog(
+      `kapatılamadı (HATA)${etiket ? ` — ${etiket}` : ""} → ana pencere öne alınıp devam denenecek`,
+    );
+    await mikroJumpPencereyiOneGetirRetry(cfg.processName, 5, 300);
+    await bekle(300);
+  }
+  return sonuc;
+}
+
+/**
  * Açılışta bazen gelen «Sürüm Yenilikleri» (17.07c vb.) penceresi açık mı?
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
@@ -2887,6 +3286,8 @@ async function mikroJumpSurumYenilikleriVarsaKapat(cfg, etiket = "") {
  * @param {string} [etiket]
  */
 async function mikroJumpAcilisEngelleriniKapat(cfg, etiket = "") {
+  // Haberler popup ana/hedef fark etmeksizin Space/tuşları çalabilir — önce kapat.
+  await mikroJumpHaberlerPopupVarsaKapat(cfg, etiket);
   if (mikroJumpHedefEkrandaMi(cfg)) {
     console.log(
       `[mikro-jump-ac] açılış engeli atlandı (Gelen faturalar açık)${etiket ? ` — ${etiket}` : ""}.`,
@@ -2899,6 +3300,8 @@ async function mikroJumpAcilisEngelleriniKapat(cfg, etiket = "") {
   mikroJumpAnimsaticiVarsaKapat(cfg, etiket);
   if (mikroJumpHedefEkrandaMi(cfg)) return;
   mikroJumpGizlilikBanneriVarsaKapat(cfg, etiket);
+  if (mikroJumpHedefEkrandaMi(cfg)) return;
+  await mikroJumpHaberlerPopupVarsaKapat(cfg, etiket);
   if (mikroJumpHedefEkrandaMi(cfg)) return;
   await mikroJumpSurumYenilikleriVarsaKapat(cfg, etiket);
 }
@@ -2914,6 +3317,7 @@ export function mikroJumpAsamaTespit(cfg) {
   if (mikroJumpAnaEkrandaMi(cfg)) return "ana_ekran";
   if (mikroJumpSurumSorusuVarMi(cfg)) return "ana_ekran";
   if (mikroJumpSurumYenilikleriVarMi(cfg)) return "ana_ekran";
+  if (mikroJumpHaberlerPopupVarMi(cfg)) return "ana_ekran";
   if (mikroJumpSupervisorUyarisiVarMi(cfg)) return "supervisor_uyari";
   if (mikroJumpYukleniyorMu(cfg)) return "yukleniyor";
   if (mikroJumpGirisEkraniHazirMi(cfg)) return "giris_formu";
@@ -3169,7 +3573,19 @@ async function mikroJumpAnaEkranaKadarBekle(cfg) {
       } else if (uyariSonuc === "HATA") {
         console.warn("[mikro-jump-ac] Supervisor «Tamam» butonu bulunamadı veya tıklanamadı.");
       } else {
-        await mikroJumpAcilisEngelleriniKapat(cfg, "ana ekran beklenirken");
+        const engel = await mikroJumpAcilisEngelleriniKapat(
+          cfg,
+          "ana ekran beklenirken",
+        );
+        void engel;
+        // Haberler vb. kapandıysa ana Jump odaklanmış olmalı — hemen tekrar bak.
+        if (mikroJumpAnaEkrandaMi(cfg)) {
+          const baslik = mikroJumpAnaPencereBasligi(cfg.processName);
+          console.log(
+            `[mikro-jump-ac] ana ekran engel sonrası hazır: «${(baslik || "—").slice(0, 100)}»`,
+          );
+          return { durum: "ok", baslik };
+        }
       }
     }
     if (mikroJumpAnaEkrandaMi(cfg)) {
@@ -3294,6 +3710,9 @@ export async function mikroJumpTamAkis(cfg, gorev = null, secenekler = {}) {
 
   await mikroJumpPencereyiOneGetirRetry(cfg.processName, 8, 400);
   await mikroJumpAcilisEngelleriniKapat(cfg, "tam akış başlamadan");
+  // Engeller (haberler vb.) sonrası odak ana Jump’ta kalsın.
+  await mikroJumpPencereyiOneGetirRetry(cfg.processName, 6, 300);
+  await bekle(350);
 
   let asama = mikroJumpAsamaTespit(cfg);
   console.log(
@@ -3683,6 +4102,9 @@ async function cli() {
   const atlaAc = process.argv.includes("--atla-ac");
   const sadeceFiltre = mikroJumpSadeceFiltreModMu();
   const cfg = yapilandirmaOku();
+
+  haberLog(`======== oturum başlangıç pid=${process.pid} ========`);
+  haberLog(`log dosyası: ${HABERLER_LOG_DOSYA}`);
 
   console.log("[mikro-jump-ac] deneme modu");
   if (mock) console.log("  mock: evet (tuşlar simüle edilir)");
