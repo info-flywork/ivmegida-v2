@@ -736,7 +736,7 @@ body {
   padding-top: 0.75rem !important;
   border-top: 1px solid #eef2ef !important;
   display: grid !important;
-  grid-template-columns: 1fr 1fr 1.35fr !important;
+  grid-template-columns: 1fr 1fr 1fr 1.35fr !important;
   gap: 0.45rem !important;
   align-items: center !important;
 }
@@ -762,7 +762,21 @@ body {
 }
 
 .fatura-btn-irsaliye {
-  display: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: #fffbeb !important;
+  border: 1.5px solid rgba(180, 83, 9, 0.38) !important;
+  color: #b45309 !important;
+}
+
+.fatura-btn-irsaliye:hover:not(:disabled) {
+  background: #fef3c7 !important;
+}
+
+.fatura-btn-irsaliye:disabled {
+  opacity: 0.55 !important;
+  cursor: not-allowed !important;
 }
 
 .fatura-aksiyonlar .fatura-btn-kabul {
@@ -838,6 +852,7 @@ body {
 
 .fatura-kart-irsaliyesiz .fatura-btn-pdf,
 .fatura-kart-irsaliyesiz .fatura-btn-xml,
+.fatura-kart-irsaliyesiz .fatura-btn-irsaliye,
 .fatura-kart-irsaliyesiz .fatura-kart-hint,
 .fatura-kart-irsaliyesiz .fatura-kart-ek {
   display: none !important;

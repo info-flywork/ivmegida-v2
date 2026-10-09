@@ -985,6 +985,21 @@ function mikroDahiliStokHareketGuidSilUrlCoz() {
 const API_DAHILI_STOK_HAREKET_GUID_SIL_URL =
   mikroDahiliStokHareketGuidSilUrlCoz();
 
+/** Mikro IrsaliyeSatirSilV2 — irsaliye satırını sth_Guid ile siler (birincil). */
+function mikroIrsaliyeSatirSilUrlCoz() {
+  const explicit = String(process.env.API_IRSALIYE_SATIR_SIL_URL ?? "").trim();
+  if (explicit) return explicit.replace(/\/$/, "");
+  try {
+    const u = new URL(API_IRSALIYE_DUZELT_URL);
+    u.pathname = u.pathname.replace(/\/[^/]+$/i, "/IrsaliyeSatirSilV2");
+    return u.href.replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
+
+const API_IRSALIYE_SATIR_SIL_URL = mikroIrsaliyeSatirSilUrlCoz();
+
 /**
  * SqlVeri irsaliye sorgusu — istekte evrakTipIn yoksa bunlar kullanılır.
  * `none` / `*` / boş → sth_evraktip süzgesi kapalı (Mikro’nun önerdiği SqlVeri ile daha çok satır döner).
@@ -7560,6 +7575,137 @@ app.post("/api/dahili-stok-hareket-duzelt", async (req, res) => {
       basarili: true,
       yanit: data,
       gonderilenSatir: satir,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      basarili: false,
+      hata: err.message || "Sunucu hatası",
+    });
+  }
+});
+
+/**
+ * Mikro IrsaliyeSatirSilV2 — faturada eşleşmeyen irsaliye satırını siler (birincil).
+ * Gövde: kullaniciKodu, sifre, calismaYili, sth_Guid veya sth_Guids[] (en fazla 40).
+ * @see https://apidocs.mikro.com.tr/apis/irsaliye/paths/~1api~1apimethods~1irsaliyesatirsilv2/post
+ */
+app.post("/api/irsaliye-satir-sil", async (req, res) => {
+  try {
+    if (!API_IRSALIYE_SATIR_SIL_URL) {
+      return res.status(503).json({
+        basarili: false,
+        hata:
+          "İrsaliye satır sil API adresi yok: API_IRSALIYE_SATIR_SIL_URL veya geçerli API_IRSALIYE tabanı gerekli.",
+      });
+    }
+
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const sifre = body.sifre ?? "";
+    const cy = Number.parseInt(String(body.calismaYili), 10) || 2026;
+    const firmaKodu =
+      String(body.firmaKodu ?? body.FirmaKodu ?? FIRMA_KODU).trim() ||
+      FIRMA_KODU;
+
+    if (!kullaniciKodu) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "kullaniciKodu zorunludur.",
+      });
+    }
+
+    const hamListe = Array.isArray(body.sth_Guids)
+      ? body.sth_Guids
+      : body.sth_Guid != null
+        ? [body.sth_Guid]
+        : [];
+    /** @type {string[]} */
+    const guids = [];
+    const seen = new Set();
+    for (const raw of hamListe) {
+      const g = guidStringTemizleVeDogrula(raw);
+      if (!g || seen.has(g)) continue;
+      seen.add(g);
+      guids.push(g);
+    }
+
+    if (guids.length === 0) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "En az bir geçerli sth_Guid gerekli (sth_Guid veya sth_Guids).",
+      });
+    }
+    if (guids.length > 40) {
+      return res.status(400).json({
+        basarili: false,
+        hata: "En fazla 40 sth_Guid tek istekte silinebilir.",
+      });
+    }
+
+    const mikro = {
+      ApiKey: API_KEY || "",
+      CalismaYili: cy,
+      FirmaKodu: firmaKodu,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: buildPasswordHash(sifre),
+      evraklar: [
+        {
+          satirlar: guids.map((sth_Guid) => ({ sth_Guid })),
+        },
+      ],
+    };
+
+    console.log(
+      "[ivmegida][irsaliye-satir-sil] → Mikro",
+      API_IRSALIYE_SATIR_SIL_URL,
+      guids.length,
+      "guid",
+    );
+
+    const upstream = await fetch(API_IRSALIYE_SATIR_SIL_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, */*",
+      },
+      body: JSON.stringify({ Mikro: mikro }),
+    });
+
+    const text = await upstream.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({
+        basarili: false,
+        hata: "IrsaliyeSatirSilV2 isteği başarısız (HTTP).",
+        yanit: data,
+        sth_Guids: guids,
+      });
+    }
+
+    if (!mikroSatirBasarili(data)) {
+      return res.status(200).json({
+        basarili: false,
+        hata:
+          data?.result?.[0]?.ErrorMessage ||
+          "IrsaliyeSatirSilV2 reddedildi.",
+        yanit: data,
+        sth_Guids: guids,
+      });
+    }
+
+    return res.json({
+      basarili: true,
+      silinenAdet: guids.length,
+      sth_Guids: guids,
+      api: "IrsaliyeSatirSilV2",
+      yanit: data,
     });
   } catch (err) {
     console.error(err);

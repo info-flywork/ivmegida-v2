@@ -258,9 +258,55 @@ export function adimlardanSatirDetaylari(adimlarHam) {
   const ekleme = [];
   /** @type {Set<string>} */
   const eklemeSet = new Set();
+  /** @type {{ stok: string, evrak: string, guid: string, api: string }[]} */
+  const silme = [];
+  /** @type {Set<string>} */
+  const silmeSet = new Set();
 
   for (const a of adimlar) {
     let m = a.match(
+      /^\[Fazla Sql satır\]\s*silindi\s*—\s*stok=([^,]+),\s*evrak=([^,]+),\s*sth_Guid=([^,]+),\s*api=(.+)$/i,
+    );
+    if (m) {
+      const stok = metin(m[1]);
+      const evrak = metin(m[2]);
+      const guid = metin(m[3]);
+      const api = metin(m[4]);
+      const anahtar = `${guid}|${stok}|${evrak}`;
+      if (!silmeSet.has(anahtar)) {
+        silmeSet.add(anahtar);
+        silme.push({ stok, evrak, guid, api });
+      }
+      continue;
+    }
+
+    m = a.match(
+      /^\[Kod değişimi\]\s*Satır\s+(\d+)(?:\/\d+)?:\s*(?:IrsaliyeDuzeltV2\s*—\s*)?(.+)$/i,
+    );
+    if (m) {
+      const sn = Number(m[1]) || 0;
+      const govde = metin(m[2]).replace(/\.$/, "");
+      const cur = guncMap.get(sn) || bosSatirYapisi();
+      cur.satirNo = sn;
+      const st =
+        govde.match(/stok\s*«([^»]*)»\s*→\s*«([^»]*)»/i) ||
+        govde.match(/«([^»]*)»\s*→\s*«([^»]*)»/);
+      if (st) {
+        cur.stokEski = metin(st[1]) || cur.stokEski;
+        cur.stokYeni = metin(st[2]) || cur.stokYeni;
+        if (!cur.urun) cur.urun = cur.stokYeni || cur.stokEski;
+      }
+      alanlariIsle(
+        st
+          ? `stok «${cur.stokEski || "—"}» → «${cur.stokYeni || "—"}»`
+          : govde.slice(0, 180),
+        cur,
+      );
+      guncMap.set(sn, cur);
+      continue;
+    }
+
+    m = a.match(
       /^Satır\s+(\d+)\s+karşılaştırma:\s*stok Xml«([^»]*)»\/Mikro«([^»]*)»=([^;]+);\s*miktar\s+([^/]+)\/([^=]+)=([^;]+);\s*tutar\s+([^/]+)\/([^=]+)=([^;]+);\s*bf\s+([^/]+)\/([^=]+)=([^;]+);\s*vergi\s+([^/]+)\/([^=]+)=([^;.]+)/i,
     );
     if (m) {
@@ -309,15 +355,16 @@ export function adimlardanSatirDetaylari(adimlarHam) {
     }
 
     m = a.match(
-      /^Satır\s+(\d+)\/\d+:\s*«([^»]*)»\s*XML kaynak düzeltme\s*—\s*(.+)\.$/i,
+      /^(?:\[Kod değişimi\]\s*)?Satır\s+(\d+)\/\d+:\s*(?:«([^»]*)»\s*)?(?:XML kaynak düzeltme|IrsaliyeDuzeltV2)\s*—\s*(.+)\.?$/i,
     );
     if (m) {
       const sn = Number(m[1]) || 0;
       const cur = guncMap.get(sn) || bosSatirYapisi();
       cur.satirNo = sn;
-      if (!cur.urun) cur.urun = metin(m[2]);
-      if (!cur.stokYeni) cur.stokYeni = metin(m[2]);
-      alanlariIsle(m[3], cur);
+      const urun = metin(m[2]);
+      if (urun && !cur.urun) cur.urun = urun;
+      if (urun && !cur.stokYeni) cur.stokYeni = urun;
+      alanlariIsle(String(m[3] || "").replace(/\.$/, ""), cur);
       guncMap.set(sn, cur);
       continue;
     }
@@ -345,7 +392,7 @@ export function adimlardanSatirDetaylari(adimlarHam) {
     }
   }
 
-  return { guncelleme: [...guncMap.values()], ekleme };
+  return { guncelleme: [...guncMap.values()], ekleme, silme };
 }
 
 /**
@@ -406,6 +453,8 @@ function metindenSatirDetaylari(metinRapor) {
   const guncMap = new Map();
   /** @type {Record<string, unknown>[]} */
   const ekleme = [];
+  /** @type {{ stok: string, evrak: string, guid: string, api: string }[]} */
+  const silme = [];
   /** @type {{ kod: string, ad: string, barkod: string }[]} */
   const stoklar = [];
 
@@ -457,8 +506,21 @@ function metindenSatirDetaylari(metinRapor) {
       continue;
     }
 
+    m = s.match(
+      /^-\s*Stok\s+(\S+)\s*·\s*evrak\s+(.+?)\s*·\s*GUID\s+(\S+)\s*·\s*API\s+(.+)$/i,
+    );
+    if (m) {
+      silme.push({
+        stok: metin(m[1]),
+        evrak: metin(m[2]),
+        guid: metin(m[3]).replace(/…$/, ""),
+        api: metin(m[4]),
+      });
+      continue;
+    }
+
     m = s.match(/^-\s*(\S+)\s+—\s+(.+?)(?:\s+\(barkod:\s*([^)]+)\))?$/);
-    if (m && !/^Bu işlemde/i.test(s) && !/^Satır\s/i.test(s)) {
+    if (m && !/^Bu işlemde/i.test(s) && !/^Satır\s/i.test(s) && !/^Stok\s/i.test(s)) {
       stoklar.push({
         kod: metin(m[1]),
         ad: metin(m[2]),
@@ -470,6 +532,7 @@ function metindenSatirDetaylari(metinRapor) {
   return {
     guncelleme: [...guncMap.values()],
     ekleme,
+    silme,
     yeniStokKartlari: stoklar,
   };
 }
@@ -563,16 +626,29 @@ export function faturadanRaporYapisi(fat) {
       ? yapiHam.eklenenSatirlar
       : adimDetay.ekleme;
 
+  let silme =
+    Array.isArray(yapiHam.silinenSatirlar) && yapiHam.silinenSatirlar.length > 0
+      ? yapiHam.silinenSatirlar
+      : Array.isArray(adimDetay.silme)
+        ? adimDetay.silme
+        : [];
+
   let stoklar = Array.isArray(yapiHam.yeniStokKartlari)
     ? yapiHam.yeniStokKartlari
     : [];
 
-  if (guncelleme.length === 0 || ekleme.length === 0 || stoklar.length === 0) {
+  if (
+    guncelleme.length === 0 ||
+    ekleme.length === 0 ||
+    silme.length === 0 ||
+    stoklar.length === 0
+  ) {
     const metinDetay = metindenSatirDetaylari(String(rk.metin || ""));
     if (guncelleme.length === 0) {
       for (const g of metinDetay.guncelleme) guncelleme.push(g);
     }
     if (ekleme.length === 0) ekleme = metinDetay.ekleme;
+    if (silme.length === 0) silme = metinDetay.silme || [];
     if (stoklar.length === 0) stoklar = metinDetay.yeniStokKartlari;
   }
 
@@ -647,6 +723,7 @@ export function faturadanRaporYapisi(fat) {
       ),
     ),
     eklenenSatirlar: Array.isArray(ekleme) ? ekleme : [],
+    silinenSatirlar: Array.isArray(silme) ? silme : [],
     yeniStokKartlari: Array.isArray(stoklar) ? stoklar : [],
   };
 }
@@ -737,6 +814,7 @@ export async function gunlukKabulExcelBuffer(opts) {
     "Kalem sayısı",
     "Güncellenen satır",
     "Eklenen satır",
+    "Silinen satır",
     "Yeni stok kartı",
     "Oluşan evrak",
     "Mikro takip no",
@@ -747,7 +825,7 @@ export async function gunlukKabulExcelBuffer(opts) {
   sayfaBaslik(
     faturaWs,
     faturaBaslik,
-    [20, 22, 28, 36, 22, 16, 14, 12, 16, 14, 14, 22, 18, 28, 28, 28],
+    [20, 22, 28, 36, 22, 16, 14, 12, 16, 14, 14, 14, 22, 18, 28, 28, 28],
   );
   if (yapilar.length === 0) {
     bosSatirYaz(
@@ -769,6 +847,7 @@ export async function gunlukKabulExcelBuffer(opts) {
         y.kalemSayisi,
         y.guncellenenSatirlar.length,
         y.eklenenSatirlar.length,
+        (y.silinenSatirlar || []).length,
         y.yeniStokKartlari.length,
         y.evrakGosterim,
         y.mikroEvrak,
@@ -887,6 +966,38 @@ export async function gunlukKabulExcelBuffer(opts) {
     bosSatirYaz(ekWs, ekBaslik.length, "Bu günde eklenen satır yok.");
   }
 
+  const silWs = wb.addWorksheet("Silinen satırlar", {
+    properties: { tabColor: { argb: "B91C1C" } },
+  });
+  const silBaslik = [
+    "Fatura no",
+    "İrsaliye no",
+    "Stok kodu",
+    "Evrak",
+    "sth_Guid",
+    "API",
+  ];
+  sayfaBaslik(silWs, silBaslik, [22, 24, 20, 20, 40, 28]);
+  let silRow = 2;
+  for (const y of yapilar) {
+    for (const s of y.silinenSatirlar || []) {
+      const rec = /** @type {Record<string, unknown>} */ (s);
+      const degerler = [
+        y.faturaNo,
+        y.irsaliyeNolar.join(", "),
+        rec.stok || "",
+        rec.evrak || "",
+        rec.guid || "",
+        rec.api || "",
+      ];
+      degerler.forEach((d, c) => hucreYaz(silWs, silRow, c + 1, d));
+      silRow += 1;
+    }
+  }
+  if (silRow === 2) {
+    bosSatirYaz(silWs, silBaslik.length, "Bu günde silinen satır yok.");
+  }
+
   const stokWs = wb.addWorksheet("Yeni stok kartları", {
     properties: { tabColor: { argb: "6D28D9" } },
   });
@@ -926,6 +1037,10 @@ export async function gunlukKabulExcelBuffer(opts) {
     [
       "Eklenen satır (toplam)",
       yapilar.reduce((n, y) => n + y.eklenenSatirlar.length, 0),
+    ],
+    [
+      "Silinen satır (toplam)",
+      yapilar.reduce((n, y) => n + (y.silinenSatirlar || []).length, 0),
     ],
     [
       "Yeni stok kartı (toplam)",
