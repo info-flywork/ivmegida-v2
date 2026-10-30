@@ -687,13 +687,36 @@
         color: #334155;
       }
 
+      /* Diğer toplu seçim butonlarıyla (.btn-grid-secim) aynı görünüm */
       .grid-kabul-sirasi select {
         font: inherit;
-        font-weight: 500;
-        padding: 0.4rem 0.55rem;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        background: #fff;
+        font-size: 0.8125rem;
+        font-weight: 700;
+        color: #0b6b3a;
+        min-height: 2.6rem;
+        padding: 0.55rem 2.2rem 0.55rem 1rem;
+        border: 1.5px solid #d5e2da;
+        border-radius: 11px;
+        background: #fff
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b6b3a' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+          no-repeat right 0.8rem center / 0.85rem;
+        appearance: none;
+        -webkit-appearance: none;
+        cursor: pointer;
+        transition:
+          background-color 0.15s ease,
+          border-color 0.15s ease;
+      }
+
+      .grid-kabul-sirasi select:hover {
+        background-color: #f3faf6;
+        border-color: #0b6b3a;
+      }
+
+      .grid-kabul-sirasi select:focus-visible {
+        outline: none;
+        border-color: #0b6b3a;
+        box-shadow: 0 0 0 3px rgba(11, 107, 58, 0.2);
       }
 
       .btn-mikro-toplu-onay-ikincil {
@@ -3827,7 +3850,7 @@
         color: var(--muted);
       }
     </style>
-    <link rel="stylesheet" href="./yore-dashboard.css?v=202610091615" />
+    <link rel="stylesheet" href="./yore-dashboard.css?v=202610301800" />
   </head>
   <body>
     <div class="ambient" aria-hidden="true"></div>
@@ -4815,6 +4838,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202610301600"></script>
+    <script src="./yore-faturalar.js?v=202610301700"></script>
   </body>
 </html>

@@ -4,7 +4,7 @@ const YORE_XML_OZET_SESSION_KEY = "ivmegida_yore_xml_kart_ozet";
 /** Günlük stok senkronunun bugün denendiği (YYYY-MM-DD). */
 const STOK_GUNLUK_DENENDI_KEY = "ivmegida_stok_gunluk_denendi";
 /** Önbellek doğrulama — konsolda görünmeli; yoksa eski JS çalışıyordur. */
-const YORE_FATURALAR_JS_SURUM = "2026-10-30-oturum-yonlendirme";
+const YORE_FATURALAR_JS_SURUM = "2026-10-30-kabul-sirasi-ekran";
 if (typeof console !== "undefined") {
   console.info(`[ivmegida] yore-faturalar.js (${YORE_FATURALAR_JS_SURUM})`);
 }
@@ -5079,7 +5079,24 @@ gridKabulSirasiSel?.addEventListener("change", () => {
   } catch {
     /* yok say */
   }
+  kartlariKabulSirasinaGoreGoster();
 });
+
+/**
+ * Kartları ekranda da seçili kabul sırasına göre dizer (CSS order; DOM sırası değişmez,
+ * «ekran» seçilince order temizlenir ve ilk diziliş geri gelir).
+ */
+function kartlariKabulSirasinaGoreGoster() {
+  const kartlar = tumFaturaGridKonteynerleri().flatMap((k) => [...k.querySelectorAll("article.fatura-kart")]);
+  const guidler = kartlar.map((a) => String(a.dataset.guid || ""));
+  const mod = gridKabulSirasiSel?.value || "ekran";
+  if (mod !== "artan" && mod !== "azalan") {
+    for (const a of kartlar) a.style.order = "";
+    return;
+  }
+  const sira = new Map(topluKabulSirasinaGoreDiz(guidler).map((g, i) => [g, i]));
+  for (const a of kartlar) a.style.order = String(sira.get(String(a.dataset.guid || "")) ?? 0);
+}
 
 /**
  * Seçili kabul sırasına göre GUID listesini sıralar (fatura no doğal sıra; aynıysa ekran sırası korunur).
@@ -18617,6 +18634,7 @@ function listeyiEkranaUygula(data) {
   }
 
   for (const k of kalemler) grid.appendChild(kartOlustur(k));
+  kartlariKabulSirasinaGoreGoster();
   yenileFaturaListeGorunurluk();
   subeSecenekleriniDoldur();
   filtreleriTemizle();

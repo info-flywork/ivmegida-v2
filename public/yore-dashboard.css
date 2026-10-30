@@ -507,6 +507,22 @@ body {
   line-height: 1.2 !important;
 }
 
+/* Kabul sırası seçimi: yanındaki .btn-grid-secim butonlarıyla aynı ölçü */
+.grid-kabul-sirasi {
+  font-size: 0.78rem !important;
+  font-weight: 700 !important;
+  color: #4a5c52 !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.grid-kabul-sirasi select {
+  min-height: 2.4rem !important;
+  font-size: 0.76rem !important;
+  line-height: 1.2 !important;
+  padding: 0.42rem 2rem 0.42rem 0.72rem !important;
+}
+
 .btn-grid-secim {
   background: #fff !important;
   border: 1.5px solid #d5e2da !important;
