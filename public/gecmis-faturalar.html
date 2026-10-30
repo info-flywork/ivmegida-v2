@@ -207,6 +207,84 @@
         font-weight: 600;
       }
 
+      .rapor-ozet-panel {
+        flex: 0 0 auto;
+        max-height: 55vh;
+      }
+      .rapor-ozet-panel .panel-baslik {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+      .rapor-ozet-icerik {
+        padding: 0 1rem 1rem;
+        overflow: auto;
+        min-height: 0;
+      }
+      .rapor-ozet-not {
+        color: var(--muted);
+        font-size: 0.85rem;
+        margin: 0.5rem 0 0;
+      }
+      .rapor-kartlar {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 0.65rem;
+        margin: 0.5rem 0 1rem;
+      }
+      .rapor-kart {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.65rem 0.8rem;
+        background: var(--surface);
+      }
+      .rapor-kart .etiket {
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+      .rapor-kart .deger {
+        font-size: 1.15rem;
+        font-weight: 700;
+        margin-top: 0.15rem;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .rapor-kart .alt {
+        font-size: 0.75rem;
+        color: var(--muted);
+        margin-top: 0.1rem;
+      }
+      .rapor-kart.uyari .deger {
+        color: #b45309;
+      }
+      .rapor-kart.kritik .deger {
+        color: #b91c1c;
+      }
+      .rapor-ozet-icerik h3 {
+        font-size: 0.95rem;
+        margin: 1rem 0 0.4rem;
+      }
+      .rapor-tablo-kap {
+        max-height: 320px;
+        overflow: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+      }
+      .rapor-tablo-kap td.sayi,
+      .rapor-tablo-kap th.sayi {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .rapor-tablo-kap .artis {
+        color: #b91c1c;
+      }
+      .rapor-tablo-kap .azalis {
+        color: #15803d;
+      }
+
       .govde {
         flex: 1 1 auto;
         min-height: 0;
@@ -467,6 +545,16 @@
         <p id="durum" class="durum" aria-live="polite"></p>
       </div>
 
+      <section class="panel rapor-ozet-panel" aria-label="Rapor özeti">
+        <div class="panel-baslik">
+          <h2>Rapor özeti</h2>
+          <button type="button" class="btn btn-teal" id="rapor-ozet-btn">Seçili tarihler için göster</button>
+        </div>
+        <div id="rapor-ozet-icerik" class="rapor-ozet-icerik">
+          <p class="rapor-ozet-not">Başlangıç / bitiş tarihini seçip «Seçili tarihler için göster»e basın. Yalnızca arşiv okunur; Mikro’ya istek gitmez.</p>
+        </div>
+      </section>
+
       <div class="govde">
         <section class="panel" aria-label="Arşiv listesi">
           <div class="panel-baslik">
@@ -548,6 +636,6 @@
         </section>
       </div>
     </div>
-    <script src="./gecmis-faturalar.js?v=202608261150"></script>
+    <script src="./gecmis-faturalar.js?v=202610261800"></script>
   </body>
 </html>

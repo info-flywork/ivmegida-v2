@@ -31,7 +31,7 @@
         --radius: 18px;
         --radius-sm: 12px;
         --font: "Plus Jakarta Sans", system-ui, sans-serif;
-        --max: 1520px;
+        --max: 1440px;
         --shadow: 0 1px 3px rgba(11, 107, 58, 0.06);
         --shadow-lg: 0 18px 44px -16px rgba(11, 107, 58, 0.14);
       }
@@ -42,6 +42,8 @@
 
       html {
         -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+        max-width: 100%;
       }
 
       body {
@@ -51,6 +53,8 @@
         color: var(--text);
         background: var(--bg);
         line-height: 1.5;
+        overflow-x: hidden;
+        max-width: 100%;
       }
 
       .ambient {
@@ -667,6 +671,29 @@
           transform 0.12s ease,
           box-shadow 0.15s ease,
           filter 0.15s ease;
+      }
+
+      .btn-grid-tumunu-isaretle {
+        margin-left: 0.55rem;
+      }
+
+      .grid-kabul-sirasi {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin-left: 0.55rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #334155;
+      }
+
+      .grid-kabul-sirasi select {
+        font: inherit;
+        font-weight: 500;
+        padding: 0.4rem 0.55rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        background: #fff;
       }
 
       .btn-mikro-toplu-onay-ikincil {
@@ -2705,6 +2732,12 @@
         background: #fff;
       }
 
+      .stok-kaydet-onay-form input.stok-kaydet-onay-anagrup-adi {
+        background: #f1f5f9;
+        color: #334155;
+        cursor: default;
+      }
+
       .stok-kaydet-onay-form input:focus,
       .stok-kaydet-onay-form select:focus {
         outline: 2px solid #3b82f6;
@@ -3794,7 +3827,7 @@
         color: var(--muted);
       }
     </style>
-    <link rel="stylesheet" href="./yore-dashboard.css?v=202610011755" />
+    <link rel="stylesheet" href="./yore-dashboard.css?v=202610091615" />
   </head>
   <body>
     <div class="ambient" aria-hidden="true"></div>
@@ -3990,6 +4023,24 @@
               <span class="btn-mikro-toplu-onay-ikon" aria-hidden="true">⏭</span>
               Tümünü otomatik kabul
             </button>
+            <button
+              type="button"
+              class="btn-grid-secim btn-grid-secim-sec btn-grid-tumunu-isaretle"
+              id="grid-tumunu-isaretle"
+              disabled
+              title="Listede görünen tüm faturalarda «Toplu listeye ekle» kutularını işaretler"
+            >
+              <span class="btn-grid-ikon" aria-hidden="true">☑</span>
+              Tümünü işaretle
+            </button>
+            <label class="grid-kabul-sirasi" title="Toplu kabulde faturaların Mikro’ya işlenme sırası">
+              <span>Kabul sırası</span>
+              <select id="grid-kabul-sirasi">
+                <option value="ekran" selected>Ekrandaki sıra</option>
+                <option value="artan">Fatura no: küçükten büyüğe</option>
+                <option value="azalan">Fatura no: büyükten küçüğe</option>
+              </select>
+            </label>
             <button
               type="button"
               class="btn-mikro-toplu-onay btn-mikro-toplu-yazdir"
@@ -4429,6 +4480,16 @@
                 required
               />
             </label>
+            <label>
+              Ana grup adı
+              <input
+                type="text"
+                id="stok-kaydet-onay-anagrup-adi"
+                class="stok-kaydet-onay-anagrup-adi"
+                readonly
+                tabindex="-1"
+              />
+            </label>
             <datalist id="stok-kaydet-anagrup-list"></datalist>
             <label>
               Barkod (isteğe bağlı)
@@ -4754,6 +4815,6 @@
       </form>
     </div>
     <!-- ?v= bump → tarayıcı eski yore-faturalar.js önbelleğini kullanmasın -->
-    <script src="./yore-faturalar.js?v=202610011640"></script>
+    <script src="./yore-faturalar.js?v=202610301600"></script>
   </body>
 </html>

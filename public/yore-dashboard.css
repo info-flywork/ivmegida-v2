@@ -1,18 +1,28 @@
 /* Mockup: Modern Green E-Invoice Dashboard */
 
+html {
+  overflow-x: hidden !important;
+  max-width: 100% !important;
+}
+
 body {
   background: #f3f5f4 !important;
   color: #1a2b22 !important;
+  overflow-x: hidden !important;
+  max-width: 100% !important;
 }
 
 .ambient {
   background: #f3f5f4 !important;
+  overflow: hidden !important;
 }
 
 .layout {
-  max-width: 1520px !important;
+  max-width: min(1440px, 100%) !important;
   padding: 1rem 0.85rem 2.5rem !important;
   width: 100% !important;
+  box-sizing: border-box !important;
+  overflow-x: clip !important;
 }
 
 .ust-bar {
@@ -69,9 +79,16 @@ body {
   border: 1.5px solid #c5e3d1 !important;
   background: #ffffff !important;
   box-shadow: 0 12px 40px -24px rgba(11, 107, 58, 0.28) !important;
+  /* İstatistik kartları alta taşar; overflow:hidden onları kesiyordu.
+     Yatay scroll html/body overflow-x ile engellenir. */
   overflow: visible !important;
   position: relative !important;
   isolation: isolate !important;
+}
+
+/* Blob’ları banner kutusunda kırp; kartların taşmasına engel olma */
+.sayfa-kahraman > .kahraman-blob {
+  clip-path: inset(-40% -20% -10% -20%) !important;
 }
 
 .sayfa-kahraman::before {
@@ -341,6 +358,7 @@ body {
   padding: 0 0.15rem 0 !important;
   position: relative !important;
   z-index: 4 !important;
+  overflow: visible !important;
 }
 
 .istat-kart {
@@ -437,15 +455,16 @@ body {
 
 .grid-baslik-kontroller {
   display: flex !important;
-  flex-wrap: nowrap !important;
+  flex-wrap: wrap !important;
   gap: 0.45rem !important;
   align-items: center !important;
   justify-content: flex-start !important;
   width: 100% !important;
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+  overflow-y: visible !important;
   padding-bottom: 0.15rem !important;
-  scrollbar-width: thin !important;
+  box-sizing: border-box !important;
 }
 
 .grid-secim-araclari {

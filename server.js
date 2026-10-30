@@ -41,6 +41,12 @@ import {
   arifogluIrsaliyeDbSayim,
 } from "./arifogluIrsaliyeDb.mjs";
 import {
+  projeKoduCoz as arifogluProjeKoduCoz,
+  srmmKoduCoz as arifogluSrmmKoduCoz,
+} from "./arifogluSubeCoz.mjs";
+import { arifogluFaturaPlaniOlustur, arifogluFaturaXmlOku } from "./arifogluAkis.mjs";
+import { raporOzetiOlustur } from "./raporEkleri.mjs";
+import {
   stokKartDbAktifMi,
   stokKartDbYapilandirildiMi,
   stokKartlariListeOzet,
@@ -3116,6 +3122,129 @@ app.post("/api/fatura-pdf", async (req, res) => {
   }
 });
 
+/**
+ * Tek gelen fatura PDF’i (GelenFaturaPdfV2) → Buffer. /api/fatura-pdf ile aynı çözümleme.
+ * @param {{ uuid: string, kullaniciKodu: string, sifre: unknown, calismaYili: unknown }} p
+ * @returns {Promise<{ ok: true, buf: Buffer } | { ok: false, hata: string }>}
+ */
+async function gelenFaturaPdfBufferAl(p) {
+  const cy = Number.parseInt(String(p.calismaYili), 10) || 2026;
+  const upstream = await fetch(API_GELEN_FATURA_PDF_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, application/pdf, */*" },
+    body: JSON.stringify({
+      Mikro: {
+        ApiKey: API_KEY,
+        CalismaYili: cy,
+        FirmaKodu: FIRMA_KODU,
+        KullaniciKodu: String(p.kullaniciKodu || ""),
+        Sifre: buildPasswordHash(p.sifre),
+        UUID: String(p.uuid || "").trim(),
+      },
+    }),
+  });
+  const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/pdf")) {
+    return { ok: true, buf: Buffer.from(await upstream.arrayBuffer()) };
+  }
+  const text = await upstream.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false, hata: "API geçersiz yanıt verdi." };
+  }
+  if (!upstream.ok) return { ok: false, hata: "PDF isteği başarısız (HTTP)." };
+  if (!mikroSatirBasarili(data)) {
+    return { ok: false, hata: String(data?.result?.[0]?.ErrorMessage || "PDF alınamadı.") };
+  }
+  const b64 = pdfBase64Ayarla(data);
+  if (!b64) return { ok: false, hata: "Yanıtta PDF verisi bulunamadı." };
+  try {
+    return { ok: true, buf: Buffer.from(b64, "base64") };
+  } catch {
+    return { ok: false, hata: "PDF base64 çözülemedi." };
+  }
+}
+
+/**
+ * Birden çok gelen faturanın PDF’ini tek PDF’te birleştirir (tek yazdırma diyalogu için).
+ * Gövde: kullaniciKodu, sifre, calismaYili, uuids[] (sıra korunur, en fazla 200).
+ * Mikro’dan 4’er paralel çekilir; alınamayanlar atlanır ve X-Pdf-Hatalari başlığında bildirilir.
+ */
+app.post("/api/fatura-pdf-toplu", async (req, res) => {
+  try {
+    const { kullaniciKodu, sifre, calismaYili } = req.body || {};
+    const uuids = (Array.isArray(req.body?.uuids) ? req.body.uuids : [])
+      .map((u) => String(u || "").trim())
+      .filter(Boolean)
+      .slice(0, 200);
+    if (!uuids.length) {
+      return res.status(400).json({ basarili: false, hata: "En az bir fatura (uuids) gerekli." });
+    }
+    /** @type {(Buffer | null)[]} */
+    const buflar = new Array(uuids.length).fill(null);
+    /** @type {{ uuid: string, hata: string }[]} */
+    const hatalar = [];
+    let sira = 0;
+    async function isci() {
+      while (sira < uuids.length) {
+        const i = sira++;
+        try {
+          const s = await gelenFaturaPdfBufferAl({ uuid: uuids[i], kullaniciKodu, sifre, calismaYili });
+          if (s.ok) buflar[i] = s.buf;
+          else hatalar.push({ uuid: uuids[i], hata: s.hata });
+        } catch (e) {
+          hatalar.push({ uuid: uuids[i], hata: e instanceof Error ? e.message : String(e) });
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, uuids.length) }, () => isci()));
+
+    const { PDFDocument } = await import("pdf-lib");
+    const birlesik = await PDFDocument.create();
+    /**
+     * Çift taraflı baskı: tek sayfa sayısıyla biten faturanın arkasına boş sayfa eklenir,
+     * böylece her fatura yeni bir kâğıttan başlar (son faturaya eklenmez). ciftTarafli:false ile kapatılır.
+     */
+    const ciftTarafli = req.body?.ciftTarafli !== false;
+    const sonIndeks = buflar.reduce((s, b, i) => (b ? i : s), -1);
+    let eklenen = 0;
+    let bosSayfa = 0;
+    for (let i = 0; i < uuids.length; i++) {
+      const buf = buflar[i];
+      if (!buf) continue;
+      try {
+        const kaynak = await PDFDocument.load(buf, { ignoreEncryption: true });
+        const sayfalar = await birlesik.copyPages(kaynak, kaynak.getPageIndices());
+        for (const s of sayfalar) birlesik.addPage(s);
+        eklenen++;
+        if (ciftTarafli && sayfalar.length % 2 === 1 && i !== sonIndeks) {
+          const { width, height } = sayfalar[sayfalar.length - 1].getSize();
+          birlesik.addPage([width, height]);
+          bosSayfa++;
+        }
+      } catch (e) {
+        hatalar.push({ uuid: uuids[i], hata: `PDF okunamadı: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
+    if (eklenen === 0) {
+      return res.status(502).json({ basarili: false, hata: "Hiçbir fatura PDF’i alınamadı.", hatalar });
+    }
+    const cikti = Buffer.from(await birlesik.save());
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename=faturalar-${eklenen}.pdf`);
+    res.setHeader("X-Pdf-Eklenen", String(eklenen));
+    res.setHeader("X-Pdf-Bos-Sayfa", String(bosSayfa));
+    res.setHeader("X-Pdf-Hatalari", encodeURIComponent(JSON.stringify(hatalar.slice(0, 50))));
+    res.setHeader("Access-Control-Expose-Headers", "X-Pdf-Eklenen, X-Pdf-Hatalari");
+    return res.send(cikti);
+  } catch (err) {
+    console.error("[ivmegida][fatura-pdf-toplu]", err);
+    return res.status(500).json({ basarili: false, hata: err instanceof Error ? err.message : "Sunucu hatası" });
+  }
+});
+
 /** Gelen e-irsaliye PDF (EIrsaliyePdfV2) */
 app.post("/api/arifoglu-irsaliye-pdf", async (req, res) => {
   try {
@@ -5857,6 +5986,127 @@ app.post("/api/irsaliye-duzelt", async (req, res) => {
  * Şartlar: cari zorunlu; giris/cikis depo env veya gövdede zorunlu;
  * eir_eirs_olrk_gonderilsin her zaman 0 (GİB e-irsaliye gönderilmez).
  */
+/**
+ * Evrak no düzeltme botu için (SALT OKUNUR): faturanın Mikro’daki mevcut evrak seri/sırası ve
+ * aday sıraların (örn. 31343, 313430, 3134300) aynı seride dolu olup olmadığı.
+ * Gövde: kullaniciKodu, sifre, calismaYili, faturaBelgeNo, seri, adaylar[].
+ */
+app.post("/api/fatura-evrak-durumu", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    const belge = String(body.faturaBelgeNo || "").trim().toUpperCase();
+    const seri = String(body.seri || "").trim().toUpperCase();
+    const adaylar = (Array.isArray(body.adaylar) ? body.adaylar : [])
+      .map((x) => Number(x))
+      .filter((n) => Number.isInteger(n) && n > 0)
+      .slice(0, 5);
+    if (!kullaniciKodu || !/^[A-Z0-9]{5,30}$/.test(belge) || !/^[A-Z]{1,5}$/.test(seri) || !adaylar.length) {
+      return res.status(400).json({ basarili: false, hata: "kullaniciKodu, faturaBelgeNo, seri ve adaylar zorunlu/geçersiz." });
+    }
+    const mikroGovde = {
+      ApiKey: API_KEY || "",
+      CalismaYili: Number.parseInt(String(body.calismaYili), 10) || 2026,
+      FirmaKodu: FIRMA_KODU,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: buildPasswordHash(body.sifre ?? ""),
+    };
+    const oku = async (sql) => {
+      const { paketGrid, paketJson } = await mikroSqlVeriOkuTwin(mikroGovde, sql);
+      if (!paketGrid.ok && !paketJson.ok) throw new Error("SqlVeri HTTP hatası");
+      // FOR JSON kabuğu ({ "JSON_F52E…": "[…]" }) çözülmeden gelebiliyor; burada açılır.
+      return mikroSqlVeriTwinEnIyiSatirlar(paketGrid, paketJson).rows.flatMap((r) => {
+        const k = Object.keys(r || {});
+        if (k.length === 1 && /^JSON_/i.test(k[0]) && typeof r[k[0]] === "string") {
+          try {
+            const ic = JSON.parse(r[k[0]]);
+            return Array.isArray(ic) ? ic : [];
+          } catch {
+            return [];
+          }
+        }
+        return [r];
+      });
+    };
+    const fatSatir = await oku(
+      "SELECT cha_evrak_tip AS evrak_tip, CAST(cha_evrakno_seri AS NVARCHAR(20)) AS seri, cha_evrakno_sira AS sira " +
+        `FROM CARI_HESAP_HAREKETLERI WITH (NOLOCK) WHERE cha_belge_no = N'${belge}'`,
+    );
+    /** @type {Map<string, { evrakTip: number, seri: string, sira: number }>} */
+    const evraklar = new Map();
+    for (const r of fatSatir) {
+      const e = { evrakTip: Number(r.evrak_tip), seri: String(r.seri ?? "").trim().toUpperCase(), sira: Number(r.sira) };
+      if (Number.isFinite(e.evrakTip) && e.seri && Number.isFinite(e.sira)) evraklar.set(`${e.evrakTip}|${e.seri}|${e.sira}`, e);
+    }
+    if (evraklar.size !== 1) {
+      return res.json({
+        basarili: false,
+        hata: evraklar.size === 0
+          ? `Mikro’da belge no «${belge}» ile fatura bulunamadı.`
+          : `Belge no «${belge}» ile ${evraklar.size} farklı evrak bulundu; belirsiz.`,
+        evraklar: [...evraklar.values()],
+      });
+    }
+    const mevcut = [...evraklar.values()][0];
+    const dolu = await oku(
+      "SELECT DISTINCT cha_evrakno_sira AS sira, CAST(cha_belge_no AS NVARCHAR(50)) AS belge " +
+        `FROM CARI_HESAP_HAREKETLERI WITH (NOLOCK) WHERE cha_evrak_tip = ${Math.trunc(mevcut.evrakTip)} ` +
+        `AND cha_evrakno_seri = N'${seri}' AND cha_evrakno_sira IN (${adaylar.join(",")})`,
+    );
+    return res.json({
+      basarili: true,
+      mevcut,
+      dolu: dolu.map((r) => ({ sira: Number(r.sira), belge: String(r.belge ?? "").trim() })),
+    });
+  } catch (err) {
+    console.error("[ivmegida][fatura-evrak-durumu]", err);
+    return res.status(500).json({ basarili: false, hata: err instanceof Error ? err.message : String(err ?? "") });
+  }
+});
+
+/**
+ * İrsaliyesiz faturadan otomatik irsaliye için seri ve sıradaki boş sıra (SALT OKUNUR).
+ * Seri: .env IRSALIYESIZ_OTOMATIK_SERI (varsayılan "OTO"); sıra = MAX(sth_evrakno_sira) + 1.
+ * Gövde: kullaniciKodu, sifre, calismaYili.
+ */
+app.post("/api/irsaliye-sonraki-sira", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+    if (!kullaniciKodu) {
+      return res.status(400).json({ basarili: false, hata: "Kullanıcı kodu zorunludur." });
+    }
+    const seri = String(process.env.IRSALIYESIZ_OTOMATIK_SERI || "OTO").trim().toUpperCase();
+    if (!/^[A-Z0-9]{1,20}$/.test(seri)) {
+      return res.status(500).json({ basarili: false, hata: `Geçersiz otomatik irsaliye serisi: «${seri}».` });
+    }
+    const cy = Number.parseInt(String(body.calismaYili), 10) || 2026;
+    const mikroGovde = {
+      ApiKey: API_KEY || "",
+      CalismaYili: cy,
+      FirmaKodu: FIRMA_KODU,
+      KullaniciKodu: kullaniciKodu,
+      Sifre: buildPasswordHash(body.sifre ?? ""),
+    };
+    const sql =
+      `SELECT ISNULL(MAX(sth_evrakno_sira), 0) AS son_sira, COUNT(*) AS satir_sayisi ` +
+      `FROM STOK_HAREKETLERI WITH (NOLOCK) WHERE sth_evrakno_seri = N'${seri}'`;
+    const { paketGrid, paketJson } = await mikroSqlVeriOkuTwin(mikroGovde, sql);
+    const { rows } = mikroSqlVeriTwinEnIyiSatirlar(paketGrid, paketJson);
+    const r0 = rows[0] || {};
+    const sonHam = r0.son_sira ?? r0.SON_SIRA ?? Object.values(r0)[0];
+    const son = Number(sonHam);
+    if (!Number.isFinite(son) || son < 0) {
+      return res.status(502).json({ basarili: false, hata: "Mikro’dan son irsaliye sırası okunamadı (SqlVeri)." });
+    }
+    const sira = Math.trunc(son) + 1;
+    return res.json({ basarili: true, seri, sira, irsaliyeNo: `${seri}-${sira}` });
+  } catch (err) {
+    console.error("[ivmegida][irsaliye-sonraki-sira]", err);
+    return res.status(500).json({ basarili: false, hata: err instanceof Error ? err.message : String(err ?? "") });
+  }
+});
+
 app.post("/api/irsaliye-kaydet", async (req, res) => {
   try {
     const body = req.body || {};
@@ -9892,11 +10142,22 @@ app.get("/api/gunluk-kabul-excel", async (req, res) => {
         faturaSayisi: faturalar.length,
       });
     }
+    /** Ek sayfalar (Fiyat değişimleri / Bekleyen faturalar); hesaplanamazsa Excel eskisi gibi üretilir. */
+    let ekRapor = null;
+    try {
+      ekRapor = raporOzetiOlustur({
+        kabulEdilenler: faturalar,
+        bekleyenler: arsivListeKabulBekleyen(kk, 500, 0),
+      });
+    } catch (eEk) {
+      console.warn("[ivmegida][gunluk-kabul-excel] ek rapor atlandı:", eEk);
+    }
     const buffer = await gunlukKabulExcelBuffer({
       tarihYmd: ilkYmd === sonYmd ? ilkYmd : `${ilkYmd}_${sonYmd}`,
       tarihEtiket,
       kullaniciKodu: kk,
       faturalar,
+      ...(ekRapor ? { ekRapor } : {}),
     });
     const ad =
       guidler.length > 0
@@ -9915,6 +10176,45 @@ app.get("/api/gunluk-kabul-excel", async (req, res) => {
       basarili: false,
       hata: err instanceof Error ? err.message : String(err ?? ""),
     });
+  }
+});
+
+/**
+ * Rapor özeti (salt okunur, arşivden): kartlar, şube dağılımı, fiyat değişimleri, bekleyen faturalar.
+ * Sorgu: kullaniciKodu, ilkTarih, sonTarih (YYYY-MM-DD, kabul zamanına göre, en fazla 93 gün).
+ */
+app.get("/api/rapor-ozet", (req, res) => {
+  try {
+    const kk = String(req.query.kullaniciKodu ?? "").trim();
+    if (!kk) {
+      return res.status(400).json({ basarili: false, hata: "kullaniciKodu sorgu parametresi zorunludur." });
+    }
+    const ymdRe = /^\d{4}-\d{2}-\d{2}$/;
+    const ilkYmd = String(req.query.ilkTarih ?? "").trim() || istanbulYmd();
+    const sonYmd = String(req.query.sonTarih ?? "").trim() || ilkYmd;
+    if (!ymdRe.test(ilkYmd) || !ymdRe.test(sonYmd) || ilkYmd > sonYmd) {
+      return res.status(400).json({ basarili: false, hata: "ilkTarih / sonTarih YYYY-MM-DD olmalı ve ilk ≤ son." });
+    }
+    const gunFark =
+      (Date.parse(`${sonYmd}T00:00:00+03:00`) - Date.parse(`${ilkYmd}T00:00:00+03:00`)) / 86400000 + 1;
+    if (gunFark > 93) {
+      return res.status(400).json({ basarili: false, hata: "En fazla 93 günlük aralık seçilebilir." });
+    }
+    const { startIso, endIso } = istanbulTarihAralikUtc(ilkYmd, sonYmd);
+    const ozet = raporOzetiOlustur({
+      kabulEdilenler: arsivListeKabulEdilenTarih(kk, startIso, endIso),
+      bekleyenler: arsivListeKabulBekleyen(kk, 500, 0),
+    });
+    return res.json({
+      basarili: true,
+      ilkTarih: ilkYmd,
+      sonTarih: sonYmd,
+      tarihEtiket: kabulRaporTarihEtiketi(ilkYmd, sonYmd),
+      ...ozet,
+    });
+  } catch (err) {
+    console.error("[ivmegida][rapor-ozet]", err);
+    return res.status(500).json({ basarili: false, hata: err instanceof Error ? err.message : String(err ?? "") });
   }
 });
 
@@ -11422,6 +11722,192 @@ Kurallar:
 - Bu JSON dışında PDF/Mikro ham tablo yoksa «bu özet veride yok» de.
 - Kısa, madde işaretli Türkçe yanıtlar; kişisel veri uydurma.`;
 }
+
+/* ========== Arifoğlu fatura akışı ==========
+ * POST /api/arifoglu-fatura-plan   → SALT OKUNUR: fatura XML + Mikro ARI irsaliye satırları → plan
+ * POST /api/arifoglu-fatura-uygula → Mikro’ya YAZAR (IrsaliyeDuzeltV2 + IrsaliyedenFatura);
+ *   .env ARIFOGLU_CANLI=1 değilse kapalıdır (403). GİB kabul, bağlama ve evrak no düzeltme burada yok.
+ */
+const ARIFOGLU_CANLI = String(process.env.ARIFOGLU_CANLI ?? "").trim() === "1";
+
+/**
+ * @param {Record<string, unknown>} body
+ */
+async function arifogluFaturaPlaniHazirla(body) {
+  const kullaniciKodu = String(body.kullaniciKodu || "").trim();
+  const sifre = body.sifre ?? "";
+  const cy = Number.parseInt(String(body.calismaYili), 10) || 2026;
+  const faturaGuid = String(body.faturaGuid ?? body.guid ?? "").trim();
+  if (!kullaniciKodu || !faturaGuid) {
+    return { basarili: false, hata: "kullaniciKodu ve faturaGuid zorunludur." };
+  }
+
+  const xmlSon = await mikroEBelgeXmlGetir({
+    uuid: faturaGuid,
+    kullaniciKodu,
+    sifre,
+    calismaYili: cy,
+    eFaturaTipi: 1,
+    eBelgeTipi: 1,
+  });
+  if (!xmlSon.basarili || !xmlSon.xml) {
+    return { basarili: false, hata: `Fatura XML alınamadı: ${xmlSon.hata || "boş yanıt"}` };
+  }
+  const faturaOzet = arifogluFaturaXmlOku(xmlSon.xml);
+  const belgeler = faturaOzet.irsaliyeler.filter((b) => /^[A-Z0-9]{3,40}$/i.test(b));
+
+  const mikroGovde = {
+    ApiKey: API_KEY || "",
+    CalismaYili: cy,
+    FirmaKodu: FIRMA_KODU,
+    KullaniciKodu: kullaniciKodu,
+    Sifre: buildPasswordHash(sifre),
+  };
+
+  /** Her irsaliye belge no ile ayrı okunur (sth_belge_no sorgu çıktısında yok; satırı belgeye bağlamak için). */
+  /** @type {Record<string, unknown>[]} */
+  const mikroSatirlar = [];
+  /** @type {string[]} */
+  const okumaHatalari = [];
+  const kuyruk = [...belgeler];
+  async function isci() {
+    while (kuyruk.length) {
+      const belge = /** @type {string} */ (kuyruk.shift());
+      try {
+        const sonuc = await irsaliyeParsedListStokHareketSqlVeriTwinCalistir(
+          mikroGovde,
+          [{ raw: belge, seri: "__ARIFOGLU_BELGE__", sira: -1 }],
+          { belgeNoEsle: true },
+        );
+        if (!sonuc.paketGrid.ok && !sonuc.paketJson.ok) {
+          okumaHatalari.push(`${belge}: SqlVeri HTTP hatası`);
+          continue;
+        }
+        for (const r of sonuc.picked?.satirlar ?? []) {
+          mikroSatirlar.push({ .../** @type {Record<string, unknown>} */ (r), sth_belge_no: belge });
+        }
+      } catch (e) {
+        okumaHatalari.push(`${belge}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, kuyruk.length) }, () => isci()));
+
+  /** @type {Record<string, { subeAdi?: string, depoNo?: number | null, projeKodu?: string, sorumlulukKodu?: string }>} */
+  const subeBilgisi = {};
+  try {
+    const onbellek = arifogluIrsaliyeDbGetByEIds(kullaniciKodu, belgeler);
+    for (const b of belgeler) {
+      const s = onbellek.get(b.toLocaleUpperCase("tr-TR"));
+      if (!s) continue;
+      const depoNo = Number(s.magazaNo) || null;
+      subeBilgisi[b] = {
+        subeAdi: String(s.subeAdi ?? ""),
+        depoNo,
+        projeKodu: arifogluProjeKoduCoz({ subeAdi: s.subeAdi, magazaNo: depoNo }),
+        sorumlulukKodu: arifogluSrmmKoduCoz({ subeAdi: s.subeAdi, magazaNo: depoNo }),
+      };
+    }
+  } catch {
+    /* şube önbelleği opsiyonel */
+  }
+
+  const plan = arifogluFaturaPlaniOlustur({ faturaXml: xmlSon.xml, mikroSatirlar, subeBilgisi });
+  for (const h of okumaHatalari) plan.hatalar.push(`Mikro okuma: ${h}`);
+  plan.uygulanabilir = plan.hatalar.length === 0;
+  return { basarili: true, plan, canliAcik: ARIFOGLU_CANLI };
+}
+
+app.post("/api/arifoglu-fatura-plan", async (req, res) => {
+  try {
+    const sonuc = await arifogluFaturaPlaniHazirla(req.body || {});
+    res.status(sonuc.basarili ? 200 : 400).json(sonuc);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ basarili: false, hata: err instanceof Error ? err.message : "Sunucu hatası" });
+  }
+});
+
+app.post("/api/arifoglu-fatura-uygula", async (req, res) => {
+  try {
+    if (!ARIFOGLU_CANLI) {
+      return res.status(403).json({
+        basarili: false,
+        hata: "Arifoğlu canlı uygulama kapalı (.env’de ARIFOGLU_CANLI=1 değil). Yalnızca plan görüntülenebilir.",
+      });
+    }
+    const body = req.body || {};
+    if (body.onay !== true) {
+      return res.status(400).json({ basarili: false, hata: "Uygulama için açık onay (onay: true) gerekli." });
+    }
+    const hazir = await arifogluFaturaPlaniHazirla(body);
+    if (!hazir.basarili) return res.status(400).json(hazir);
+    const { plan } = hazir;
+    if (!plan.uygulanabilir) {
+      return res.status(409).json({ basarili: false, hata: "Plan uygulanabilir değil; hataları giderin.", plan });
+    }
+
+    const yerel = `http://127.0.0.1:${PORT}`;
+    const auth = {
+      kullaniciKodu: String(body.kullaniciKodu || "").trim(),
+      sifre: body.sifre ?? "",
+      calismaYili: body.calismaYili,
+    };
+    /** @type {{ irsaliyeNo: string, sth_Guid: string, basarili: boolean, hata?: string }[]} */
+    const duzeltmeler = [];
+    for (const ip of plan.irsaliyeler) {
+      for (const s of ip.satirlar) {
+        if (!s.degisecek) continue;
+        const r = await fetch(`${yerel}/api/irsaliye-duzelt`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...auth,
+            amac: "tutar-duzeltme",
+            satirGuncelle: { sth_Guid: s.sth_Guid, ...s.hedef },
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        const ok = j?.basarili === true;
+        duzeltmeler.push({ irsaliyeNo: ip.irsaliyeNo, sth_Guid: s.sth_Guid, basarili: ok, ...(ok ? {} : { hata: String(j?.hata || "IrsaliyeDuzeltV2 başarısız") }) });
+        if (!ok) {
+          return res.status(502).json({
+            basarili: false,
+            hata: `İrsaliye satırı düzeltilemedi (${ip.irsaliyeNo}); fatura oluşturulmadı.`,
+            duzeltmeler,
+            plan,
+          });
+        }
+      }
+    }
+
+    const fp = plan.irsaliyedenFatura;
+    const rF = await fetch(`${yerel}/api/irsaliyeden-fatura-olustur`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...auth,
+        irsaliyeNos: fp.irsaliyeNos,
+        faturaBelgeNo: fp.faturaBelgeNo,
+        faturaEvraknoSeri: fp.faturaEvraknoSeri,
+        issueDateIso: fp.issueDateIso,
+        topluKabulAkisi: true,
+        ...(fp.irsaliyeNos.length > 1 ? { cariIrsaliyeleriBirlestir: true } : {}),
+      }),
+    });
+    const faturaSonuc = await rF.json().catch(() => ({ basarili: false, hata: "Yanıt okunamadı." }));
+    res.status(faturaSonuc?.basarili ? 200 : 502).json({
+      basarili: faturaSonuc?.basarili === true,
+      duzeltmeler,
+      faturaSonuc,
+      not: "GİB gelen fatura kabulü, Mikro Jump bağlama ve evrak no düzeltmesi bu adımda yapılmadı.",
+      plan,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ basarili: false, hata: err instanceof Error ? err.message : "Sunucu hatası" });
+  }
+});
 
 function openaiYanitMetniCikar(apiJson) {
   const t = apiJson?.choices?.[0]?.message?.content;

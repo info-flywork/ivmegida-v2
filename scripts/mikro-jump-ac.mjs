@@ -29,7 +29,7 @@
  *   MIKRO_JUMP_GIRIS_EKRAN_TIMEOUT_SN=120
  */
 
-import { execSync } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -91,6 +91,32 @@ const PS_KEYS_ALT_E_TYPE =
   "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeKeys { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public const uint KEYUP = 0x0002; private static void AltTus(byte vk) { keybd_event(0x12, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); keybd_event(0x12, 0, KEYUP, UIntPtr.Zero); } public static void AltE() { AltTus(0x45); } public static void AltB() { AltTus(0x42); } public static void AltF4() { AltTus(0x73); } public static void SagOk() { keybd_event(0x27, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x27, 0, KEYUP, UIntPtr.Zero); } public static void EnterTus() { keybd_event(0x0D, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x0D, 0, KEYUP, UIntPtr.Zero); } public static void EscTus() { keybd_event(0x1B, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(45); keybd_event(0x1B, 0, KEYUP, UIntPtr.Zero); } public static void RakamTus(char ch) { byte vk = (byte)ch; keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); keybd_event(vk, 0, KEYUP, UIntPtr.Zero); } }'";
 
 const PS_KEYS_ALT_E_ENSURE = `if (-not ('IvmeKeys' -as [type])) { ${PS_KEYS_ALT_E_TYPE} }`;
+
+/** Caps Lock tuşu (VK_CAPITAL) — durumu tersine çevirir. */
+const PS_CAPS_TYPE =
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class IvmeCaps { [DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); public static void Cevir() { keybd_event(0x14, 0x45, 0x1, UIntPtr.Zero); keybd_event(0x14, 0x45, 0x1 | 0x2, UIntPtr.Zero); } }'";
+
+const PS_CAPS_ENSURE = `if (-not ('IvmeCaps' -as [type])) { ${PS_CAPS_TYPE} }`;
+
+/**
+ * SendKeys, Caps Lock açıkken harflerin büyük/küçüğünü ters yazar (M012… → m012…, SRV → srv);
+ * Mikro’da fatura no / giriş eşleşmez. Harf içeren SendWait öncesi Caps Lock kapatılır,
+ * sonra kullanıcının eski durumuna geri döndürülür. Harf yoksa (TAB, ENTER, rakam) dokunulmaz.
+ * @param {string} keysEsc PowerShell tek tırnak için kaçışlı SendKeys dizisi
+ * @returns {string[]}
+ */
+function psSendWaitCapsKorumali(keysEsc) {
+  const harfVar = /\p{L}/u.test(String(keysEsc).replace(/\{[^}]*\}/g, ""));
+  if (!harfVar) {
+    return [`[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`];
+  }
+  return [
+    PS_CAPS_ENSURE,
+    "$ivmeCapsAcikti = [System.Windows.Forms.Control]::IsKeyLocked([System.Windows.Forms.Keys]::CapsLock)",
+    "if ($ivmeCapsAcikti) { [IvmeCaps]::Cevir(); Start-Sleep -Milliseconds 80 }",
+    `try { [System.Windows.Forms.SendKeys]::SendWait('${keysEsc}') } finally { if ($ivmeCapsAcikti) { Start-Sleep -Milliseconds 80; [IvmeCaps]::Cevir() } }`,
+  ];
+}
 
 /** Pencere iç alanının ortasına sol tık. */
 const PS_MOUSE_SOL_TIK_TYPE =
@@ -322,7 +348,7 @@ function bekle(ms) {
  * @param {string} ps
  * @returns {string}
  */
-function powershellCalistir(ps) {
+export function powershellCalistir(ps) {
   const komut = `powershell -NoProfile -ExecutionPolicy Bypass -Command "${ps.replace(/"/g, '\\"')}"`;
   if (komut.length <= 7500) {
     return execSync(komut, { encoding: "utf8", windowsHide: true }).trim();
@@ -942,7 +968,7 @@ function mikroJumpFaturaListedeGorunurMu(cfg, faturaNo) {
  * @param {string} faturaNo
  * @param {number} [maxSn]
  */
-async function mikroJumpFaturaListedeBekle(cfg, faturaNo, maxSn = 10) {
+export async function mikroJumpFaturaListedeBekle(cfg, faturaNo, maxSn = 10) {
   if (mikroJumpMockLogVeAtla("fatura listede bekle", faturaNo)) {
     return { ok: true };
   }
@@ -961,7 +987,7 @@ async function mikroJumpFaturaListedeBekle(cfg, faturaNo, maxSn = 10) {
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @returns {"OK"|"NO_WINDOW"|"FOCUS_FAIL"}
  */
-function mikroJumpHedefPencereOrtasinaTikla(cfg) {
+export function mikroJumpHedefPencereOrtasinaTikla(cfg) {
   if (mikroJumpMockLogVeAtla("hedef pencere ortasına tık")) return "OK";
   const adEsc = cfg.processName.replace(/'/g, "''");
   const ipuclarPs = psStringArrayLiteral(cfg.hedefEkranIpuclari);
@@ -1089,7 +1115,7 @@ export function mikroJumpGelenIrsaliyelerBasligiDogrula(cfg) {
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @returns {string}
  */
-function mikroJumpMikroTumUiMetinAl(cfg) {
+export function mikroJumpMikroTumUiMetinAl(cfg) {
   const adEsc = cfg.processName.replace(/'/g, "''");
   try {
     const cikti = powershellCalistir(
@@ -1729,6 +1755,31 @@ async function mikroJumpGelenFaturaFiltreAkisi(cfg, gorev, secenekler = {}) {
 }
 
 /**
+ * Bağlanan faturalar için evrak no düzeltme + muhasebe fişi botunu (mikro-jump-evrak-no.mjs) ayrı süreçte başlatır.
+ * Yalnızca .env MIKRO_JUMP_EVRAK_NO_DUZELT=1 iken; aksi halde hiçbir şey yapmaz.
+ * @param {Array<{ gibIlkTarih: string, gibSonTarih: string, faturaBelgeNo: string }>} faturalar
+ */
+function mikroJumpEvrakNoDuzeltmeBaslat(faturalar) {
+  if (String(process.env.MIKRO_JUMP_EVRAK_NO_DUZELT ?? "").trim() !== "1") return;
+  if (!faturalar.length || mikroJumpMockAktifMi() || mikroJumpTopluDenemeModMu()) return;
+  try {
+    const gorevId = `evr-${Date.now()}`;
+    const dir = join(__dirname, "..", "tmp", "mikro-jump");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `evrakno-${gorevId}.json`), JSON.stringify({ faturalar }), "utf8");
+    const cocuk = spawn(process.execPath, [join(__dirname, "mikro-jump-evrak-no.mjs"), "--gorev-id", gorevId], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    cocuk.unref();
+    console.log(`[mikro-jump-ac] Evrak no düzeltme başlatıldı (${faturalar.length} fatura, görev ${gorevId}).`);
+  } catch (e) {
+    console.warn(`[mikro-jump-ac] Evrak no düzeltme başlatılamadı: ${e?.message || e}`);
+  }
+}
+
+/**
  * Hedef ekran başarılıysa Gelen fatura filtresini uygula (varsa görev).
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  * @param {Record<string, unknown>} sonuc
@@ -1780,6 +1831,8 @@ async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler
     /** @type {Record<string, unknown>} */
     let sonFiltre = { ...sonuc };
     let basariliAdet = 0;
+    /** @type {typeof faturalar} */
+    const baglananlar = [];
     for (let i = 0; i < faturalar.length; i++) {
       const f = faturalar[i];
       console.log(
@@ -1800,6 +1853,7 @@ async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler
         };
       } else {
         basariliAdet += 1;
+        baglananlar.push(f);
         sonFiltre = { ...sonFiltre, ...filtre };
       }
       if (i < faturalar.length - 1) {
@@ -1832,6 +1886,7 @@ async function mikroJumpHedefSonrasiTamamla(cfg, sonuc, gorev = null, secenekler
     console.log(
       `[mikro-jump-ac] Toplu bağlama bitti: ${basariliAdet}/${faturalar.length} fatura.`,
     );
+    mikroJumpEvrakNoDuzeltmeBaslat(baglananlar);
     return {
       ...sonFiltre,
       durum: basariliAdet > 0 ? "giris_tamam" : "hata",
@@ -2060,7 +2115,7 @@ export function mikroJumpPencereyiOneGetir(processName) {
  * @param {number} [aralikMs]
  * @returns {Promise<"OK"|"NO_PROCESS"|"NO_WINDOW">}
  */
-async function mikroJumpPencereyiOneGetirRetry(
+export async function mikroJumpPencereyiOneGetirRetry(
   processName,
   deneme = 15,
   aralikMs = 500,
@@ -2127,7 +2182,7 @@ export function mikroJumpSadeceTusGonder(keys, secenekler = {}) {
           "$ErrorActionPreference = 'Stop'",
           "Add-Type -AssemblyName System.Windows.Forms",
           `Start-Sleep -Milliseconds ${Math.max(0, onSleepMs)}`,
-          `[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`,
+          ...psSendWaitCapsKorumali(keysEsc),
           "Write-Output 'OK'",
         ].join("; "),
       )
@@ -2199,7 +2254,7 @@ function mikroJumpOdaklaVeTusGonder(cfg, keys, secenekler = {}) {
     }
     adimlar.push(
       "Start-Sleep -Milliseconds 800",
-      `[System.Windows.Forms.SendKeys]::SendWait('${keysEsc}')`,
+      ...psSendWaitCapsKorumali(keysEsc),
       "Write-Output 'OK'",
     );
     return /** @type {"OK"|"NO_WINDOW"|"FOCUS_FAIL"} */ (
@@ -2259,7 +2314,7 @@ function mikroJumpSagOkGonder() {
  * Enter — keybd_event ile doğrudan gönderilir.
  * @returns {"OK"|"FOCUS_FAIL"}
  */
-function mikroJumpEnterGonder() {
+export function mikroJumpEnterGonder() {
   if (mikroJumpMockLogVeAtla("Enter")) return "OK";
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
@@ -2282,7 +2337,7 @@ function mikroJumpEnterGonder() {
  * Esc — gelen faturalar ekranını kapatır (toplu bağlama sonrası geçiş).
  * @returns {"OK"|"FOCUS_FAIL"}
  */
-function mikroJumpEscGonder() {
+export function mikroJumpEscGonder() {
   if (mikroJumpMockLogVeAtla("Esc")) return "OK";
   try {
     return /** @type {"OK"|"FOCUS_FAIL"} */ (
@@ -2465,7 +2520,7 @@ async function mikroJumpGelenFaturalarEkraniniSpaceIleAc(cfg, secenekler = {}) {
  * sadece-filtre yeniden açma akışıyla aynı sağlam adımlar kullanılır.
  * @param {ReturnType<typeof yapilandirmaOku>} cfg
  */
-async function mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg) {
+export async function mikroJumpTopluBaglamaSonrakiFaturayaHazirla(cfg) {
   console.log(
     "[mikro-jump-ac] sonraki fatura: gelen faturalar kapatılıp 360025 ile yeniden açılacak…",
   );
@@ -2574,7 +2629,7 @@ function mikroJumpAltBGonder() {
  * @param {number} adet
  * @param {number} [arasiMs]
  */
-async function mikroJumpEnterTekrarla(adet, arasiMs = 200) {
+export async function mikroJumpEnterTekrarla(adet, arasiMs = 200) {
   for (let i = 0; i < adet; i++) {
     const sonuc = mikroJumpEnterGonder();
     if (sonuc !== "OK") return sonuc;

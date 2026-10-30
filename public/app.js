@@ -24,7 +24,15 @@ function loginUrl() {
 }
 
 function markalarSayfasi() {
-  return new URL("markalar.html", window.location.href).href;
+  const u = new URL("markalar.html", window.location.href);
+  // Daha önce bir marka açıldıysa marka seçimi atlanıp doğrudan o fatura sayfasına gidilir.
+  try {
+    const son = JSON.parse(localStorage.getItem("ivmegida_son_marka") || "null");
+    if (son?.cariUnvan) u.searchParams.set("otomatik", "1");
+  } catch {
+    /* yok say */
+  }
+  return u.href;
 }
 
 form.addEventListener("submit", async (e) => {

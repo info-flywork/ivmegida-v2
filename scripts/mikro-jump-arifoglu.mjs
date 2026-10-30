@@ -261,10 +261,26 @@ export async function arifogluIrsaliyeKabulFormuDoldur(cfg, alanlar = {}) {
   }
   await bekle(cfg.adimArasiMs);
 
-  console.log("[mikro-jump-arifoglu] Kabul formu tamamlandı.");
+  /**
+   * «İleri» düğmesine basma (kabulü tamamlar). Canlı test edilene kadar varsayılan KAPALI:
+   * .env MIKRO_JUMP_ARIFOLU_ILERI_BAS=1 ile açılır. Kapalıyken eski davranış (yalnızca form doldurma).
+   */
+  const ileriBas = String(process.env.MIKRO_JUMP_ARIFOLU_ILERI_BAS ?? "").trim() === "1";
+  if (ileriBas) {
+    console.log("[mikro-jump-arifoglu] Kabul formu: «İleri» (Enter)…");
+    tus = mikroJumpSadeceTusGonder("{ENTER}");
+    if (tus !== "OK") {
+      return { ok: false, mesaj: `«İleri» gönderilemedi (${tus}).` };
+    }
+    const bekleMs = Number(process.env.MIKRO_JUMP_ARIFOLU_ILERI_BEKLE_MS) || 4000;
+    await bekle(bekleMs);
+  }
+
+  console.log(`[mikro-jump-arifoglu] Kabul formu tamamlandı${ileriBas ? " («İleri» basıldı)" : " («İleri» basılmadı — MIKRO_JUMP_ARIFOLU_ILERI_BAS kapalı)"}.`);
   return {
     ok: true,
-    mesaj: "Kabul formu dolduruldu.",
+    ileriBasildi: ileriBas,
+    mesaj: ileriBas ? "Kabul formu dolduruldu ve «İleri» basıldı." : "Kabul formu dolduruldu.",
     depoNo,
     seriHarfi,
     projeKodu,

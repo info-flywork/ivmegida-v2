@@ -761,6 +761,101 @@ async function gunlukExcelIndir() {
   }
 }
 
+/* ========== Rapor özeti (ek; /api/rapor-ozet — yalnızca arşiv okunur) ========== */
+const raporOzetBtn = /** @type {HTMLButtonElement | null} */ (
+  document.getElementById("rapor-ozet-btn")
+);
+const raporOzetIcerik = document.getElementById("rapor-ozet-icerik");
+
+/** @param {unknown} v @param {number} [ond] */
+function raporSayi(v, ond = 2) {
+  const n = Number(v);
+  return Number.isFinite(n)
+    ? n.toLocaleString("tr-TR", { minimumFractionDigits: ond, maximumFractionDigits: ond })
+    : "—";
+}
+
+/** @param {unknown} s */
+function raporEsc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] || c);
+}
+
+async function raporOzetiGoster() {
+  if (!raporOzetIcerik) return;
+  if (!oturum?.auth?.kullaniciKodu) {
+    raporOzetIcerik.innerHTML = '<p class="rapor-ozet-not">Oturum yok. Önce Yöre faturalar sayfasından giriş yapın.</p>';
+    return;
+  }
+  const ar = raporAralikDegeri();
+  if (!ar) {
+    raporOzetIcerik.innerHTML = '<p class="rapor-ozet-not">Geçerli bir tarih aralığı seçin (başlangıç ≤ bitiş).</p>';
+    return;
+  }
+  raporOzetIcerik.innerHTML = '<p class="rapor-ozet-not">Rapor hazırlanıyor…</p>';
+  if (raporOzetBtn) raporOzetBtn.disabled = true;
+  try {
+    const u = new URL("/api/rapor-ozet", apiFetchOrigin());
+    u.searchParams.set("kullaniciKodu", oturum.auth.kullaniciKodu);
+    u.searchParams.set("ilkTarih", ar.ilk);
+    u.searchParams.set("sonTarih", ar.son);
+    const r = await fetch(u.href);
+    const j = await r.json().catch(() => ({ basarili: false, hata: "Yanıt okunamadı." }));
+    if (!j?.basarili) {
+      raporOzetIcerik.innerHTML = `<p class="rapor-ozet-not">Rapor alınamadı: ${raporEsc(j?.hata || "bilinmeyen hata")}</p>`;
+      return;
+    }
+    const k = j.kartlar || {};
+    const kart = (etiket, deger, alt = "", sinif = "") =>
+      `<div class="rapor-kart ${sinif}"><div class="etiket">${raporEsc(etiket)}</div><div class="deger">${deger}</div>${alt ? `<div class="alt">${alt}</div>` : ""}</div>`;
+    const etki = Number(k.fiyatDegisimiEtkisi) || 0;
+    let html = `<p class="rapor-ozet-not">Dönem: <strong>${raporEsc(j.tarihEtiket || raporAralikEtiket(ar.ilk, ar.son))}</strong> (Mikro kabul zamanına göre)</p>
+      <div class="rapor-kartlar">
+        ${kart("Kabul edilen fatura", raporSayi(k.kabulEdilenFatura, 0))}
+        ${kart("Toplam tutar", `${raporSayi(k.toplamTutar)} ₺`)}
+        ${kart("Güncellenen irsaliye satırı", raporSayi(k.guncellenenSatir, 0), `${raporSayi(k.yeniStokKarti, 0)} yeni stok kartı`)}
+        ${kart("Fiyat değişimi", raporSayi(k.fiyatDegisimiSatir, 0), `${raporSayi(k.zamSatir, 0)} artış · ${raporSayi(k.indirimSatir, 0)} azalış`, k.fiyatDegisimiSatir ? "uyari" : "")}
+        ${kart("Fiyat değişiminin etkisi", `${etki > 0 ? "+" : ""}${raporSayi(etki)} ₺`, "fatura − irsaliye")}
+        ${kart("Yarım kalan fatura", raporSayi(k.yarimKalan, 0), "irsaliye düzeltildi, kabul yok", k.yarimKalan ? "kritik" : "")}
+        ${kart("Panelden kabul bekleyen", raporSayi(k.bekleyen, 0), `son ${raporSayi(k.bekleyenGunSiniri, 0)} gün · daha eski ${raporSayi(k.eskiBekleyen, 0)}`)}
+      </div>`;
+
+    const subeler = Array.isArray(j.subeler) ? j.subeler : [];
+    if (subeler.length) {
+      html += `<h3>Şube dağılımı</h3><div class="rapor-tablo-kap"><table><thead><tr><th>Şube</th><th class="sayi">Fatura</th><th class="sayi">Tutar (₺)</th></tr></thead><tbody>${subeler
+        .map((s) => `<tr><td>${raporEsc(s.sube)}</td><td class="sayi">${raporSayi(s.fatura, 0)}</td><td class="sayi">${raporSayi(s.tutar)}</td></tr>`)
+        .join("")}</tbody></table></div>`;
+    }
+
+    const fiyat = Array.isArray(j.fiyatDegisimleri) ? j.fiyatDegisimleri : [];
+    html += `<h3>Fiyat değişimleri (irsaliye → fatura)</h3>`;
+    html += fiyat.length
+      ? `<div class="rapor-tablo-kap"><table><thead><tr><th>Fatura</th><th>Şube</th><th>Ürün</th><th class="sayi">Miktar</th><th class="sayi">İrsaliye</th><th class="sayi">Fatura</th><th class="sayi">Fark %</th><th class="sayi">Etki (₺)</th></tr></thead><tbody>${fiyat
+        .map((x) => {
+          const sinif = x.tutarEtkisi > 0 ? "artis" : "azalis";
+          return `<tr><td>${raporEsc(x.faturaNo)}</td><td>${raporEsc(x.sube)}</td><td title="${raporEsc(x.stokKodu)}">${raporEsc(x.urun)}</td><td class="sayi">${raporSayi(x.miktar, 3)}</td><td class="sayi">${raporSayi(x.irsaliyeFiyat)}</td><td class="sayi">${raporSayi(x.faturaFiyat)}</td><td class="sayi ${sinif}">${x.farkYuzde > 0 ? "+" : ""}${raporSayi(x.farkYuzde)}</td><td class="sayi ${sinif}">${x.tutarEtkisi > 0 ? "+" : ""}${raporSayi(x.tutarEtkisi)}</td></tr>`;
+        })
+        .join("")}</tbody></table></div>`
+      : '<p class="rapor-ozet-not">Bu dönemde irsaliye ile fatura arasında fiyat değişimi yok.</p>';
+
+    const bek = Array.isArray(j.bekleyenler) ? j.bekleyenler : [];
+    html += `<h3>Panelden kabul bekleyen / yarım kalan faturalar</h3>`;
+    html += bek.length
+      ? `<div class="rapor-tablo-kap"><table><thead><tr><th>Fatura</th><th>Tarih</th><th>Cari</th><th>Şube</th><th>Durum</th><th class="sayi">Gün</th></tr></thead><tbody>${bek
+        .map((x) => `<tr><td>${raporEsc(x.faturaNo)}</td><td>${raporEsc(x.faturaTarihi)}</td><td>${raporEsc(x.cari)}</td><td>${raporEsc(x.sube)}</td><td${x.yarimKaldi ? ' class="artis"' : ""}>${raporEsc(x.durum)}</td><td class="sayi">${x.bekledigiGun ?? "—"}</td></tr>`)
+        .join("")}</tbody></table></div>
+        <p class="rapor-ozet-not">Not: Mikro’da panel dışında (elle) kabul edilen faturalar da burada görünebilir.</p>`
+      : '<p class="rapor-ozet-not">Panelden kabul bekleyen fatura yok.</p>';
+
+    raporOzetIcerik.innerHTML = html;
+  } catch (e) {
+    raporOzetIcerik.innerHTML = `<p class="rapor-ozet-not">Rapor alınamadı: ${raporEsc(e instanceof Error ? e.message : String(e))}</p>`;
+  } finally {
+    if (raporOzetBtn) raporOzetBtn.disabled = false;
+  }
+}
+
+if (raporOzetBtn) raporOzetBtn.addEventListener("click", () => void raporOzetiGoster());
+
 function baslat() {
   oturum = oturumYukle();
   const bugun = istanbulBugunYmd();

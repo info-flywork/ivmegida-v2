@@ -1,5 +1,9 @@
 const AUTH_SESSION_KEY = "ivmegida_auth";
 const YORE_SESSION_KEY = "ivmegida_yore_faturalar";
+/** Son açılan marka (yalnızca id + ünvan; kimlik bilgisi YOK) — oturum bitince doğrudan fatura sayfasına dönmek için. */
+const SON_MARKA_KEY = "ivmegida_son_marka";
+/** markaSec fatura sayfasına yönlendirdiyse true (otomatik açılışta marka listesi gereksiz yüklenmesin). */
+let faturaSayfasinaGidiliyor = false;
 const YORE_XML_OZET_SESSION_KEY = "ivmegida_yore_xml_kart_ozet";
 const API_PORT = "3000";
 
@@ -278,6 +282,12 @@ async function markaSec(marka) {
       durumYaz("Liste tarayıcıya yazılamadı.", true);
       return;
     }
+    try {
+      localStorage.setItem(SON_MARKA_KEY, JSON.stringify({ id: markaId || "", cariUnvan: unvan }));
+    } catch {
+      /* hatırlanamazsa yalnızca otomatik dönüş çalışmaz */
+    }
+    faturaSayfasinaGidiliyor = true;
     window.location.assign(
       new URL("yore-faturalar.html", window.location.href).href,
     );
@@ -301,6 +311,24 @@ function baslat() {
   const cy = Number.parseInt(String(a.auth.calismaYili || ""), 10) || new Date().getFullYear();
   if (tarihIlk && !tarihIlk.value) tarihIlk.value = `${cy}-01-02`;
   if (tarihSon && !tarihSon.value) tarihSon.value = todayYmd();
+
+  // ?otomatik=1 (yeniden giriş / oturum bitişi): son markanın fatura sayfasına doğrudan geç.
+  if (new URLSearchParams(window.location.search).get("otomatik") === "1") {
+    /** @type {{ id?: string, cariUnvan?: string } | null} */
+    let son = null;
+    try {
+      son = JSON.parse(localStorage.getItem(SON_MARKA_KEY) || "null");
+    } catch {
+      son = null;
+    }
+    if (son?.cariUnvan) {
+      void markaSec({ id: son.id || "", cariUnvan: son.cariUnvan }).then(() => {
+        // Sayfa değişmediyse (hata) marka listesini normal göster.
+        if (!faturaSayfasinaGidiliyor) void markalariYukle();
+      });
+      return;
+    }
+  }
   void markalariYukle();
 }
 

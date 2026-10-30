@@ -1053,6 +1053,46 @@ export async function gunlukKabulExcelBuffer(opts) {
     hucreYaz(ozetWs, i + 2, 2, pair[1]);
   });
 
+  // Ek sayfalar (raporEkleri.mjs) — yalnızca opts.ekRapor verilirse, mevcut sayfalardan SONRA eklenir.
+  const ek = opts.ekRapor;
+  if (ek && typeof ek === "object") {
+    const fiyatWs = wb.addWorksheet("Fiyat değişimleri", {
+      properties: { tabColor: { argb: "B45309" } },
+    });
+    const fiyatBaslik = [
+      "Fatura no", "Fatura tarihi", "Şube", "Stok kodu", "Ürün", "Miktar",
+      "İrsaliye fiyatı", "Fatura fiyatı", "Fark %", "Tutar etkisi (₺)",
+    ];
+    sayfaBaslik(fiyatWs, fiyatBaslik, [22, 14, 16, 18, 40, 10, 16, 16, 10, 16]);
+    const fiyatlar = Array.isArray(ek.fiyatDegisimleri) ? ek.fiyatDegisimleri : [];
+    if (fiyatlar.length === 0) {
+      bosSatirYaz(fiyatWs, fiyatBaslik.length, "Bu dönemde irsaliye ile fatura arasında fiyat değişimi yok.");
+    } else {
+      fiyatlar.forEach((x, i) => {
+        [x.faturaNo, x.faturaTarihi, x.sube, x.stokKodu, x.urun, x.miktar,
+          x.irsaliyeFiyat, x.faturaFiyat, x.farkYuzde, x.tutarEtkisi]
+          .forEach((v, c) => hucreYaz(fiyatWs, i + 2, c + 1, v));
+      });
+    }
+
+    const bekWs = wb.addWorksheet("Bekleyen faturalar", {
+      properties: { tabColor: { argb: "B91C1C" } },
+    });
+    const bekBaslik = [
+      "Fatura no", "Fatura tarihi", "Cari", "Şube", "Kalem", "Durum", "Beklediği gün", "Son işlem",
+    ];
+    sayfaBaslik(bekWs, bekBaslik, [22, 14, 36, 16, 8, 40, 14, 22]);
+    const bekler = Array.isArray(ek.bekleyenler) ? ek.bekleyenler : [];
+    if (bekler.length === 0) {
+      bosSatirYaz(bekWs, bekBaslik.length, "Panelden kabul bekleyen fatura yok.");
+    } else {
+      bekler.forEach((x, i) => {
+        [x.faturaNo, x.faturaTarihi, x.cari, x.sube, x.kalemSayisi, x.durum, x.bekledigiGun ?? "", x.sonIslem]
+          .forEach((v, c) => hucreYaz(bekWs, i + 2, c + 1, v));
+      });
+    }
+  }
+
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);
 }
